@@ -91,7 +91,7 @@
     <!-- ─── Input Data Modal ─── -->
     <a-modal
       v-model:open="showInputDataModal"
-      width="min(600px, 90vw)"
+      width="var(--modal-width-default)"
       :keyboard="false"
       :mask-closable="false"
       :title="
@@ -160,7 +160,7 @@
     <!-- ─── Batch Input Modal ─── -->
     <a-modal
       v-model:open="showBatchInputModal"
-      width="min(600px, 90vw)"
+      width="var(--modal-width-default)"
       :keyboard="false"
       :mask-closable="false"
       :title="t('claw.metric.batchInput')"
@@ -483,13 +483,19 @@ const saveBatchInput = async () => {
 onMounted(() => {
   loadData()
   testActionSet('list.refresh', () => loadData())
+  testActionSet('claw.metric.refresh', () => loadData())
   testActionSet('metric.openManage', () => {
+    showManageModal.value = true
+  })
+  testActionSet('claw.metric.openManage', () => {
     showManageModal.value = true
   })
 })
 
 onUnmounted(() => {
   testActionUnset('list.refresh')
+  testActionUnset('claw.metric.refresh')
   testActionUnset('metric.openManage')
+  testActionUnset('claw.metric.openManage')
 })
 </script>

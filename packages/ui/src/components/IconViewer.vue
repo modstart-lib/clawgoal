@@ -2,7 +2,7 @@
   <component
     :is="iconComponent"
     v-if="iconComponent"
-    class="text-primary transition-colors duration-200"
+    class="transition-colors duration-200"
     v-bind="$attrs"
   />
 </template>

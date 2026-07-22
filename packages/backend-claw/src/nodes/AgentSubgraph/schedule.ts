@@ -5,15 +5,15 @@ import type {
   WorkflowExecuteContext,
   WorkflowSchedule,
 } from '../../../../backend/src/workflow/type.js'
-import type { AgentGraphSharedContext } from '../types.js'
+import type { WorkflowSharedContext } from '../types.js'
 import type { Agent, ClawMessage } from '../../types/index.js'
 
 /**
- * AgentSubgraph node — delegates execution to another role's agent graph.
+ * AgentSubgraph node — delegates execution to another role's role workflow.
  *
  * node.properties.data fields:
  *   - subgraphRole: string    role name to load (must have agents config)
- *   - pipelineName?: string   specific pipeline within that role (default: first)
+ *   - workflowName?: string   specific workflow within that role (default: first)
  */
 export default {
   async run(
@@ -21,7 +21,7 @@ export default {
     param: NodeRunParam,
     _ctx: WorkflowExecuteContext
   ): Promise<NodeRunResult> {
-    const shared = param.sharedContext as AgentGraphSharedContext
+    const shared = param.sharedContext as WorkflowSharedContext
     const { agent, agentContext } = shared
     const state = shared.state
 
@@ -60,6 +60,8 @@ export default {
       channelIds: [],
       webhookEnable: false,
       webhookToken: null,
+      param: {},
+      projectId: agent.projectId,
       createdAt: new Date(),
     }
 
@@ -79,7 +81,14 @@ export default {
       }
     )
 
-    state.lastOutput = subOutput
+    state.lastOutput =
+      typeof subOutput === 'string'
+        ? subOutput
+        : String(
+            'text' in subOutput && subOutput.text
+              ? subOutput.text
+              : JSON.stringify(subOutput)
+          )
     return {
       status: 'success',
       statusMsg: '',

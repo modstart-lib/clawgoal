@@ -28,9 +28,10 @@ export class SqliteClawAgentStore {
     const params: unknown[] = [tenantId, userId]
     if (onlyEnabled) {
       query =
-        'SELECT * FROM claw_agent WHERE tenant_id = ? AND user_id = ? AND enable = 1'
+        'SELECT * FROM claw_agent WHERE tenant_id = ? AND user_id = ? AND enable = 1 ORDER BY id DESC'
     } else {
-      query = 'SELECT * FROM claw_agent WHERE tenant_id = ? AND user_id = ?'
+      query =
+        'SELECT * FROM claw_agent WHERE tenant_id = ? AND user_id = ? ORDER BY id DESC'
     }
     if (projectId != null) {
       query += ' AND project_id = ?'

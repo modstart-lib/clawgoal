@@ -78,6 +78,12 @@ const DEFAULT_MODEL_REF = () => ({
   systemPrompt: '',
 })
 
+const AGENT_MODEL_SLOTS = ['default', 'vision']
+
+function isAgentModelSlot(slot: string) {
+  return AGENT_MODEL_SLOTS.includes(slot)
+}
+
 // ─── Editable field / action types ──────────────────────────────────────────
 
 interface UIToolActionField {
@@ -179,10 +185,10 @@ function applyConfig(cfg: Record<string, unknown>, snapshot = false) {
       ((cfg.capabilities as Record<string, unknown>)?.tools as string[]) ?? []
     ).filter((t) => !AGENT_DEFAULT_TOOLS.includes(t)),
   }
-  // 完全覆盖 models，使用角色配置中所有的 slot
   const rawModels = (cfg.models ?? {}) as Record<string, unknown>
   const mergedModels: typeof agentConfig.value.models = {}
   for (const [slot, m] of Object.entries(rawModels)) {
+    if (!isAgentModelSlot(slot)) continue
     if (m && typeof m === 'object') {
       mergedModels[slot] = {
         name: (m as { name: string }).name ?? 'default',
@@ -301,10 +307,10 @@ const resetFromRole = async () => {
   resetting.value = true
   try {
     const roleConfig = await getAgentRoleConfig(agentId)
-    // 完全覆盖 models：使用角色配置中所有的 slot，不保留旧的 agent 覆盖值
     const rawModels = (roleConfig.models ?? {}) as Record<string, unknown>
     const newModels: typeof agentConfig.value.models = {}
     for (const [slot, m] of Object.entries(rawModels)) {
+      if (!isAgentModelSlot(slot)) continue
       if (m && typeof m === 'object') {
         newModels[slot] = {
           name: (m as { name: string }).name ?? 'default',

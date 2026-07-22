@@ -130,33 +130,18 @@ export function useIsSupervisor() {
 export function useIsCreator() {
   const { viewMode } = useAppEnvComputed()
   const isCreator = ref(false)
+  const authType = ref('')
 
   onMounted(async () => {
     if (viewMode.value === 'webComponent') return
     try {
       const data = await getAccountCurrent()
       isCreator.value = data.isCreator === true
+      authType.value = data.authType
     } catch {
       // ignore
     }
   })
 
-  return { isCreator }
-}
-
-export function useIsDatabaseMode() {
-  const { viewMode } = useAppEnvComputed()
-  const isDatabaseMode = ref(false)
-
-  onMounted(async () => {
-    if (viewMode.value === 'webComponent') return
-    try {
-      const data = await getAccountCurrent()
-      isDatabaseMode.value = data.authType === 'database'
-    } catch {
-      // ignore
-    }
-  })
-
-  return { isDatabaseMode }
+  return { isCreator, authType }
 }

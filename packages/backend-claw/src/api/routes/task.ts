@@ -14,6 +14,13 @@ import {
   resolveModelConfigListByParamName,
 } from '../../../../backend/src/model/model/index.js'
 import { paramDb } from '../../../../backend/src/storage/store/userParam.js'
+import {
+  PROMPT_TASK_TITLE,
+  PROMPT_ESTIMATED_HOURS,
+  promptI18n,
+  promptTaskGenerate,
+  promptTaskBatchGenerate,
+} from '../prompts.js'
 import { getProjectSummary } from '../../utils/projectSummary.js'
 import { buildUserSystemInfoLangPrompt } from '../../utils/prompt.js'
 import { Router } from 'express'
@@ -22,7 +29,7 @@ import { ResponseCodes } from '../../../../backend/src/api/types/constants'
 import { apiHandler } from '../../../../backend/src/utils/api'
 import { error, success } from '../../../../backend/src/utils/response'
 import { getLocale, useI18n } from '../../locale/index.js'
-import { clawEventBus } from '../../kernel/eventBus.js'
+import { eventBus } from '../../event/eventBus.js'
 import { clawDb } from '../../storage/store/index.js'
 import {
   formatTask,
@@ -82,7 +89,7 @@ router.post(
       ? clawDb.getNextChildSort(Number(addParentId))
       : 0
     const needsArr = Array.isArray(needs)
-      ? (needs as unknown[]).map(Number).filter(Boolean)
+      ? (needs as unknown[]).map(String).filter((s) => Number(s) > 0)
       : []
     const task = clawDb.insertTask({
       tenantId,
@@ -333,8 +340,13 @@ router.post(
       )
     }
 
-    clawDb.updateTaskStatus(Number(id), 'queue', null)
+    const retryStatus = task.agent_id ? 'ready' : 'draft'
+    clawDb.updateTaskStatus(Number(id), retryStatus, null)
     clawDb.updateTask(Number(id), { startAt: null, endAt: null })
+    eventBus.emit('claw:task:updated', {
+      taskId: Number(id),
+      status: retryStatus,
+    })
     return success(res, { success: true })
   })
 )
@@ -387,7 +399,9 @@ router.post(
       title: title !== undefined ? String(title).trim() : undefined,
       description:
         description !== undefined
-          ? String(description).trim() || null
+          ? description != null
+            ? String(description).trim() || null
+            : null
           : undefined,
       agentId:
         agentId != null ? Number(agentId) : agentId === null ? null : undefined,
@@ -419,7 +433,7 @@ router.post(
  * @Api /api/claw/task/stats
  * @Summary Get task statistics by status
  * @BodyParam projectId? number Filter by project ID
- * @ReturnDataExample {"counts":{"draft":5,"queue":2,"ready":3,"running":1,"failed":0,"canceled":0,"success":10}}
+ * @ReturnDataExample {"counts":{"draft":5,"ready":3,"running":1,"asking":1,"completed":4,"success":10,"failed":0,"canceled":0}}
  */
 router.post(
   '/claw/task/stats',
@@ -445,12 +459,13 @@ router.post(
  * @ReturnDataExample {"success":true}
  *
  * Allowed transitions:
- *   draft    -> queue | canceled
+ *   draft    -> ready | queue | running | canceled
  *   queue    -> ready | draft | canceled
  *   pending  -> queue | canceled
  *   ready    -> queue | draft | canceled
- *   running  -> failed | canceled
+ *   running  -> completed | failed | canceled
  *   asking   -> queue
+ *   completed -> success | ready | failed | canceled
  *   failed   -> queue
  *   canceled -> queue
  */
@@ -473,20 +488,30 @@ router.post(
 
     const current = task.status
     const allowed: Record<string, string[]> = {
-      draft: ['queue', 'canceled'],
+      draft: ['ready', 'queue', 'running', 'canceled'],
       queue: ['ready', 'draft', 'canceled'],
       pending: ['queue', 'canceled'],
       ready: ['queue', 'draft', 'canceled'],
-      running: ['failed', 'canceled'],
-      asking: ['queue'],
-      failed: ['queue'],
-      canceled: ['queue'],
+      running: ['completed', 'success', 'failed', 'canceled'],
+      asking: ['ready', 'queue'],
+      completed: ['success', 'ready', 'failed', 'canceled'],
+      failed: ['ready', 'queue'],
+      canceled: ['ready', 'queue'],
     }
     if (!(allowed[current] ?? []).includes(targetStatus)) {
       return error(
         res,
         ResponseCodes.DEFAULT_ERROR,
         `\u4e0d\u5141\u8bb8\u4ece ${current} \u5207\u6362\u5230 ${targetStatus}`
+      )
+    }
+
+    // \u672a\u9009\u62e9\u667a\u80fd\u4f53\u7684\u4efb\u52a1\u4e0d\u80fd\u8f6c\u4e3a\u5c31\u7eea\u72b6\u6001
+    if (targetStatus === 'ready' && !task.agent_id) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        t('claw.taskAgentRequiredForReady')
       )
     }
 
@@ -497,20 +522,41 @@ router.post(
         : null
 
     clawDb.updateTaskStatus(Number(id), targetStatus, remark)
-    clawEventBus.emit('task:updated', {
+    if (targetStatus === 'completed' || targetStatus === 'success') {
+      clawDb.updateTask(Number(id), {
+        result: statusRemark ? String(statusRemark) : task.result,
+        processing: null,
+        endAt: new Date().toISOString(),
+      })
+    } else if (targetStatus === 'ready' || targetStatus === 'queue') {
+      clawDb.updateTask(Number(id), {
+        processing: null,
+        startAt: null,
+        endAt: null,
+      })
+    } else if (targetStatus === 'running') {
+      clawDb.updateTask(Number(id), {
+        startAt: task.start_at ?? new Date().toISOString(),
+        endAt: null,
+      })
+    }
+    eventBus.emit('claw:task:updated', {
       taskId: Number(id),
       status: targetStatus,
     })
 
-    // queue \u72b6\u6001\u4e0b\u68c0\u67e5\u4f9d\u8d56\u662f\u5426\u5df2\u6ee1\u8db3
-    if (targetStatus === 'queue') {
+    // queue/ready 状态下检查依赖是否已满足
+    if (targetStatus === 'queue' || targetStatus === 'ready') {
       const updatedTask = clawDb.findTaskById(Number(id))!
       if (clawDb.isTaskNeedsMet(updatedTask)) {
-        clawDb.updateTaskStatus(Number(id), 'ready', null)
-        clawEventBus.emit('task:updated', {
-          taskId: Number(id),
-          status: 'ready',
-        })
+        // \u4ec5\u5f53\u4efb\u52a1\u5206\u914d\u4e86\u667a\u80fd\u4f53\u65f6\u624d\u80fd\u81ea\u52a8\u63d0\u5347\u4e3a ready
+        if (updatedTask.agent_id) {
+          clawDb.updateTaskStatus(Number(id), 'ready', null)
+          eventBus.emit('claw:task:updated', {
+            taskId: Number(id),
+            status: 'ready',
+          })
+        }
       }
     }
 
@@ -519,7 +565,23 @@ router.post(
       clawDb.checkAndPromoteQueuedChildren(Number(id))
     }
 
-    return success(res, { success: true })
+    if (targetStatus === 'completed' || targetStatus === 'success') {
+      clawDb.checkAndPromoteQueuedSiblings(Number(id))
+      clawDb.checkAndAutoCompleteParent(Number(id))
+    }
+
+    const updated = clawDb.findTaskById(Number(id))!
+    const locale = getLocale(req)
+    const agentMap = new Map<number, { title: string; avatar: string | null }>()
+    if (updated.agent_id) {
+      const agent = clawDb.findById(updated.agent_id)
+      if (agent)
+        agentMap.set(updated.agent_id, {
+          title: agent.title,
+          avatar: agent.avatar ?? null,
+        })
+    }
+    return success(res, formatTask(updated, agentMap, locale))
   })
 )
 
@@ -854,17 +916,7 @@ router.post(
       }
     }
 
-    const systemPrompt = `You are a professional task planning assistant. Generate one specific, executable task based on the context.
-${langInstruction}
-Available agents (智能体): Choose the most suitable one for this task.
-${agentListText}
-
-Respond with a JSON object:
-- title: task title (concise, action-oriented)
-- description: task description (specific steps or scope, max 150 words)
-- agentName: the most suitable agent name from the list above, or empty string if unsure
-- dueAt: due date in YYYY-MM-DD format
-- estimatedHours: estimated hours as a number (e.g. 4)`
+    const systemPrompt = promptTaskGenerate(langInstruction, agentListText)
 
     // 用户自定义提示（无上下文时使用）
     if (userPrompt && typeof userPrompt === 'string' && userPrompt.trim()) {
@@ -947,6 +999,7 @@ router.post(
     const { keyResultId, objectiveId, parentId, userPrompt } = req.body
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
+    const { t } = useI18n(req)
 
     const modelConfigList = await resolveModelConfigListByParamName(
       paramDb,
@@ -1036,18 +1089,7 @@ router.post(
       contextLines.push(`\nUser Hint: ${userPrompt.trim()}`)
     }
 
-    const systemPrompt = `You are a professional task planning assistant. Generate 3 to 5 specific, executable tasks based on the context.
-${langInstruction}
-Available agents (智能体): Choose the most suitable one for each task.
-${agentListText}
-
-Respond with a JSON object containing a "tasks" array, each item with:
-- title: task title (concise, action-oriented)
-- description: task description (specific steps or scope, max 150 words)
-- agentName: the most suitable agent name from the list above, or empty string if this is a manual task
-- dueAt: due date in YYYY-MM-DD format
-- estimatedHours: estimated hours as a number
-- needs: array of dependency strings (optional). Use "$0", "$1" etc. to reference tasks by their 0-based index in THIS batch. Use the numeric ID string (e.g. "42") to reference an already-existing task from context. Leave empty [] if no dependencies.`
+    const systemPrompt = promptTaskBatchGenerate(langInstruction, agentListText)
 
     const userPromptText =
       contextLines.join('\n') +
@@ -1159,11 +1201,12 @@ router.post(
           if (typeof n === 'string' && n.startsWith('$')) {
             const idx = Number(n.slice(1))
             const id = createdIds[idx]
-            return id ? String(id) : null
+            return id ?? 0
           }
-          return Number(n) > 0 ? String(Number(n)) : null
+          return Number(n) > 0 ? Number(n) : 0
         })
-        .filter((n): n is string => n !== null)
+        .filter((n) => n > 0)
+        .map(String)
 
       const child = clawDb.insertTask({
         tenantId,
@@ -1189,12 +1232,123 @@ router.post(
     for (const id of createdIds) {
       const task = clawDb.findTaskById(id)!
       if (clawDb.isTaskNeedsMet(task)) {
-        clawDb.updateTaskStatus(id, 'ready', null)
-        clawEventBus.emit('task:updated', { taskId: id, status: 'ready' })
+        // \u4ec5\u5f53\u4efb\u52a1\u5206\u914d\u4e86\u667a\u80fd\u4f53\u65f6\u624d\u80fd\u63d0\u5347\u4e3a ready
+        const promoteStatus = task.agent_id ? 'ready' : 'queue'
+        clawDb.updateTaskStatus(id, promoteStatus, null)
+        eventBus.emit('claw:task:updated', {
+          taskId: id,
+          status: promoteStatus,
+        })
       }
     }
 
     return success(res, { records: created })
+  })
+)
+
+/**
+ * @Api /api/claw/task/generateTitle
+ * @Summary Generate a concise title from description using AI
+ * @BodyParam description string Task description text
+ * @ReturnDataExample {"title":"Generated Title"}
+ */
+router.post(
+  '/claw/task/generateTitle',
+  apiHandler(async (req, res) => {
+    const { description } = req.body
+    const authReq = req as unknown as AuthRequest
+    const userId = authReq.user.userId
+    const tenantId = authReq.user.tenantId
+    const { locale } = useI18n(req)
+
+    const desc = String(description ?? '').trim()
+    if (!desc) {
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'Description is required')
+    }
+
+    const modelConfigList = await resolveModelConfigListByParamName(
+      paramDb,
+      tenantId,
+      userId,
+      'TaskTitleModel'
+    )
+
+    const systemPrompt = promptI18n(PROMPT_TASK_TITLE, locale)
+
+    const result = await modelCall({
+      tenantId,
+      userId,
+      biz: 'TaskTitleGenerate',
+      bizId: '0',
+      modelConfigList,
+      systemPrompt,
+      userPrompt: desc.slice(0, 500),
+      temperature: 0.3,
+      maxRetry: 1,
+    })
+
+    const title =
+      result.type === 'text' ? result.content.trim().slice(0, 50) : ''
+    return success(res, { title })
+  })
+)
+
+/**
+ * @Api /api/claw/task/generateEstimatedHours
+ * @Summary Generate estimated hours from description using AI
+ * @BodyParam title string? Task title (optional)
+ * @BodyParam description string Task description text
+ * @ReturnDataExample {"estimatedHours":4}
+ */
+router.post(
+  '/claw/task/generateEstimatedHours',
+  apiHandler(async (req, res) => {
+    const { title, description } = req.body
+    const authReq = req as unknown as AuthRequest
+    const userId = authReq.user.userId
+    const tenantId = authReq.user.tenantId
+    const { locale } = useI18n(req)
+
+    const desc = String(description ?? '').trim()
+    if (!desc) {
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'Description is required')
+    }
+
+    const modelConfigList = await resolveModelConfigListByParamName(
+      paramDb,
+      tenantId,
+      userId,
+      'TaskTitleModel'
+    )
+
+    const taskTitle = title ? String(title).trim() : ''
+    const systemPrompt = promptI18n(PROMPT_ESTIMATED_HOURS, locale)
+
+    const userPrompt = taskTitle
+      ? `Title: ${taskTitle}\nDescription: ${desc}`
+      : `Description: ${desc}`
+
+    const result = await modelCall({
+      tenantId,
+      userId,
+      biz: 'TaskEstimateHours',
+      bizId: '0',
+      modelConfigList,
+      systemPrompt,
+      userPrompt,
+      temperature: 0.3,
+      maxRetry: 1,
+    })
+
+    let estimatedHours = 0
+    if (result.type === 'text') {
+      const num = parseFloat(result.content.trim())
+      if (!isNaN(num) && num > 0) {
+        estimatedHours = Math.round(num * 2) / 2
+      }
+    }
+    if (estimatedHours <= 0) estimatedHours = 1
+    return success(res, { estimatedHours })
   })
 )
 

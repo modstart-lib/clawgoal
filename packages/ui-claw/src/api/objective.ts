@@ -80,6 +80,26 @@ export const deleteObjective = async (id: number): Promise<void> => {
   await apiClient.post('/claw/objective/delete', { id })
 }
 
+/** Generate a key result title from detail using AI */
+export const generateKeyResultTitle = async (
+  detail: string
+): Promise<string> => {
+  const res = await apiClient.post('/claw/objective/keyResult/generateTitle', {
+    detail,
+  })
+  return res.data.data?.title || ''
+}
+
+/** Generate an objective title from description using AI */
+export const generateObjectiveTitle = async (
+  description: string
+): Promise<string> => {
+  const res = await apiClient.post('/claw/objective/generateTitle', {
+    description,
+  })
+  return res.data.data?.title || ''
+}
+
 export interface GeneratedObjective {
   title: string
   description: string

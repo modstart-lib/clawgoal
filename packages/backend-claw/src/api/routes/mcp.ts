@@ -36,7 +36,11 @@ function mapMcpRow(r: any): any {
   if (r.tools) {
     tools = safeJsonParse(r.tools, null, 'mcp.tools')
   }
-  return { ...r, config, tools }
+  let icon = null
+  if (r.icon) {
+    icon = safeJsonParse(r.icon, null, 'mcp.icon')
+  }
+  return { ...r, config, tools, icon }
 }
 
 /**
@@ -90,7 +94,7 @@ router.post(
 router.post(
   '/claw/mcp/add',
   apiHandler(async (req, res) => {
-    const { name, title, type, enable, config, description } =
+    const { name, title, type, enable, config, description, icon } =
       req.body as AddMcpInput
     const { t } = useI18n(req)
     if (!name || !title || !type) {
@@ -119,6 +123,7 @@ router.post(
       enable,
       config,
       description,
+      icon,
     })
     return success(res, mapMcpRow(row), t('claw.mcpCreated'))
   })

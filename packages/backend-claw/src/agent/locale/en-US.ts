@@ -13,7 +13,7 @@ export default {
     'Idea catcher that automatically identifies and saves creative thoughts from every message, including images.',
   'claw.sparkCatcher.quickCaptureAction.title': 'Quick Capture Idea',
   'claw.sparkCatcher.quickCaptureAction.template':
-    'Record this spark in the "Inspiration" project note. If it is an image message, extract the idea from the image content and record it.\n\nIdea:\n{{idea}}\n\nReference:\n{{source}}',
+    'Record this spark in the current project note. If it is an image message, extract the idea from the image content and record it.\n\nIdea:\n{{idea}}\n\nReference:\n{{source}}',
   'claw.sparkCatcher.quickCaptureAction.fields.idea': 'Idea Description',
   'claw.sparkCatcher.quickCaptureAction.fields.source': 'Reference (optional)',
   'claw.supervisor.title': 'Supervisor',

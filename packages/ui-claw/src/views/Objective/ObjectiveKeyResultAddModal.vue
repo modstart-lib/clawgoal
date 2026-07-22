@@ -4,7 +4,8 @@
     :mask-closable="false"
     :open="open"
     :title="t('claw.objective.addKeyResult')"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @cancel="$emit('update:open', false)"
   >
@@ -121,26 +122,35 @@
             <div>
               <label
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
-                >{{ t('claw.objective.krTitleLabel') }}
+                >{{ t('claw.objective.krDetailLabel') }}
                 <span class="text-red-500">*</span></label
               >
-              <a-input
-                v-model:value="form.title"
-                :placeholder="t('claw.objective.krTitleFullPlaceholder')"
-                class="!rounded-xl"
+              <MarkdownEditor
+                v-model="form.detail"
+                :placeholder="t('claw.objective.krDetailFullPlaceholder')"
               />
             </div>
             <div>
               <label
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
-                >{{ t('claw.objective.krDetailLabel') }}</label
+                >{{ t('claw.objective.krTitleLabel') }}</label
               >
-              <a-textarea
-                v-model:value="form.detail"
-                :placeholder="t('claw.objective.krDetailFullPlaceholder')"
-                :auto-size="{ minRows: 3, maxRows: 6 }"
-                class="!rounded-xl"
-              />
+              <div class="flex items-center gap-2">
+                <a-input
+                  v-model:value="form.title"
+                  :placeholder="
+                    autoGen.generatingTitle.value
+                      ? t('claw.objective.titlePlaceholderGenerating')
+                      : t('claw.objective.krTitleFullPlaceholder')
+                  "
+                  class="!rounded-xl flex-1"
+                  @focus="autoGen.handleTitleFocus"
+                />
+                <AiRegenerateButton
+                  :loading="autoGen.generatingTitle.value"
+                  @click="autoGen.regenerateTitle()"
+                />
+              </div>
             </div>
             <div>
               <label
@@ -177,21 +187,35 @@
                   class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
                   >{{ t('claw.objective.estimatedHoursLabel') }}</label
                 >
-                <a-input-number
-                  v-model:value="form.estimatedHours"
-                  class="!w-full"
-                  :min="0.5"
-                  :step="0.5"
-                  :placeholder="t('claw.objective.estimatedHoursPlaceholder')"
-                />
+                <div class="flex items-center gap-2">
+                  <a-input-number
+                    v-model:value="form.estimatedHours"
+                    class="flex-1"
+                    :min="0.5"
+                    :step="0.5"
+                    :placeholder="t('claw.objective.estimatedHoursPlaceholder')"
+                  />
+                  <AiRegenerateButton
+                    :loading="autoGen.calculatingHours.value"
+                    @click="autoGen.regenerateHours()"
+                  />
+                </div>
               </div>
             </div>
             <div class="flex justify-end">
               <a-button type="primary" :loading="saving" @click="handleSave">
-                <div class="inline-flex items-center gap-1">
-                  <Plus class="w-4 h-4" aria-hidden="true" />
-                  {{ t('common.add') }}
-                </div>
+                <template v-if="autoGen.generatingTitle.value">
+                  {{ t('claw.objective.generatingTitle') }}
+                </template>
+                <template v-else-if="autoGen.calculatingHours.value">
+                  {{ t('claw.objective.calculatingEstimatedHours') }}
+                </template>
+                <template v-else>
+                  <div class="inline-flex items-center gap-1">
+                    <Check class="w-4 h-4" aria-hidden="true" />
+                    {{ t('common.add') }}
+                  </div>
+                </template>
               </a-button>
             </div>
           </div>
@@ -203,12 +227,21 @@
 
 <script setup lang="ts">
 import AiGenerating from '@/components/AiGenerating.vue'
-import { addKeyResult, batchGenerateKeyResults } from '@/claw/api/objective'
+import MarkdownEditor from '@/components/MarkdownEditor.vue'
+import {
+  addKeyResult,
+  batchGenerateKeyResults,
+  generateKeyResultTitle,
+} from '@/claw/api/objective'
+import { generateEstimatedHours } from '@/claw/api/task'
 import { message } from 'ant-design-vue'
+import { useAutoGenerate } from '@/composables/useAutoGenerate'
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { testActionSet, testActionUnset } from '@/utils/test'
+import Check from '~icons/lucide/check'
 import PenLine from '~icons/lucide/pen-line'
 import Plus from '~icons/lucide/plus'
+import AiRegenerateButton from '@/components/AiRegenerateButton.vue'
 import Sparkles from '~icons/lucide/sparkles'
 import Trash2 from '~icons/lucide/trash-2'
 import Wand2 from '~icons/lucide/wand-2'
@@ -248,6 +281,26 @@ const defaultForm = () => ({
 })
 const form = reactive(defaultForm())
 const saving = ref(false)
+
+const autoGen = useAutoGenerate({
+  sourceField: () => form.detail,
+  titleField: () => form.title,
+  setTitle: (v: string) => {
+    form.title = v
+  },
+  generateTitle: async (detail: string) => {
+    const title = await generateKeyResultTitle(detail)
+    return title || ''
+  },
+  hoursField: () => form.estimatedHours,
+  setHours: (v: number) => {
+    form.estimatedHours = v
+  },
+  generateHours: async (title: string, detail: string) => {
+    const hours = await generateEstimatedHours(title, detail)
+    return hours || 0
+  },
+})
 
 onMounted(() => {
   testActionSet('modal.fillTitle', (val: string) => {
@@ -325,12 +378,17 @@ async function handleBatchSave() {
 }
 
 const handleSave = async () => {
-  if (!form.title.trim()) {
-    message.warning(t('claw.objective.krTitleRequired'))
+  if (!form.detail.trim()) {
+    message.warning(t('claw.objective.krDetailRequired'))
     return
   }
   saving.value = true
   try {
+    await autoGen.generateBeforeSubmit()
+    if (!form.title.trim()) {
+      message.warning(t('claw.objective.krTitleRequired'))
+      return
+    }
     await addKeyResult({
       objectiveId: props.objectiveId,
       title: form.title.trim(),

@@ -19,6 +19,7 @@ export interface ProjectItem {
   objectiveCount: number
   taskCount: number
   agentCount: number
+  metricCount: number
   createdAt: string
 }
 

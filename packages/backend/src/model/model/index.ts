@@ -21,17 +21,21 @@ import {
 } from '@langchain/core/messages'
 import { z } from 'zod'
 import { zodToJsonSchema } from 'zod-to-json-schema'
-import { getModelConfigList, ModelConfig } from '../../config'
+import { getModelConfigList, ModelConfig } from '../../utils/setting.js'
 import { logger } from '../../utils/logger'
 import { jsonParse, jsonStringify } from '../../utils/json.js'
 import { serializeModelInvokeError } from '../../utils/modelInvokeDebug'
 import { insertModelLog } from '../../utils/modelLog.js'
 import type { AgentContext, ToolContext } from '../../model/types'
 import { generateId } from '../../utils/utils'
-import { fetchImageAsDataUrl } from '../../utils/file'
+
 import { createClaudeLangChainModel } from './claude'
 import { createGeminiLangChainModel } from './custom'
 import { createOpenAILangChainModel } from './openai'
+import {
+  formatToolResultForModel,
+  type ToolResult,
+} from '../../agent/tools/index.js'
 
 export type { AgentContext, ToolContext } from '../../model/types'
 
@@ -278,85 +282,6 @@ export function modelCreate(
 }
 
 /**
- * Preprocess messages to convert image URLs to base64 when the model only supports base64 image inputs.
- * When imageInputs does not include 'url' but includes 'base64', remote URLs in image content parts
- * are fetched and converted to base64 data URIs.
- */
-async function preprocessImageInputs(
-  input: BaseMessage[] | string,
-  imageInputs?: string[]
-): Promise<BaseMessage[] | string> {
-  if (typeof input === 'string') return input
-
-  const needsUrlToBase64 =
-    imageInputs &&
-    !imageInputs.includes('url') &&
-    imageInputs.includes('base64')
-
-  const processed: BaseMessage[] = []
-  for (const msg of input) {
-    if (!Array.isArray(msg.content)) {
-      processed.push(msg)
-      continue
-    }
-    let modified = false
-    const newContent = await Promise.all(
-      (msg.content as any[]).map(async (part: any) => {
-        if (
-          part?.type === 'image_url' &&
-          part?.image_url?.url &&
-          typeof part.image_url.url === 'string'
-        ) {
-          const url: string = part.image_url.url
-          // Fix data: URI with bad MIME, or convert remote URL to base64
-          const isBadDataUri =
-            url.startsWith('data:') &&
-            (() => {
-              const m = url.match(/^data:([^;]+);base64,/)
-              return (
-                m &&
-                (m[1] === 'application/octet-stream' ||
-                  !m[1].startsWith('image/'))
-              )
-            })()
-          const isRemoteUrl = !url.startsWith('data:') && url.startsWith('http')
-          if (isBadDataUri) {
-            const fixed = await fetchImageAsDataUrl(url)
-            if (fixed) {
-              modified = true
-              return { ...part, image_url: { url: fixed } }
-            }
-            return part
-          }
-          if (needsUrlToBase64 && isRemoteUrl) {
-            const dataUrl = await fetchImageAsDataUrl(url)
-            if (dataUrl) {
-              modified = true
-              return { ...part, image_url: { url: dataUrl } }
-            }
-            // Base64 conversion failed — drop the image part so the model
-            // receives only the text and doesn't get a bare URL it can't handle.
-            modified = true
-            return null
-          }
-          return part
-        }
-        return part
-      })
-    )
-    if (modified) {
-      const MsgClass = msg.constructor as any
-      const filteredContent = newContent.filter((p) => p !== null)
-      const newMsg = new MsgClass({ content: filteredContent })
-      processed.push(newMsg)
-    } else {
-      processed.push(msg)
-    }
-  }
-  return processed
-}
-
-/**
  * Unified Model call method (with retry and logging)
  * Returns one of three possible result types:
  * - json: When schema is provided, returns validated JSON data
@@ -492,11 +417,7 @@ ${schemaExample}`
     try {
       if (onModelCallStart) await onModelCallStart(modelConfig.model)
 
-      const processedInput = await preprocessImageInputs(
-        input,
-        modelConfig.imageInputs
-      )
-      const response = await modelWithTools.invoke(processedInput as any)
+      const response = await modelWithTools.invoke(input as any)
 
       const duration = Date.now() - startTime
       const _usage = (response.usage_metadata ||
@@ -809,11 +730,7 @@ export async function modelStream(
     try {
       const startTime = Date.now()
 
-      const processedInput = await preprocessImageInputs(
-        input,
-        modelConfig.imageInputs
-      )
-      const stream = await model.stream(processedInput as any)
+      const stream = await model.stream(input as any)
 
       const duration = Date.now() - startTime
 
@@ -1034,10 +951,23 @@ export async function executeToolCalls(
           ? await tool.func(args, toolContext)
           : await tool.func(args)
         const resultContent =
-          typeof result === 'string' ? result : jsonStringify(result)
+          typeof result === 'string'
+            ? result
+            : formatToolResultForModel(name, result as ToolResult)
         logInstance.info({ context, toolName: name }, 'Tool.Result')
         if (onModelToolsEnd)
-          await onModelToolsEnd(name, 'success', resultContent, undefined)
+          await onModelToolsEnd(
+            name,
+            typeof result === 'string' || (result as ToolResult).success
+              ? 'success'
+              : 'fail',
+            typeof result === 'string' || (result as ToolResult).success
+              ? resultContent
+              : undefined,
+            typeof result === 'string' || (result as ToolResult).success
+              ? undefined
+              : (result as ToolResult).error
+          )
         return new ToolMessage({
           tool_call_id: id,
           content: resultContent,

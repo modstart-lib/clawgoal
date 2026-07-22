@@ -20,12 +20,12 @@
  * prod 构建时函数体内的 #if DEV 块被移除，函数变为空操作，零开销。
  */
 
-export type TestAction = (arg?: any) => Promise<void> | void
+export type TestAction = (arg?: any) => Promise<any> | any
 
 export interface TestRegistry {
   setAction(name: string, fn: TestAction): void
   unsetAction(name: string): void
-  callAction(name: string, arg?: any): Promise<void>
+  callAction(name: string, arg?: any): Promise<any>
   listActions(): string[]
   navigateTo(path: string): Promise<void>
 }

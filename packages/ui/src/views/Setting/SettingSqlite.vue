@@ -37,6 +37,8 @@ const rowsResult = ref<DbRowsResult | null>(null)
 const rowsLoading = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(20)
+const sortBy = ref<string | undefined>(undefined)
+const sortOrder = ref<'asc' | 'desc' | undefined>(undefined)
 
 const editVisible = ref(false)
 const editRow = ref<Record<string, any>>({})
@@ -96,6 +98,8 @@ async function selectTable(tableName: string) {
   currentPage.value = 1
   rowsResult.value = null
   schema.value = []
+  sortBy.value = undefined
+  sortOrder.value = undefined
   try {
     schema.value = await getTableSchema(selectedDb.value.path, tableName)
   } catch {}
@@ -110,13 +114,27 @@ async function loadRows() {
       selectedDb.value.path,
       selectedTable.value,
       currentPage.value,
-      pageSize.value
+      pageSize.value,
+      sortBy.value,
+      sortOrder.value
     )
   } catch (e: any) {
     message.error(e?.message || t('settingSqlite.loadDataFailed'))
   } finally {
     rowsLoading.value = false
   }
+}
+
+function onSortChange(column: string, order: 'asc' | 'desc' | undefined) {
+  if (order) {
+    sortBy.value = column
+    sortOrder.value = order
+  } else {
+    sortBy.value = undefined
+    sortOrder.value = undefined
+  }
+  currentPage.value = 1
+  loadRows()
 }
 
 watch(currentPage, loadRows)
@@ -225,10 +243,13 @@ async function doDeleteRow(row: Record<string, any>) {
           :total="total"
           :page="currentPage"
           :page-size="pageSize"
+          :sort-by="sortBy"
+          :sort-order="sortOrder"
           @update:page="currentPage = $event"
           @edit="openEdit"
           @delete="doDeleteRow"
           @refresh="loadRows"
+          @sort-change="onSortChange"
         />
       </div>
     </div>

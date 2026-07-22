@@ -26,8 +26,8 @@ import {
 export type WorkflowMode = 'idle' | 'active' | 'paused'
 
 export interface WorkflowPausedContext {
-  /** Pipeline key that was running when paused */
-  pipelineKey: string
+  /** Workflow name that was running when paused */
+  workflowName: string
   /** Serialized message history at the point of pause */
   messages: SerializedMessage[]
   /** state.context values at the point of pause */
@@ -43,10 +43,12 @@ export interface WorkflowPausedContext {
 
 export interface SessionWorkflowData {
   mode: WorkflowMode
-  /** Current (or most recently active) pipeline key */
-  pipelineKey: string
+  /** Current (or most recently active) workflow name */
+  currentWorkflowName?: string
+  /** External workflow log ID — used by asksTool to link asks messages to the workflow card */
+  workflowLogId?: number
   /** Paused context when mode === 'paused' */
-  pausedContext?: WorkflowPausedContext
+  paused?: WorkflowPausedContext
   /** Stack of previously paused workflows for "restore previous" */
   stack: WorkflowPausedContext[]
 }
@@ -54,7 +56,7 @@ export interface SessionWorkflowData {
 // ─── Default state ────────────────────────────────────────────────────────────
 
 function defaultWorkflowData(): SessionWorkflowData {
-  return { mode: 'idle', pipelineKey: '', stack: [] }
+  return { mode: 'idle', currentWorkflowName: '', stack: [] }
 }
 
 // ─── R/W helpers ──────────────────────────────────────────────────────────────
@@ -64,7 +66,13 @@ function readRaw(sessionId: number): SessionWorkflowData {
   const data = clawDb.getSessionData(sessionId)
   const raw = data['_workflow']
   if (!raw || typeof raw !== 'object') return defaultWorkflowData()
-  return raw as SessionWorkflowData
+  const wf = raw as SessionWorkflowData
+  return {
+    mode: wf.mode ?? 'idle',
+    currentWorkflowName: wf.currentWorkflowName ?? '',
+    paused: wf.paused,
+    stack: wf.stack ?? [],
+  }
 }
 
 function writeRaw(sessionId: number, wf: SessionWorkflowData): void {
@@ -79,30 +87,32 @@ export function getSessionWorkflow(sessionId: number): SessionWorkflowData {
   return readRaw(sessionId)
 }
 
-/** Mark workflow as active — called at the start of _runGraph */
+/** Mark workflow as active — called at the start of workflow execution */
 export function setWorkflowActive(
   sessionId: number,
-  pipelineKey: string
+  workflowName: string,
+  workflowLogId?: number
 ): void {
   const wf = readRaw(sessionId)
   writeRaw(sessionId, {
     ...wf,
     mode: 'active',
-    pipelineKey,
+    currentWorkflowName: workflowName,
+    workflowLogId: workflowLogId ?? wf.workflowLogId,
   })
 }
 
-/** Serialize and save paused state — called when ASKS_SENTINEL detected */
+/** Serialize and save paused state when workflow execution asks for user input. */
 export function setWorkflowPaused(
   sessionId: number,
-  pipelineKey: string,
+  workflowName: string,
   messages: BaseMessage[],
   context: Record<string, unknown>,
   executedNodes?: string[]
 ): void {
   const wf = readRaw(sessionId)
-  const pausedContext: WorkflowPausedContext = {
-    pipelineKey,
+  const paused: WorkflowPausedContext = {
+    workflowName,
     messages: serializeMessages(messages),
     context,
     pausedAt: new Date().toISOString(),
@@ -111,8 +121,8 @@ export function setWorkflowPaused(
   writeRaw(sessionId, {
     ...wf,
     mode: 'paused',
-    pipelineKey,
-    pausedContext,
+    currentWorkflowName: workflowName,
+    paused,
   })
 }
 
@@ -121,24 +131,24 @@ export function setWorkflowIdle(sessionId: number): void {
   const wf = readRaw(sessionId)
   writeRaw(sessionId, {
     mode: 'idle',
-    pipelineKey: '',
+    currentWorkflowName: '',
     stack: wf.stack ?? [],
   })
 }
 
-/** Push current paused context onto stack, start a new pipeline */
+/** Push current paused context onto stack, start a new workflow */
 export function pushWorkflowStack(
   sessionId: number,
-  pipelineKey: string
+  workflowName: string
 ): void {
   const wf = readRaw(sessionId)
   const newStack = [...(wf.stack ?? [])]
-  if (wf.mode === 'paused' && wf.pausedContext) {
-    newStack.push(wf.pausedContext)
+  if (wf.mode === 'paused' && wf.paused) {
+    newStack.push(wf.paused)
   }
   writeRaw(sessionId, {
     mode: 'active',
-    pipelineKey,
+    currentWorkflowName: workflowName,
     stack: newStack,
   })
 }
@@ -156,8 +166,8 @@ export function popWorkflowStack(
   const restored = newStack.pop()!
   writeRaw(sessionId, {
     mode: 'paused',
-    pipelineKey: restored.pipelineKey,
-    pausedContext: restored,
+    currentWorkflowName: restored.workflowName,
+    paused: restored,
     stack: newStack,
   })
   return restored
@@ -172,14 +182,14 @@ export function deserializePausedMessages(
 
 /**
  * Search across all recent sessions for the agent to find one that is paused.
- * Used when the current session has no pausedContext but the user is answering
+ * Used when the current session has no paused workflow but the user is answering
  * an asks question that originated in a different session.
  */
 export function findPausedWorkflowSession(
   agentId: number,
   tenantId: number,
   userId: number
-): { sessionId: number; pausedContext: WorkflowPausedContext } | null {
+): { sessionId: number; paused: WorkflowPausedContext } | null {
   const sessions = clawDb.listChatSessions(tenantId, userId, agentId, 50, 0)
   for (const session of sessions) {
     const data = clawDb.getSessionData(session.id)
@@ -188,11 +198,12 @@ export function findPausedWorkflowSession(
       wf &&
       typeof wf === 'object' &&
       (wf as SessionWorkflowData).mode === 'paused' &&
-      (wf as SessionWorkflowData).pausedContext
+      (wf as SessionWorkflowData).paused
     ) {
+      const paused = (wf as SessionWorkflowData).paused!
       return {
         sessionId: session.id,
-        pausedContext: (wf as SessionWorkflowData).pausedContext!,
+        paused,
       }
     }
   }

@@ -284,22 +284,27 @@ const loadData = async () => {
   }
 }
 
+let pollTimer: ReturnType<typeof setInterval> | undefined
+
 onMounted(() => {
   testActionSet('list.refresh', () => loadData())
   testActionSet('list.add', () => openAddModal())
   testActionSet('list.search', (kw: string) => {
     searchKeyword.value = kw
   })
+  agentStore.load()
+  loadData()
+  // 定时轮询刷新列表，使 lastRun 等字段能自动更新
+  pollTimer = setInterval(loadData, 30_000)
 })
 onUnmounted(() => {
   testActionUnset('list.refresh')
   testActionUnset('list.add')
   testActionUnset('list.search')
-})
-
-onMounted(() => {
-  agentStore.load()
-  loadData()
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = undefined
+  }
 })
 
 // ─── 新建 / 编辑 ──────────────────────────────────────────────────────────────
@@ -377,6 +382,8 @@ const handleRunNow = async (id: number) => {
   try {
     await runCronTaskNow(id)
     message.success(t('claw.cron.runNowSuccess'))
+    // 立即刷新列表，使 lastRun 和 totalRuns 实时更新
+    await loadData()
   } catch (e: any) {
     message.error(e.message || t('claw.cron.operationFailed'))
   }

@@ -5,8 +5,9 @@
 import fs from 'fs'
 import path from 'path'
 import pino from 'pino'
-import { config } from '../config'
 import { logger } from '../utils/logger.js'
+import { pinoConfigTimezoneTimestamp } from '../utils/time.js'
+import { getCurrentAgentSetting } from '../utils/setting.js'
 import type { AgentExecutor } from './agentExecutor.js'
 
 /**
@@ -33,7 +34,7 @@ export function createAgentLogger(
       return pino(
         {
           level: 'debug',
-          timestamp: pino.stdTimeFunctions.isoTime,
+          timestamp: pinoConfigTimezoneTimestamp,
           // errorKey 设为 'pinoErr'：防止 pino-pretty 将 'err' 追加到 errorLikeObjectKeys
           errorKey: 'pinoErr',
         },
@@ -61,7 +62,7 @@ export function createAgentLogger(
       return pino(
         {
           level: 'info',
-          timestamp: pino.stdTimeFunctions.isoTime,
+          timestamp: pinoConfigTimezoneTimestamp,
           errorKey: 'pinoErr',
         },
         logStream
@@ -89,7 +90,11 @@ export function createAgentLoggerFromTaskId(
   name: string
 ): pino.Logger {
   const fakeExecutor = {
-    logDir: path.resolve(config.agentTask.path, taskId.toString(), 'logs'),
+    logDir: path.resolve(
+      getCurrentAgentSetting().taskPath,
+      taskId.toString(),
+      'logs'
+    ),
   } as unknown as AgentExecutor
   return createAgentLogger(fakeExecutor, name)
 }

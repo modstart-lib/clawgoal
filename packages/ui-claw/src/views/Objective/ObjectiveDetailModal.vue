@@ -3,7 +3,8 @@
     :keyboard="false"
     :mask-closable="false"
     :open="open"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @cancel="$emit('update:open', false)"
   >
@@ -50,12 +51,9 @@
 
     <div v-if="objective" class="space-y-5">
       <!-- 描述 -->
-      <p
-        v-if="objective.description"
-        class="text-sm text-gray-500 dark:text-gray-400 leading-relaxed"
-      >
-        {{ objective.description }}
-      </p>
+      <div v-if="objective.description" class="text-sm">
+        <MarkdownViewer :content="objective.description" />
+      </div>
 
       <!-- 时间 & 结果 -->
       <div
@@ -227,6 +225,7 @@ import { deleteObjective, listKeyResults } from '@/claw/api/objective'
 import { OBJECTIVE_STATUS_BADGE, OBJECTIVE_STATUS_LABEL } from './constant'
 import DatetimeViewer from '@/components/DatetimeViewer.vue'
 import LabelSelector from '@/components/LabelSelector.vue'
+import MarkdownViewer from '@/components/MarkdownViewer.vue'
 import { getIconComponent } from '@/components/icons/icons'
 import { Modal, message } from 'ant-design-vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'

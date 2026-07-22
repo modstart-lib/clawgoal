@@ -10,8 +10,8 @@ CREATE TABLE IF NOT EXISTS "api_token" (
   "expire"      TEXT    NOT NULL,
   "title"       TEXT,
   "last_use_time" TEXT,
-  "created_at"  TEXT    NOT NULL DEFAULT (datetime('now')),
-  "updated_at"  TEXT    NOT NULL DEFAULT (datetime('now'))
+  "created_at"  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updated_at"  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "api_token_token_key" ON "api_token"("token");
 CREATE INDEX IF NOT EXISTS "api_token_tenant_id_idx" ON "api_token"("tenant_id");

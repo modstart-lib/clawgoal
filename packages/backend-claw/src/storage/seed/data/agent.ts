@@ -1,8 +1,10 @@
 import path from 'path'
+import { fileURLToPath } from 'node:url'
 import { daysAgo } from '../../../../../backend/src/storage/seed/util'
 
 // 使用文件自身位置计算项目根目录，避免依赖 process.cwd()（在 packages/backend 下启动时会路径偏移）
-const PROJECT_ROOT = path.resolve(import.meta.dir, '../../../../../..')
+const __filename = fileURLToPath(import.meta.url)
+const PROJECT_ROOT = path.resolve(path.dirname(__filename), '../../../../../..')
 
 export const agents = [
     {
@@ -25,12 +27,12 @@ export const agents = [
         roleName: 'programer', active: true, workStatus: 'idle', avatar: '/api/mock/randomAvatar?seed=lu-ban',
         channelIds: [], projectId: 2,
         createdAt: daysAgo(30),
-        param: { codespace: path.join(PROJECT_ROOT, 'storage/test-workspace'), runtime: 'local', runner: 'opencode' },
+        param: { workdir: path.join(PROJECT_ROOT, 'storage/test-workspace'), workspaceHost: '-1', aiExecutor: 'opencode', model: 'opencode-go/deepseek-v4-flash' },
         config: {
             name: 'programer', title: '鲁班',
             description: '巧夺天工的匠人祖师，精通架构设计与代码实现，化腐朽为神奇',
             model: { temperature: 0.3, maxTokens: 8192 },
-            capabilities: { tools: ['runtime_list', 'runtime_execute', 'runtime_system_info', 'runtime_shell', 'runtime_file_read', 'runtime_file_write', 'runtime_grep', 'audit_codespace_submit', 'audit_codespace_accept', 'audit_codespace_change', 'audit_codespace_cancel'], skills: ['programer-dev-init', 'programer-test-init'], mcps: [] },
+            capabilities: { tools: ['workspace_host_list', 'workspace_host_execute', 'workspace_host_system_info', 'workspace_host_shell', 'workspace_host_file_read', 'workspace_host_file_stat', 'workspace_host_dir_list', 'workspace_host_file_write', 'workspace_host_grep'], skills: [], mcps: [] },
             models: { default: { name: 'default', temperature: 0.3, maxTokens: 8192 } },
         },
     },
@@ -50,7 +52,7 @@ export const agents = [
     },
     {
         id: 15, title: '上官婉儿',
-        description: '自动识别并捕获每条消息中的灵感，提炼后存入灵感项目笔记。',
+        description: '自动识别并捕获每条消息中的灵感，提炼后存入当前项目笔记。',
         roleName: 'sparkCatcher', active: true, workStatus: 'idle', avatar: '/api/mock/randomAvatar?seed=shangguan-waner',
         channelIds: [], projectId: 1,
         createdAt: daysAgo(30),

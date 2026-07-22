@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS claw_metric_item (
   -- 指标数值，支持小数
   value         REAL     NOT NULL DEFAULT 0,
   -- 备注说明
-  remark        TEXT
+  remark        TEXT,
+  UNIQUE(project_id, day, name)
 );
 
 CREATE TRIGGER IF NOT EXISTS claw_metric_item_updated_at

@@ -30,7 +30,8 @@ const open = ref(false)
     :mask-closable="false"
     :title="title || t('logViewerButton.logsTitle')"
     :footer="null"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
   >
     <LogViewer :content="logs" :max-height="maxHeight || '65vh'" theme="dark" />
   </a-modal>

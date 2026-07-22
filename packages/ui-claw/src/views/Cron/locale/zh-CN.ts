@@ -33,6 +33,7 @@ export default {
   'claw.cron.runNowBtn': '立即执行',
   'claw.cron.runNowSuccess': '任务已触发执行',
   'claw.cron.viewLogs': '查看日志',
+  'claw.cron.viewLogsTip': '查看该任务的执行日志',
   'claw.cron.editBtn': '修改',
   'claw.cron.deleteConfirm': '确认删除该任务？',
   'claw.cron.deleteBtn': '删除',

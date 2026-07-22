@@ -4,7 +4,8 @@
     :keyboard="false"
     :mask-closable="false"
     :footer="null"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     centered
     wrap-class-name="backdrop-blur-sm"
   >

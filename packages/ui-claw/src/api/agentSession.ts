@@ -10,6 +10,7 @@ export interface ChatSession {
   title: string
   message_count: number
   data: Record<string, unknown>
+  isRunning?: boolean
 }
 
 export const listChatSessions = async (
@@ -44,6 +45,13 @@ export const switchChatSession = async (
     sessionId,
   })
   return response.data.data
+}
+
+export const editChatSession = async (
+  id: number,
+  title: string
+): Promise<void> => {
+  await apiClient.post('/claw/agentSession/edit', { id, title })
 }
 
 export const deleteChatSession = async (id: number): Promise<void> => {

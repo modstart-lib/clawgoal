@@ -36,6 +36,8 @@ export interface McpRow {
   description: string | null
   /** JSON 数组：[{name, description, inputSchema}]，连接成功后写入 */
   tools: string | null
+  /** 图标配置 JSON（如 {"icon":"Target","color":"blue"}），由前端的 IconImageSelector 组件生成 */
+  icon?: string | null
 }
 
 export interface AddMcpInput {
@@ -47,6 +49,8 @@ export interface AddMcpInput {
   enable?: boolean
   config?: McpConfig
   description?: string
+  /** 图标配置对象 { icon, color }，由前端的 IconImageSelector 生成，存入 DB 前会被 JSON.stringify */
+  icon?: any | null
 }
 
 export interface UpdateMcpInput {
@@ -64,4 +68,6 @@ export interface UpdateMcpInput {
   description?: string
   /** JSON 数组字符串，null 表示清空 */
   tools?: string | null
+  /** 图标配置对象 { icon, color }，由前端的 IconImageSelector 生成，存入 DB 前会被 JSON.stringify */
+  icon?: any | null
 }

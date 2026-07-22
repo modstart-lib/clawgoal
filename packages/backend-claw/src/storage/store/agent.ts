@@ -24,7 +24,7 @@ export interface AgentRow {
   avatar_config: string | null
   /** JSON 字符串，用户为该 Agent 填写的 param 值（对象），由角色 config.yaml param 字段定义 */
   param: string | null
-  /** 所属项目 ID（NULL 表示不属于任何项目） */
+  /** 所属项目 ID（NULL 仅用于 supervisor 或历史数据） */
   project_id: number | null
 }
 

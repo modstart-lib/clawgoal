@@ -5,7 +5,7 @@ import type {
   WorkflowExecuteContext,
   WorkflowSchedule,
 } from '../../../../backend/src/workflow/type.js'
-import type { AgentGraphSharedContext } from '../types.js'
+import type { WorkflowSharedContext } from '../types.js'
 
 /**
  * ContextRouter node — deterministic context-based routing without any LLM call.
@@ -28,7 +28,7 @@ export default {
     param: NodeRunParam,
     _ctx: WorkflowExecuteContext
   ): Promise<NodeRunResult> {
-    const shared = param.sharedContext as AgentGraphSharedContext
+    const shared = param.sharedContext as WorkflowSharedContext
     const state = shared.state
 
     const data = param.node.properties.data || {}

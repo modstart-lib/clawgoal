@@ -179,3 +179,8 @@ export const listAllWikiSyncLogs = async (
 export const triggerWikiSync = async (id: number): Promise<void> => {
   await apiClient.post('/claw/wiki/sync', { id })
 }
+
+export const generateWikiTitle = async (content: string): Promise<string> => {
+  const res = await apiClient.post('/claw/wiki/generateTitle', { content })
+  return res.data.data?.title || ''
+}

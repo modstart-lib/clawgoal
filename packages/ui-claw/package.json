@@ -13,7 +13,9 @@
   "dependencies": {
     "@clawgoal/ui": "workspace:*",
     "@git-diff-view/vue": "^0.1.5",
-    "cube-character": "0.1.1"
+    "@logicflow/core": "^2.1.1",
+    "cube-character": "0.1.1",
+    "parse-diff": "^0.12.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.3",

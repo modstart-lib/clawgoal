@@ -4,20 +4,23 @@
  */
 import { Router } from 'express'
 import { execFile } from 'child_process'
-import fs from 'fs'
 import { promisify } from 'util'
-import { parseDocument } from 'yaml'
-import {
-  config,
-  getConfigFilePath,
-  normalizeProviderType,
-  reloadConfig,
-} from '../../config/index.js'
+import { normalizeProviderType } from '../../utils/setting.js'
 import { useI18n } from '../../locale/index.js'
 import { resetEmbeddingProvider } from '../../model/embedding/sqliteVecProvider.js'
 import { apiHandler } from '../../utils/api.js'
 import { jsonStringify } from '../../utils/json.js'
 import { error, success } from '../../utils/response.js'
+import {
+  getModelSetting,
+  getCurrentEmbeddingModelSetting,
+  getCurrentModelProvidersSetting,
+  getCurrentRuntimeSetting,
+  setEmbeddingModelSetting,
+  setModelSetting,
+  setModelProvidersSetting,
+  setRuntimeSetting,
+} from '../../utils/setting.js'
 import {
   webComponentDisabledMiddleware,
   supervisorMiddleware,
@@ -27,6 +30,22 @@ import { ResponseCodes } from '../types/constants.js'
 const execFileAsync = promisify(execFile)
 
 const router = Router()
+
+function normalizeModelConfigForSave(
+  model: Record<string, any>
+): Record<string, Array<{ name: string }>> {
+  const result: Record<string, Array<{ name: string }>> = {}
+  for (const [key, list] of Object.entries(model ?? {})) {
+    if (!Array.isArray(list)) continue
+    result[key] = list
+      .map((item) => {
+        const name = item?.nameRef ?? item?.name
+        return typeof name === 'string' && name ? { name } : null
+      })
+      .filter((item): item is { name: string } => item !== null)
+  }
+  return result
+}
 
 // ─── Model Provider ───────────────────────────────────────────────────────────
 
@@ -40,7 +59,7 @@ router.post(
   supervisorMiddleware,
   apiHandler(async (_req, res) => {
     return success(res, {
-      modelProviders: config.modelProviders.map((p) => ({
+      modelProviders: getCurrentModelProvidersSetting().map((p) => ({
         name: p.name,
         provider: p.provider,
         format: p.format,
@@ -79,12 +98,7 @@ router.post(
       )
     }
 
-    const configPath = getConfigFilePath()
-    const rawContent = fs.readFileSync(configPath, 'utf-8')
-    const doc = parseDocument(rawContent)
-
-    doc.set(
-      'modelProviders',
+    await setModelProvidersSetting(
       modelProviders.map((p) => ({
         name: p.name,
         provider: p.provider,
@@ -95,9 +109,6 @@ router.post(
         ...(p.proxyName ? { proxyName: p.proxyName } : {}),
         models: (p.models as any[]).map((m) => ({
           name: m.name,
-          ...(m.imageInputs && m.imageInputs.length > 0
-            ? { imageInputs: m.imageInputs }
-            : {}),
           ...(m.temperature !== undefined && m.temperature !== null
             ? { temperature: m.temperature }
             : {}),
@@ -106,12 +117,6 @@ router.post(
         })),
       }))
     )
-
-    // AUTO_TEST_MODE: skip writing to config file to avoid corrupting it
-    if (process.env.AUTO_TEST_MODE !== '1') {
-      fs.writeFileSync(configPath, doc.toString(), 'utf-8')
-    }
-    reloadConfig()
     return success(res, { saved: true })
   })
 )
@@ -128,9 +133,7 @@ router.post(
   supervisorMiddleware,
   apiHandler(async (_req, res) => {
     return success(res, {
-      embeddingModel: config.embeddingModel ?? {
-        type: 'default',
-      },
+      embeddingModel: getCurrentEmbeddingModelSetting(),
     })
   })
 )
@@ -148,15 +151,7 @@ router.post(
   apiHandler(async (req, res) => {
     const { embeddingModel } = req.body
 
-    const configPath = getConfigFilePath()
-    const rawContent = fs.readFileSync(configPath, 'utf-8')
-    const doc = parseDocument(rawContent)
-
-    doc.set('embeddingModel', embeddingModel)
-    if (process.env.AUTO_TEST_MODE !== '1') {
-      fs.writeFileSync(configPath, doc.toString(), 'utf-8')
-    }
-    reloadConfig()
+    await setEmbeddingModelSetting(embeddingModel)
     resetEmbeddingProvider() // 重置单例，下次调用 getEmbeddingProvider() 将使用新配置
     return success(res, { saved: true })
   })
@@ -173,7 +168,7 @@ router.post(
   '/config/runtime/get',
   supervisorMiddleware,
   apiHandler(async (_req, res) => {
-    return success(res, { runtime: config.runtime ?? {} })
+    return success(res, { runtime: getCurrentRuntimeSetting() })
   })
 )
 
@@ -224,10 +219,6 @@ router.post(
       runtime: Record<string, { path: string; version?: string }>
     }
 
-    const configPath = getConfigFilePath()
-    const rawContent = fs.readFileSync(configPath, 'utf-8')
-    const doc = parseDocument(rawContent)
-
     const runtimeYaml: Record<string, { path: string; version?: string }> = {}
     for (const [key, r] of Object.entries(runtime ?? {})) {
       runtimeYaml[key] = {
@@ -236,11 +227,7 @@ router.post(
       }
     }
 
-    doc.set('runtime', runtimeYaml)
-    if (process.env.AUTO_TEST_MODE !== '1') {
-      fs.writeFileSync(configPath, doc.toString(), 'utf-8')
-    }
-    reloadConfig()
+    await setRuntimeSetting(runtimeYaml)
     return success(res, { saved: true })
   })
 )
@@ -256,7 +243,8 @@ router.post(
   '/config/model/get',
   supervisorMiddleware,
   apiHandler(async (_req, res) => {
-    return success(res, { model: config.model })
+    const model = await getModelSetting()
+    return success(res, { model })
   })
 )
 
@@ -273,15 +261,7 @@ router.post(
   apiHandler(async (req, res) => {
     const { model } = req.body
 
-    const configPath = getConfigFilePath()
-    const rawContent = fs.readFileSync(configPath, 'utf-8')
-    const doc = parseDocument(rawContent)
-
-    doc.set('model', model)
-    if (process.env.AUTO_TEST_MODE !== '1') {
-      fs.writeFileSync(configPath, doc.toString(), 'utf-8')
-    }
-    reloadConfig()
+    await setModelSetting(normalizeModelConfigForSave(model))
     return success(res, { saved: true })
   })
 )

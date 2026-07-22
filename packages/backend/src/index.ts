@@ -13,6 +13,7 @@ import { initDatabase } from './storage/migrate.js'
 import { logger } from './utils/logger.js'
 import { reportSystemError } from './utils/report.js'
 import { error } from './utils/response.js'
+import { getCurrentUploadSetting } from './utils/setting.js'
 import { getLocalTimeStr } from './utils/time.js'
 import { isServerReady, setServerReady } from './serverReady.js'
 
@@ -89,8 +90,9 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
 
 app.use('/api', apiRoutes)
 
-const uploadsPath = config.upload.local.path
-app.use('/uploads', express.static(uploadsPath))
+app.use('/uploads', (req: Request, res: Response, next: NextFunction) => {
+  return express.static(getCurrentUploadSetting().local.path)(req, res, next)
+})
 
 // Serve files from data/public/ at root URL (e.g. /xxx.bin)
 const publicPath = path.join(config.dataPath, 'public')
@@ -199,12 +201,6 @@ process.once('SIGINT', () => gracefulShutdown('SIGINT'))
 
 async function startServer() {
   try {
-    const uploadsPath = config.upload.local.path
-    if (!fs.existsSync(uploadsPath)) {
-      fs.mkdirSync(uploadsPath, { recursive: true })
-      logger.info({ uploadsPath }, 'Created uploads directory')
-    }
-
     const publicPath = path.join(config.dataPath, 'public')
     if (!fs.existsSync(publicPath)) {
       fs.mkdirSync(publicPath, { recursive: true })
@@ -249,6 +245,11 @@ async function startServer() {
 
     // Heavy initialization runs after the port is already open
     await initDatabase()
+    const uploadsPath = getCurrentUploadSetting().local.path
+    if (!fs.existsSync(uploadsPath)) {
+      fs.mkdirSync(uploadsPath, { recursive: true })
+      logger.info({ uploadsPath }, 'Created uploads directory')
+    }
     if (!APP_TYPE || APP_TYPE === 'claw') {
       const { useClaw } = await import('../../backend-claw/src/index.js')
       const { initClaw } = useClaw()
@@ -276,7 +277,7 @@ async function startServer() {
       {
         port: PORT,
         uiPath: uiDistPath,
-        uploadsPath,
+        uploadsPath: getCurrentUploadSetting().local.path,
         apiUrl: `http://localhost:${PORT}/api`,
         wsUrl: `ws://localhost:${PORT}/api/websocket`,
       },

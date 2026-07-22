@@ -97,7 +97,8 @@ const pathParts = () => {
     :confirm-loading="loading"
     :ok-text="t('systemDirSelector.ok')"
     :cancel-text="t('common.cancel')"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @ok="handleConfirm"
     @cancel="handleCancel"
   >

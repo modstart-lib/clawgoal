@@ -12,14 +12,17 @@
 
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative } from 'path'
-import { AppConfig } from '../../../backend/src/config.js'
+import { config } from '../../../backend/src/config/index.js'
 import { getEmbeddingProvider } from '../../../backend/src/model/embedding/sqliteVecProvider.js'
 import { htmlToMarkdownWithTitle } from '../../../backend/src/utils/utils.js'
 import { logger as rootLogger } from '../kernel/logger.js'
 import { clawDb } from '../storage/store/index.js'
-import { t } from '../locale/index.js'
+import { useLocale } from '../locale/index.js'
 
 const logger = rootLogger.child({ module: 'wikiSync' })
+
+/** Translator for background tasks (no HTTP req available — uses system default lang). */
+const { t: tTask } = useLocale(config.lang)
 
 // ─── syncUrl logic ────────────────────────────────────────────────────────────
 
@@ -39,7 +42,7 @@ async function syncOneWiki(
   try {
     const response = await fetch(url, {
       headers: {
-        'User-Agent': `Mozilla/5.0 (compatible; ${AppConfig.title}/1.0)`,
+        'User-Agent': 'Mozilla/5.0 (compatible; Claw/1.0)',
       },
       signal: AbortSignal.timeout(30_000),
     })
@@ -82,7 +85,7 @@ async function syncOneWiki(
     const textForEmbed = [finalWiki?.title, markdown].filter(Boolean).join('\n')
     try {
       await getEmbeddingProvider().upsert(
-        'Wiki',
+        'Wiki' as any,
         `${wiki.project_id}:${wiki.id}`,
         textForEmbed
       )
@@ -133,7 +136,7 @@ function scanMdFiles(dir: string): string[] {
         results.push(fullPath)
         if (results.length > MAX_FILES_LIMIT) {
           throw new Error(
-            `${t('claw.wikiSyncFileLimitExceeded')} (${MAX_FILES_LIMIT})`
+            `${tTask('claw.wikiSyncFileLimitExceeded')} (${MAX_FILES_LIMIT})`
           )
         }
       }
@@ -150,7 +153,11 @@ async function upsertEmbeddingForWiki(
   text: string
 ): Promise<void> {
   try {
-    await getEmbeddingProvider().upsert('Wiki', `${projectId}:${wikiId}`, text)
+    await getEmbeddingProvider().upsert(
+      'Wiki' as any,
+      `${projectId}:${wikiId}`,
+      text
+    )
   } catch (e) {
     logger.warn({ wikiId, err: e }, 'embedding upsert failed')
   }
@@ -179,10 +186,10 @@ async function syncOneSyncPathWiki(
     try {
       stat = statSync(syncPath)
     } catch {
-      throw new Error(`${t('claw.wikiSyncDirNotAccessible')}: ${syncPath}`)
+      throw new Error(`${tTask('claw.wikiSyncDirNotAccessible')}: ${syncPath}`)
     }
     if (!stat.isDirectory()) {
-      throw new Error(`${t('claw.wikiSyncPathNotDir')}: ${syncPath}`)
+      throw new Error(`${tTask('claw.wikiSyncPathNotDir')}: ${syncPath}`)
     }
 
     // 扫描 .md 文件（超过 1000 个直接报错）
@@ -198,7 +205,7 @@ async function syncOneSyncPathWiki(
         // 文件不存在，删除对应 wiki
         clawDb.deleteWiki(existing.id)
         getEmbeddingProvider()
-          .delete('Wiki', `${projectId}:${existing.id}`)
+          .delete('Wiki' as any, `${projectId}:${existing.id}`)
           .catch(() => {})
         logger.info(
           { wikiId: existing.id, path: existing.source_url },
@@ -277,7 +284,7 @@ async function syncOneSyncPathWiki(
 
     clawDb.updateWikiSyncLog(logEntry.id, {
       status: 'success',
-      content: `${t('claw.wikiSyncedFiles')} ${upsertCount}`,
+      content: `${tTask('claw.wikiSyncedFiles')} ${upsertCount}`,
     })
 
     logger.info(

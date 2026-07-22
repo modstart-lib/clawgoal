@@ -5,9 +5,16 @@ import {
   NodeRunParam,
   NodeRunResult,
   WorkflowExecuteContext,
+  WorkflowNode,
   WorkflowSchedule,
 } from '../../type.js'
-import { wt } from '../../i18n.js'
+import { wt, wtl } from '../../i18n.js'
+
+function hasInputField(node: WorkflowNode, name: string): boolean {
+  return (node.properties.inputFields || []).some(
+    (field) => field.name === name
+  )
+}
 
 export default {
   async run(
@@ -60,5 +67,10 @@ export default {
     }
     return result
   },
-  async check() {},
+  async check(node: WorkflowNode, lang?: 'zh-CN' | 'en-US') {
+    if (!hasInputField(node, 'Src'))
+      throw new Error(wtl(lang, 'wfInputFieldRequired', 'Src'))
+    if (!hasInputField(node, 'Dest'))
+      throw new Error(wtl(lang, 'wfInputFieldRequired', 'Dest'))
+  },
 } satisfies WorkflowSchedule

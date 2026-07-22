@@ -51,13 +51,17 @@ export const getTableRows = async (
   dbPath: string,
   table: string,
   page = 1,
-  pageSize = 20
+  pageSize = 20,
+  sortBy?: string,
+  sortOrder?: 'asc' | 'desc'
 ): Promise<DbRowsResult> => {
   const res = await apiClient.post('/setting/sqlite/rows', {
     dbPath,
     table,
     page,
     pageSize,
+    sortBy,
+    sortOrder,
   })
   return res.data.data
 }
@@ -95,6 +99,14 @@ export const updateRow = async (
 export interface DbExecuteResult {
   rows: Record<string, any>[] | null
   affected: number | null
+}
+
+/**
+ * 获取指定 db 的临时下载链接（24h 有效）
+ */
+export const getDownloadDbUrl = async (dbPath: string): Promise<string> => {
+  const res = await apiClient.post('/setting/sqlite/downloadTemp', { dbPath })
+  return res.data.data.url
 }
 
 export const executeSQL = async (

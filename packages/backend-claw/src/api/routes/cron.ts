@@ -27,7 +27,8 @@ const router: Router = Router()
 
 /** Parse action/script from stored prompt JSON */
 function parsePrompt(prompt: string): { action: string; script: string } {
-  const parsed = safeJsonParse(prompt, null, 'cron.prompt')
+  const parsed: Record<string, any> =
+    safeJsonParse(prompt, null, 'cron.prompt') ?? {}
   if (parsed && typeof parsed.action === 'string') {
     return { action: parsed.action, script: parsed.script || '' }
   }
@@ -439,37 +440,66 @@ router.post(
  * @Api /api/claw/cron/log/live
  * @Summary Get live log cron log
  * @BodyParam id number Cron task ID
- * @ReturnDataExample {"isRunning":true,"content":"[INFO] ...","type":"shell"}
+ * @BodyParam startOffset number Character offset to start reading from, default 0
+ * @ReturnDataExample {"isRunning":true,"content":"[INFO] ...","totalLength":1024,"done":false,"type":"shell"}
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 router.post(
   '/claw/cron/log/live',
   apiHandler(async (req, res) => {
-    const { id } = req.body
+    const { id, startOffset = 0 } = req.body
     if (!id) return error(res, ResponseCodes.DEFAULT_ERROR, 'ID is required')
     const cronId = Number(id)
     const isRunning = cronManager.isRunning(cronId)
-    if (!isRunning) {
-      return success(res, { isRunning: false, content: null, type: null })
-    }
     const logFile = cronManager.getRunningLogFile(cronId)
     const { t } = useI18n(req)
+
+    // 无论任务是否仍在运行，只要有日志文件就从中读取剩余内容。
+    // 任务结束后文件仍存在磁盘上，前端需要通过末次拉取拿到完整数据。
     if (logFile) {
       try {
-        const content = readFileSync(logFile, 'utf8')
-        return success(res, { isRunning: true, content, type: 'shell' })
-      } catch {
+        const stats = statSync(logFile)
+        const totalLength = stats.size
+        const from = Math.max(0, Number(startOffset))
+        if (from >= totalLength) {
+          return success(res, {
+            isRunning,
+            content: '',
+            totalLength,
+            done: !isRunning,
+            type: 'shell',
+          })
+        }
+        const fd = readFileSync(logFile, 'utf8')
+        const content = fd.slice(from)
         return success(res, {
-          isRunning: true,
-          content: t('claw.cronLogReading'),
+          isRunning,
+          content,
+          totalLength,
+          done: !isRunning,
           type: 'shell',
         })
+      } catch {
+        // 文件读异常（如被清理），按无日志文件处理
       }
     }
+
+    // 无文件时的兜底
+    if (isRunning) {
+      return success(res, {
+        isRunning: true,
+        content: t('claw.cronAgentExecuting'),
+        totalLength: 0,
+        done: false,
+        type: 'agent',
+      })
+    }
     return success(res, {
-      isRunning: true,
-      content: t('claw.cronAgentExecuting'),
-      type: 'agent',
+      isRunning: false,
+      content: null,
+      totalLength: 0,
+      done: true,
+      type: null,
     })
   })
 )

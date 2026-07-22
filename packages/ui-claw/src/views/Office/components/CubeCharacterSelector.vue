@@ -3,7 +3,8 @@
     :keyboard="false"
     :open="open"
     :footer="null"
-    :width="'min(920px, 90vw)'"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     class="pb-cube-character-selector"
     :styles="{ body: { padding: 0, overflow: 'hidden', borderRadius: '8px' } }"
     centered

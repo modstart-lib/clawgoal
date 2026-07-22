@@ -58,7 +58,7 @@
       :mask-closable="false"
       :title="t('codeInlineViewer.detail')"
       :footer="null"
-      width="min(600px, 90vw)"
+      width="var(--modal-width-default)"
       destroy-on-close
     >
       <div class="py-2">

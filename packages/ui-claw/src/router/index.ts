@@ -39,6 +39,18 @@ export const useClawRoutes = (): RouteRecordRaw[] => [
     meta: { title: 'claw.routerTitleProjectDetail' },
   },
   {
+    path: 'claw/workflow',
+    name: 'ClawWorkflow',
+    component: () => import('@/claw/views/Workflow.vue'),
+    meta: { title: 'claw.routerTitleWorkflow' },
+  },
+  {
+    path: 'claw/workflow/:id/edit',
+    name: 'ClawWorkflowEdit',
+    component: () => import('@/claw/views/Workflow/WorkflowEdit.vue'),
+    meta: { title: 'claw.routerTitleWorkflowEdit', fullscreen: true },
+  },
+  {
     path: 'claw/objectiveTask',
     redirect: '/claw/project',
   },

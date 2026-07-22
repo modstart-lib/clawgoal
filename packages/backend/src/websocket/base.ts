@@ -1,6 +1,6 @@
 /**
  * WebSocket common base class
- * Provides shared message handling logic (e.g. auth) inherited by the manage and extension services.
+ * Provides shared message handling logic (e.g. auth) inherited by WebSocket services.
  */
 import type pino from 'pino'
 import { Server, Socket } from 'socket.io'

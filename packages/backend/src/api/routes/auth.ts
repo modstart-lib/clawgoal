@@ -84,7 +84,7 @@ router.post(
     ) {
       loginAttempts.delete(String(username))
       const token = createToken(config.auth.userId, config.auth.tenantId)
-      eventBus.emit('login:success', {
+      await eventBus.emit('login:success', {
         userId: Number(config.auth.userId),
         username,
         token,
@@ -105,7 +105,7 @@ router.post(
     if (userRecord && userDb.verifyUserPassword(userRecord, String(password))) {
       loginAttempts.delete(String(username))
       const token = createToken(userRecord.id, userRecord.tenantId)
-      eventBus.emit('login:success', {
+      await eventBus.emit('login:success', {
         userId: userRecord.id,
         username: userRecord.username,
         token,
@@ -127,7 +127,10 @@ router.post(
       failCount: newFailCount,
       lockedUntil: delaySeconds > 0 ? Date.now() + delaySeconds * 1000 : 0,
     })
-    eventBus.emit('login:failure', { username, reason: 'invalid_credentials' })
+    await eventBus.emit('login:failure', {
+      username,
+      reason: 'invalid_credentials',
+    })
     return error(res, ResponseCodes.DEFAULT_ERROR, t('authInvalidCredentials'))
   })
 )

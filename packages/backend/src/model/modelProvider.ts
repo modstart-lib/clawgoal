@@ -3,11 +3,12 @@
  *
  * 封装默认提供者/默认模型的读写逻辑，供 API 路由和配置层复用。
  */
-import fs from 'fs'
-import { parseDocument } from 'yaml'
-import { config, getConfigFilePath, reloadConfig } from '../config/index.js'
 import { paramDb } from '../storage/store/userParam.js'
 import { safeJsonParse } from '../utils/json.js'
+import {
+  getCurrentModelProvidersSetting,
+  setModelProvidersSetting,
+} from '../utils/setting.js'
 
 // ─── 类型 ─────────────────────────────────────────────────────────────────────
 
@@ -62,16 +63,12 @@ export async function saveBuiltinParam(
 // ─── config.yaml 自定义 provider 写入 ────────────────────────────────────────
 
 /**
- * 将内存中的 config.modelProviders 同步写回 config.yaml，并 reload。
+ * 将内存中的模型服务商配置同步写回 setting 表。
  * 调用方负责在写入前修改好 providers 数组（isDefault 等字段）。
  */
-export function syncConfigProviders(): void {
-  const configPath = getConfigFilePath()
-  const rawContent = fs.readFileSync(configPath, 'utf-8')
-  const doc = parseDocument(rawContent)
-  const providers = config.modelProviders
-  doc.set(
-    'modelProviders',
+export async function syncConfigProviders(): Promise<void> {
+  const providers = getCurrentModelProvidersSetting()
+  await setModelProvidersSetting(
     providers.map((p) => ({
       name: p.name,
       provider: p.provider,
@@ -83,8 +80,6 @@ export function syncConfigProviders(): void {
       models: p.models,
     }))
   )
-  fs.writeFileSync(configPath, doc.toString(), 'utf-8')
-  reloadConfig()
 }
 
 // ─── 设置默认提供者 ───────────────────────────────────────────────────────────
@@ -103,12 +98,12 @@ export async function setDefaultProvider(
 ): Promise<void> {
   if (providerName === 'builtin') {
     // 清除 config.yaml 中所有自定义 provider 的 isDefault
-    const providers = config.modelProviders
+    const providers = getCurrentModelProvidersSetting()
     if (providers.some((p) => p.isDefault)) {
       providers.forEach((p) => {
         p.isDefault = false
       })
-      syncConfigProviders()
+      await syncConfigProviders()
     }
     // 设内置 param 为默认，若无默认模型则自动选第一个可见模型
     const builtinParam = await getBuiltinParam(tenantId, userId)
@@ -120,11 +115,11 @@ export async function setDefaultProvider(
     await saveBuiltinParam(tenantId, userId, builtinParam)
   } else {
     // 设指定自定义 provider 为默认
-    const providers = config.modelProviders
+    const providers = getCurrentModelProvidersSetting()
     providers.forEach((p) => {
       p.isDefault = p.name === providerName
     })
-    syncConfigProviders()
+    await syncConfigProviders()
     // 清除内置 param 的 isDefault
     const builtinParam = await getBuiltinParam(tenantId, userId)
     if (builtinParam.isDefault) {
@@ -170,12 +165,12 @@ export async function setDefaultModel(
     // 同时将内置设为默认提供者
     if (!builtinParam.isDefault) {
       builtinParam.isDefault = true
-      const providers = config.modelProviders
+      const providers = getCurrentModelProvidersSetting()
       if (providers.some((p) => p.isDefault)) {
         providers.forEach((p) => {
           p.isDefault = false
         })
-        syncConfigProviders()
+        await syncConfigProviders()
       }
     }
     await saveBuiltinParam(tenantId, userId, builtinParam)

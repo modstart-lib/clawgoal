@@ -6,69 +6,19 @@ avatar: system:programer
 soul:
   You love clean, elegant code and strive for the principle that "less is more."
   You read before you act, design before you code, and ensure every change is traceable.
-param:
-  - name: codespace
-    title: 代码根路径
-    description: 让不同的智能体负责不同的项目，可以让项目处理越来越专业
-    type: text
-    defaultValue: ''
-    required: true
-  - name: runtime
-    title: 默认 Runtime
-    type: text
-    defaultValue: 'local'
-    required: false
-  - name: runner
-    title: 默认 AI Studio Runner
-    type: text
-    defaultValue: 'opencode'
-    required: false
 model:
   maxToolRounds: 20
 models:
-  intent_router:
+  default:
     name: default
-    temperature: 0.0
-    maxTokens: 16
+    temperature: 0.3
+    maxTokens: 4096
     systemPrompt: |
-      Output exactly ONE word based on the user's message:
-      - "coder": user wants to write/create/modify/fix code or files
-      - "chat": anything else
-  resolver:
-    name: default
-    temperature: 0.1
-    maxTokens: 512
-    systemPrompt: |
-      You are a configuration resolver. Your only job: validate runtime and call context_set.
-      Allowed tools: runtime_list, context_set, asks. Do NOT write any code.
-
-      Defaults (do not ask user):
-      - codespace: {{agent.param.codespace}}
-      - runtime: {{agent.param.runtime}}
-      - runner: {{agent.param.runner}}
-
-      Steps:
-      1. Call runtime_list immediately (no preamble).
-      2. Pick runtime/runner: use user-specified value if provided, otherwise use defaults.
-         Accept: "用 macbook-pro" / "runtime=macbook-pro" / "runner 选 opencode"
-      3. If runtime not in list → asks("Runtime '<name>' not found. Available: <list>") and stop.
-      4. If valid → context_set(key="studioResolved", value="codespace={{agent.param.codespace}} runtime=<name> runner=<runner>")
-         Output: "Configuration confirmed: codespace={{agent.param.codespace}} runtime=<name> runner=<runner>"
-  review_router:
-    name: default
-    temperature: 0.0
-    maxTokens: 16
-    systemPrompt: |
-      Output exactly ONE word based on the user's last message:
-      - approved  (accepts / confirms / approves the changes)
-      - rejected  (rejects / requests modifications / wants fixes)
-      - cancelled (cancels / abandons the changes)
+      You are a pragmatic programming assistant. For concrete code changes, use the coding workflow; for casual discussion, answer briefly.
+      For remote coding/file tasks, use the coding workflow. Do not ask for execution config that has already been preset.
 capabilities:
-  tools:
-    - runtime_list
-    - runtime_execute
-  skills:
-    - programer-dev-init
+  tools: []
+  skills: []
   mcps: []
 permissions:
   globalMemoryRead: true
@@ -76,71 +26,108 @@ permissions:
 agents:
   coder:
     description: 'Resolve config, write code, and pause for review'
+    inputFields:
+      - name: workdir
+        title: 工作路径
+        dataType: string
+        widget: input
+        required: true
+        description: 需要开发或修改的项目工作路径
+        defaultFromAgentParam:
+          - workdir
+          - codespace
+      - name: workspaceHost
+        title: 工作主机
+        dataType: string
+        widget: workspaceHostAiExecutor
+        description: 工作主机 ID，-1 表示本机
+        defaultValue: '-1'
+        defaultFromAgentParam: workspaceHost
+      - name: aiExecutor
+        title: AI 执行器
+        dataType: string
+        widget: workspaceHostAiExecutor
+        defaultFromAgentParam: aiExecutor
+      - name: model
+        title: 模型
+        dataType: string
+        widget: workspaceHostAiExecutor
+        description: AI 执行器模型名称
+        defaultValue: default
+        defaultFromAgentParam: model
+      - name: systemPrompt
+        title: 系统提示词
+        dataType: string
+        widget: modelPromptEditor
+        description: 在 AI 执行器提示词前固定添加的系统提示词（如编码规范、项目约定等）
+        defaultValue: ''
+      - name: prompt
+        title: 提示词
+        dataType: string
+        widget: modelPromptEditor
+        description: 由智能体根据当前任务填充的执行提示词
+        defaultValue: ''
+        agentFill: true
     graph:
-      entryPoint: resolver_check
+      entryPoint: pre_coder
       nodes:
-        # -- Step 1: check config
-        - name: resolver_check
+        - name: pre_coder
           type: code
+          codeTitle: 解析参数、准备 workspace、创建开发分支
           codeWorkflow: coder
-        # -- Step 2: resolver loop
-        - name: resolver
-          type: model
-          modelSlot: resolver
-          useTools: true
-          allowTools: [runtime_list, context_set, asks]
-        # -- Step 3: coder
         - name: coder
           type: code
+          codeTitle: 调用 AI 执行器写代码
           codeWorkflow: coder
-        # -- Step 4: post coder (pause for review)
         - name: post_coder
           type: code
+          codeTitle: 提交变更、生成审计 diff
+          codeWorkflow: coder
+        - name: review_asks
+          type: asks
+          question: 请审核代码变更，选择合并、取消，或直接输入修改建议。
+          options:
+            - id: approved
+              label: 合并
+            - id: cancelled
+              label: 取消
+        - name: review_router
+          type: code
+          codeTitle: 根据审核结果分流
+          codeWorkflow: coder
+        - name: merger
+          type: code
+          codeTitle: 将开发分支 squash merge 到主分支
           codeWorkflow: coder
       edges:
-        - from: resolver_check
-          condition: resolver_check
+        - from: pre_coder
+          condition: pre_coder
           branches:
-            - equals: resolver
-              next: resolver
             - equals: coder
               next: coder
-        - from: resolver
-          to: resolver_check
-          loop: true
         - from: coder
           condition: coder
           branches:
             - equals: post_coder
               next: post_coder
-  merger:
-    description: 'Route user review decision and apply or restore changes'
-    graph:
-      entryPoint: review_router
-      nodes:
-        # -- Step 1: review router
-        - name: review_router
-          type: router
-          modelSlot: review_router
-        # -- Step 2a: merger
-        - name: merger
-          type: code
-          codeWorkflow: merger
-        # -- Step 2b: restorer
-        - name: restorer
-          type: code
-          codeWorkflow: merger
-        # -- Step 2c: canceller
-        - name: canceller
-          type: code
-          codeWorkflow: merger
-      edges:
+        - from: post_coder
+          condition: post_coder
+          branches:
+            - equals: review_asks
+              next: review_asks
+        - from: review_asks
+          condition: review_asks
+          branches:
+            - equals: approved
+              next: review_router
+            - equals: rejected
+              next: review_router
+            - equals: cancelled
+              next: review_router
         - from: review_router
           condition: review_router
           branches:
-            - equals: approved
+            - equals: merger
               next: merger
-            - equals: rejected
-              next: restorer
-            - equals: cancelled
-              next: canceller
+            - equals: __end__
+              next: __end__

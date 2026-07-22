@@ -5,7 +5,7 @@
     :open="open"
     :title="t('claw.project.wikiBatchAddTitle')"
     :confirm-loading="saving"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :ok-text="t('claw.project.wikiBatchAddOk')"
     @ok="handleSave"
     @cancel="handleCancel"

@@ -5,10 +5,11 @@
       :language="effectiveLanguage"
       :theme="effectiveTheme"
       :preview="preview"
-      :toolbars-exclude="toolbarsExclude"
+      :toolbars-exclude="mergedToolbarsExclude"
       :placeholder="effectivePlaceholder"
+      :style="editorStyle"
       @on-change="handleChange"
-      @on-save="handleSave"
+      @on-upload-img="handleUploadImg"
     />
   </div>
 </template>
@@ -20,6 +21,8 @@ import { MdEditor, config, type ToolbarNames } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { message } from 'ant-design-vue'
+import { uploadImage } from '@/api/upload'
 
 const localeStore = useLocale()
 const { t } = useI18n()
@@ -37,10 +40,24 @@ const props = withDefaults(defineProps<Props>(), {
   modelValue: '',
   language: undefined,
   theme: undefined,
-  preview: true,
+  preview: false,
   placeholder: undefined,
   toolbarsExclude: () => [],
 })
+
+// Auto-expand height: start at ~5 rows, grow with content, cap at viewport
+const editorStyle = computed(() => ({
+  height: 'auto',
+  minHeight: '160px',
+  maxHeight: 'calc(100vh - 200px)',
+}))
+
+const defaultToolbarsExclude: ToolbarNames[] = ['save', 'github']
+
+const mergedToolbarsExclude = computed(() => [
+  ...defaultToolbarsExclude,
+  ...props.toolbarsExclude,
+])
 
 const { isDark } = useTheme()
 const effectiveTheme = computed(
@@ -61,7 +78,13 @@ onMounted(() => {
   config({
     markdownItConfig(md) {
       const defaultRender = md.renderer.rules.link_open
-      md.renderer.rules.link_open = function (tokens, idx, options, env, self) {
+      md.renderer.rules.link_open = function (
+        tokens: any[],
+        idx: number,
+        options: any,
+        env: any,
+        self: any
+      ) {
         tokens[idx].attrSet('target', '_blank')
         tokens[idx].attrSet('rel', 'noopener noreferrer')
         return defaultRender
@@ -83,8 +106,21 @@ const handleChange = (value: string) => {
   emit('change', value)
 }
 
-const handleSave = (value: string) => {
-  emit('save', value)
+const handleUploadImg = async (
+  files: File[],
+  callback: (urls: string[]) => void
+) => {
+  try {
+    const urls: string[] = []
+    for (const file of files) {
+      const res = await uploadImage(file)
+      urls.push(res.url)
+    }
+    callback(urls)
+  } catch (err: any) {
+    message.error(err?.message || t('imageUpload.uploadFailed'))
+    callback([])
+  }
 }
 </script>
 
@@ -100,6 +136,18 @@ const handleSave = (value: string) => {
   border: 1px solid var(--color-glass-border);
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
   transition: border-color 0.3s ease;
+}
+
+/* Auto-expand height: content flex area should grow with parent */
+:deep(.md-editor-content) {
+  flex: 1 1 auto !important;
+  height: auto !important;
+}
+
+/* Input wrapper fills available content area */
+:deep(.md-editor-input-wrapper) {
+  height: auto !important;
+  min-height: 100%;
 }
 
 :deep(.md-editor:focus-within) {

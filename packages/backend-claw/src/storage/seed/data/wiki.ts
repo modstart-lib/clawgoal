@@ -17,7 +17,7 @@ export const wikis = [
 
 \`\`\`
 packages/
-  backend/   — Express API 服务，LangGraph agent
+  backend/   — Express API 服务，Workflow agent
   ui/        — Vue3 前端
   connector/ — 第三方连接器
 \`\`\`

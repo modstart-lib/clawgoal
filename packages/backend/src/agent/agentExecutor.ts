@@ -1,11 +1,11 @@
 /**
  * Agent task executor
- * Responsible for executing LangGraph workflows and managing the task lifecycle
+ * Responsible for executing native agent workflows and managing the task lifecycle
  */
 import path from 'path'
 import type pino from 'pino'
-import { config } from '../config'
 import { logger } from '../utils/logger.js'
+import { getCurrentAgentSetting } from '../utils/setting.js'
 import { generateId } from '../utils/utils.js'
 import { agentEventBus } from './agentEventBus'
 import type { AbstractCheckpointDriver } from './driver/checkpointDriver.js'
@@ -25,7 +25,7 @@ import { AgentUtil } from './util/agentUtil.js'
 /**
  * GraphBuilder type definition
  * Accepts a context object containing the executor instance
- * Returns a compiled LangGraph graph
+ * Returns a compiled native graph
  */
 export type GraphBuilder = (context: NodeContext) => any
 
@@ -159,7 +159,10 @@ export class AgentExecutor {
     this.userId = this.task.userId
     this.tenantId = this.task.tenantId
 
-    this.dir = path.resolve(config.agentTask.path, this.taskId.toString())
+    this.dir = path.resolve(
+      getCurrentAgentSetting().taskPath,
+      this.taskId.toString()
+    )
     this.logDir = path.resolve(this.dir, 'logs')
     this.log = new DbLogDriver(this)
 
@@ -200,7 +203,7 @@ export class AgentExecutor {
 
   /**
    * Execute a task (supports both initial start and resuming from checkpoint)
-   * @param graph LangGraph graph instance
+   * @param graph Native graph instance
    * @param param Execution parameters, includes user response (used when resuming from checkpoint)
    */
   /**
@@ -429,7 +432,7 @@ export class AgentExecutor {
     try {
       if (!this.canStartNewTask()) {
         throw new Error(
-          `Max concurrency reached (${config.agentTask.maxConcurrent})`
+          `Max concurrency reached (${getCurrentAgentSetting().maxConcurrent})`
         )
       }
       if (this.isTaskRunning(taskId)) {
@@ -537,7 +540,7 @@ export class AgentExecutor {
    */
   private static canStartNewTask(): boolean {
     this.cleanExpiredTasks()
-    return this.runningTasks.size < config.agentTask.maxConcurrent
+    return this.runningTasks.size < getCurrentAgentSetting().maxConcurrent
   }
 
   /**

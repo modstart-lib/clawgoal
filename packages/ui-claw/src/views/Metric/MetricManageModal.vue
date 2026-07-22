@@ -5,7 +5,7 @@
     :open="open"
     :title="t('claw.metric.manageMetric')"
     :footer="null"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     @cancel="emit('update:open', false)"
   >
     <LoadingState :loading="loading">

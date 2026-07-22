@@ -1,6 +1,6 @@
 /**
  * Checkpoint driver abstract class
- * Responsible for persisting and restoring LangGraph state
+ * Responsible for persisting and restoring native agent graph state
  */
 import pino from 'pino'
 import type { AgentExecutor } from '../agentExecutor.js'

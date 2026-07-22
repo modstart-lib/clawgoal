@@ -4,7 +4,7 @@
  * Routes:
  *   POST /claw/agentAudit/get      — 获取审核详情
  *   POST /claw/agentAudit/approve  — 批准代码变更
- *   POST /claw/agentAudit/reject   — 拒绝代码变更（附带评审意见）
+ *   POST /claw/agentAudit/reject   — 继续修改代码变更（附带修改建议）
  *   POST /claw/agentAudit/cancel   — 取消审核并终止整个工作流
  */
 import { Router, type IRouter } from 'express'
@@ -13,13 +13,68 @@ import { ResponseCodes } from '../../../../backend/src/api/types/constants'
 import { apiHandler } from '../../../../backend/src/utils/api'
 import { error, success } from '../../../../backend/src/utils/response'
 import { safeJsonParse } from '../../../../backend/src/utils/json.js'
-import { clawEventBus } from '../../kernel/eventBus.js'
+import { eventBus } from '../../event/eventBus.js'
 import { clawDb } from '../../storage/store/index.js'
-import { clawMessage } from '../../types/index.js'
 import type { AgentAuditDiffContent } from '../../storage/store/agentAudit.js'
 import { useI18n } from '../../locale/index.js'
 
 const router: IRouter = Router()
+
+function canSubmitFeedback(input: {
+  status: string
+  decision: 'approved' | 'rejected' | 'cancelled'
+  comment?: string
+  comments?: unknown
+}): boolean {
+  if (input.status !== 'pending') return false
+  if (input.decision !== 'rejected') return true
+  return (
+    Boolean(input.comment?.trim()) ||
+    (Array.isArray(input.comments) && input.comments.length > 0)
+  )
+}
+
+/**
+ * @Api /claw/agentAudit/list
+ * @Summary List audit records
+ * @BodyParam agentId? number Agent ID
+ * @BodyParam sessionId? number Session ID
+ * @BodyParam status? string Audit status
+ * @BodyParam limit? number Limit
+ * @ReturnDataExample {"records":[{"id":1,"status":"pending","type":"diff"}]}
+ */
+router.post(
+  '/claw/agentAudit/list',
+  apiHandler(async (req, res) => {
+    const auth = (req as unknown as AuthRequest).user
+    const { agentId, sessionId, status, limit } = req.body ?? {}
+    const records = clawDb
+      .listAgentAudits(auth.tenantId, auth.userId, {
+        agentId: agentId ? Number(agentId) : undefined,
+        sessionId: sessionId ? Number(sessionId) : undefined,
+        status: status ? String(status) : undefined,
+        limit: limit ? Number(limit) : 20,
+      })
+      .map((audit) => {
+        const content: AgentAuditDiffContent = safeJsonParse(
+          audit.content,
+          {} as AgentAuditDiffContent,
+          'agentAudit.content'
+        )
+        return {
+          id: audit.id,
+          status: audit.status,
+          type: audit.type,
+          agentId: audit.agent_id,
+          taskId: audit.task_id,
+          sessionId: audit.session_id,
+          summary: content.summary || '',
+          createdAt: audit.created_at,
+        }
+      })
+    return success(res, { records })
+  })
+)
 
 /**
  * @Api /claw/agentAudit/get
@@ -81,33 +136,18 @@ router.post(
     const audit = clawDb.findAgentAuditByIdAndUser(Number(auditId), userId)
     if (!audit)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.auditNotFound'))
-    if (audit.status !== 'pending')
+    if (!canSubmitFeedback({ status: audit.status, decision: 'approved' }))
       return error(
         res,
         ResponseCodes.DEFAULT_ERROR,
         t('claw.auditAlreadyHandled')
       )
-
-    clawDb.updateAgentAudit(Number(auditId), { status: 'approved' })
-
-    // Resume the paused graph workflow via web message
-    const { t: _t, locale: approveLocale } = useI18n(req)
-    const isZhApprove = approveLocale !== 'en-US'
-    clawEventBus.emit('message:incoming', {
-      agentId: audit.agent_id,
-      chatId: 0,
-      content: clawMessage.text(
-        isZhApprove
-          ? '用户已批准代码变更，请执行合并和提交到主分支'
-          : 'User has approved the code changes, please proceed with merge and commit to the main branch'
-      ),
+    await eventBus.emit('claw:audit:feedbackRequested', {
+      auditId: Number(auditId),
+      tenantId: audit.tenant_id,
       userId,
-      messageId: Date.now(),
-      timestamp: new Date(),
-      source: 'web',
-      sessionId: audit.session_id,
-      channelId: 0,
-      taskId: audit.task_id || undefined,
+      decision: 'approved',
+      sourceChannel: 'web',
     })
 
     return success(res, { success: true })
@@ -116,7 +156,7 @@ router.post(
 
 /**
  * @Api /claw/agentAudit/reject
- * @Summary Reject code changes with review comments
+ * @Summary Continue code changes with review comments
  * @BodyParam auditId number Audit ID
  * @BodyParam comments Array<{file:string,text:string}> Inline file comments
  * @BodyParam rejectMessage string Overall rejection message
@@ -135,68 +175,30 @@ router.post(
     const audit = clawDb.findAgentAuditByIdAndUser(Number(auditId), userId)
     if (!audit)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.auditNotFound'))
-    if (audit.status !== 'pending')
+    if (
+      !canSubmitFeedback({
+        status: audit.status,
+        decision: 'rejected',
+        comment: String(rejectMessage),
+        comments,
+      })
+    )
       return error(
         res,
         ResponseCodes.DEFAULT_ERROR,
-        t('claw.auditAlreadyHandled')
+        !String(rejectMessage).trim() &&
+          (!Array.isArray(comments) || comments.length === 0)
+          ? t('claw.auditRejectReasonRequired')
+          : t('claw.auditAlreadyHandled')
       )
-
-    const existingContent: AgentAuditDiffContent = safeJsonParse(
-      audit.content,
-      {} as AgentAuditDiffContent,
-      'agentAudit.content'
-    )
-    const updatedContent: AgentAuditDiffContent = {
-      ...existingContent,
-      review: {
-        comments: Array.isArray(comments) ? comments : [],
-        rejectMessage: String(rejectMessage),
-      },
-    }
-
-    clawDb.updateAgentAudit(Number(auditId), {
-      status: 'rejected',
-      content: updatedContent,
-    })
-
-    // Build rejection message with comments
-    const { locale: rejectLocale } = useI18n(req)
-    const isZhReject = rejectLocale !== 'en-US'
-    const commentLines: string[] = []
-    if (rejectMessage)
-      commentLines.push(
-        isZhReject
-          ? `总体意见：${rejectMessage}`
-          : `Overall comment: ${rejectMessage}`
-      )
-    if (Array.isArray(comments) && comments.length > 0) {
-      commentLines.push(isZhReject ? '文件评审意见：' : 'File review comments:')
-      for (const c of comments) {
-        commentLines.push(`- ${c.file}：${c.text}`)
-      }
-    }
-    const feedbackText =
-      commentLines.length > 0
-        ? isZhReject
-          ? `用户拒绝了代码变更，请根据以下评审意见修改代码：\n${commentLines.join('\n')}`
-          : `User rejected the code changes, please revise based on the following review comments:\n${commentLines.join('\n')}`
-        : isZhReject
-          ? '用户拒绝了代码变更，请重新审视代码实现并修改。'
-          : 'User rejected the code changes, please reconsider the implementation and revise.'
-
-    // Resume the paused graph workflow via web message
-    clawEventBus.emit('message:incoming', {
-      agentId: audit.agent_id,
-      chatId: 0,
-      content: clawMessage.text(feedbackText),
+    await eventBus.emit('claw:audit:feedbackRequested', {
+      auditId: Number(auditId),
+      tenantId: audit.tenant_id,
       userId,
-      messageId: Date.now(),
-      timestamp: new Date(),
-      source: 'web',
-      sessionId: audit.session_id,
-      channelId: 0,
-      taskId: audit.task_id || undefined,
+      decision: 'rejected',
+      comment: String(rejectMessage),
+      comments: Array.isArray(comments) ? comments : [],
+      sourceChannel: 'web',
     })
 
     return success(res, { success: true })
@@ -222,26 +224,19 @@ router.post(
     const audit = clawDb.findAgentAuditByIdAndUser(Number(auditId), userId)
     if (!audit)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.auditNotFound'))
-    if (audit.status !== 'pending')
+    if (!canSubmitFeedback({ status: audit.status, decision: 'cancelled' }))
       return error(
         res,
         ResponseCodes.DEFAULT_ERROR,
         t('claw.auditAlreadyHandled')
       )
-
-    clawDb.updateAgentAudit(Number(auditId), { status: 'cancelled' })
-
-    if (audit.task_id) {
-      clawDb.updateTaskStatus(
-        audit.task_id,
-        'error',
-        'Workflow cancelled by user'
-      )
-      void clawEventBus.emit('task:updated', {
-        taskId: audit.task_id,
-        status: 'error',
-      })
-    }
+    await eventBus.emit('claw:audit:feedbackRequested', {
+      auditId: Number(auditId),
+      tenantId: audit.tenant_id,
+      userId,
+      decision: 'cancelled',
+      sourceChannel: 'web',
+    })
 
     return success(res, { success: true })
   })

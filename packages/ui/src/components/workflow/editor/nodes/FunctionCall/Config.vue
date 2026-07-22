@@ -36,7 +36,12 @@ const isLocked = computed(() => !!selectedNodeDef.value?.viewComp)
 
 function onSelect(val: string) {
   functionCallName.value = val
-  emit('update:properties', { data: { functionCallName: val } })
+  const def = getFunctionCallNodes().find((n) => n.name === val)
+  emit('update:properties', {
+    data: { functionCallName: val, ...(def?.defaultData ?? {}) },
+    inputFields: (def?.inputFields ?? []).map((field) => ({ ...field })),
+    outputFields: (def?.outputFields ?? []).map((field) => ({ ...field })),
+  })
 }
 </script>
 
@@ -67,7 +72,7 @@ function onSelect(val: string) {
         source="config"
         :node="node"
         :properties="properties"
-        @change="(p: any) => emit('update:properties', p)"
+        @update:properties="(p: any) => emit('update:properties', p)"
       />
     </div>
   </div>

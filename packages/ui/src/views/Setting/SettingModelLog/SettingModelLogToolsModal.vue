@@ -50,7 +50,8 @@ function getParamList(parameters: any): Array<{
     v-model:open="visible"
     :title="t('settingModelLog.toolsModalTitle')"
     :footer="null"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
   >
     <div class="py-2">
       <div class="text-xs text-gray-400 mb-4">

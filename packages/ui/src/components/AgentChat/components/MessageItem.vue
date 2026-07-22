@@ -1,5 +1,6 @@
 <template>
   <div
+    v-if="!isHiddenMessage"
     class="flex w-full"
     :class="
       msg.type === 'newSession'
@@ -96,9 +97,7 @@
 
       <div class="flex flex-col gap-1 min-w-0">
         <!-- 气泡 -->
-        <div
-          class="py-2 px-3 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 rounded-2xl rounded-tl-none border border-gray-100 dark:border-gray-700 text-[15px] leading-relaxed break-words"
-        >
+        <div :class="assistantBubbleClass">
           <!-- 文本消息 (Markdown渲染) -->
           <div v-if="msg.content" class="overflow-hidden">
             <MarkdownViewer :content="msg.content" />
@@ -167,7 +166,7 @@
 
           <!-- Stage（节点/任务生命周期/工具调用/工作流） -->
           <MessageItemStage
-            v-if="msg.stage"
+            v-if="msg.stage && !msg.meta?.toolName"
             :stage="msg.stage"
             :meta="msg.meta"
             :fetch-logs="fetchLogs"
@@ -176,9 +175,50 @@
             }"
           />
 
+          <!-- 工具调用卡片 -->
+          <MessageItemTool
+            v-if="msg.stage && msg.meta?.toolName"
+            :stage="msg.stage"
+            :meta="msg.meta"
+            :fetch-logs="fetchLogs"
+            :class="{
+              'mt-3': msg.content || msg.images?.length || msg.files?.length,
+            }"
+          />
+
+          <!-- 工作流执行卡片 -->
+          <MessageItemWorkflow
+            v-if="workflowVisible && msg.workflow"
+            :workflow="msg.workflow"
+            :has-asks="!!msg.asks?.length"
+            :class="{
+              'mt-3':
+                msg.content ||
+                msg.images?.length ||
+                msg.files?.length ||
+                msg.stage,
+            }"
+            @action-view="$emit('action-view', $event)"
+          />
+
+          <!-- 审核卡片 -->
+          <MessageItemReview
+            v-if="reviewCard"
+            :review="reviewCard"
+            :class="{
+              'mt-3':
+                msg.content ||
+                msg.images?.length ||
+                msg.files?.length ||
+                msg.stage ||
+                workflowVisible,
+            }"
+            @action-view="$emit('action-view', $event)"
+          />
+
           <!-- 操作视图按钮（查看工具详情、代码变更等） -->
           <ViewActionButton
-            v-if="msg.actionView"
+            v-if="msg.actionView && !reviewCard"
             :label="msg.actionView.label"
             :class="{
               'mt-1': msg.stage,
@@ -226,20 +266,29 @@ import { useI18n } from 'vue-i18n'
 import Bot from '~icons/lucide/bot'
 import Download from '~icons/lucide/download'
 import FileText from '~icons/lucide/file-text'
+import { computed } from 'vue'
 import MarkdownViewer from '../../MarkdownViewer.vue'
 import type { AgentMessage, FilePreview, MessageAsk } from '../types'
 import MessageItemAsk from './MessageItemAsk.vue'
+import MessageItemReview from './MessageItemReview.vue'
 import MessageItemStage from './MessageItemStage.vue'
+import MessageItemTool from './MessageItemTool.vue'
+import MessageItemWorkflow from './MessageItemWorkflow.vue'
 import PreviewButton from './PreviewButton.vue'
 import ViewActionButton from './ViewActionButton.vue'
+import { isAgentChatHiddenMessage } from '../../../composables/agentChatMessage'
 
 const props = defineProps<{
   msg: AgentMessage
   botAvatar?: string
+  hideWorkflow?: boolean
   /** 获取工具日志的函数，由外部（claw）注入 */
-  fetchLogs?: (
-    toolCallId: string
-  ) => Promise<{ items: any[]; status?: string; durationMs?: number }>
+  fetchLogs?: (toolCallId: string) => Promise<{
+    items: any[]
+    process?: any[]
+    status?: string
+    durationMs?: number
+  }>
 }>()
 
 const emit = defineEmits<{
@@ -257,6 +306,65 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+const workflowVisible = computed(
+  () => !!props.msg.workflow && !props.hideWorkflow
+)
+
+const reviewCard = computed(() => {
+  if (props.msg.review) return props.msg.review
+  const data = props.msg.actionView?.data
+  const auditId = Number(data?.auditId ?? 0)
+  if (!auditId) return null
+  return {
+    id: auditId,
+    type: (data?.reviewType ?? 'code') as 'code',
+    title: props.msg.actionView?.label ?? t('agentChat.reviewOpen'),
+    summary: data?.summary ?? '',
+    status: (data?.status ?? 'pending') as 'pending',
+    diffStat: data?.diffStat ?? '',
+  }
+})
+
+const hasStructuredOnlyContent = computed(() => {
+  return (
+    workflowVisible.value &&
+    !props.msg.content &&
+    !props.msg.images?.length &&
+    !props.msg.files?.length &&
+    !props.msg.preview &&
+    !props.msg.stage &&
+    !reviewCard.value &&
+    !props.msg.actionView
+  )
+})
+
+const isHiddenWorkflowOnly = computed(() => {
+  return (
+    !!props.msg.workflow &&
+    props.hideWorkflow &&
+    !props.msg.content &&
+    !props.msg.images?.length &&
+    !props.msg.files?.length &&
+    !props.msg.preview &&
+    !props.msg.stage &&
+    !reviewCard.value &&
+    !props.msg.actionView &&
+    !props.msg.asks?.length &&
+    !props.msg.suggests?.length
+  )
+})
+
+const isHiddenMessage = computed(() => {
+  return isHiddenWorkflowOnly.value || isAgentChatHiddenMessage(props.msg)
+})
+
+const assistantBubbleClass = computed(() => {
+  const base =
+    'text-gray-800 dark:text-gray-200 text-[15px] leading-relaxed break-words'
+  if (hasStructuredOnlyContent.value) return base
+  return `${base} py-2 px-3 bg-white dark:bg-gray-800 rounded-2xl rounded-tl-none border border-gray-100 dark:border-gray-700`
+})
 
 const handleQuestionnaireSubmit = (asks: MessageAsk[]) => {
   emit('questionnaire-submit', { msgId: props.msg.id, asks })

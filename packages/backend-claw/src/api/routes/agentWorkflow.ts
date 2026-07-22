@@ -19,7 +19,7 @@ const router: Router = Router()
  * @Api /api/claw/agentWorkflow/get
  * @Summary Get workflow execution detail with all nodes
  * @BodyParam workflowId number Workflow ID
- * @ReturnDataExample {"workflow":{"id":1,"status":"success","state":"{\"pipeline\":\"write\"}","start_at":"...","end_at":"..."},"nodes":[{"id":1,"status":"success","state":"{\"nodeId\":\"router\",\"nodeType\":\"router\",\"nodeTitle\":\"路由\"}","logs":"[]"}]}
+ * @ReturnDataExample {"workflow":{"id":1,"status":"success","state":"{\"workflow\":\"write\"}","start_at":"...","end_at":"..."},"nodes":[{"id":1,"status":"success","state":"{\"nodeId\":\"router\",\"nodeType\":\"router\",\"nodeTitle\":\"路由\"}","logs":"[]"}]}
  */
 router.post(
   '/claw/agentWorkflow/get',

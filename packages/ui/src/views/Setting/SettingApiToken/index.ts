@@ -8,9 +8,22 @@ export { ALL_PERMISSION_VALUE }
 export function usePermissionOptions() {
   const { t } = useI18n()
 
+  function translatePermGroup(group: {
+    label: string
+    options: { label: string; value: string }[]
+  }) {
+    return {
+      label: t(group.label),
+      options: group.options.map((o) => ({
+        label: t(o.label),
+        value: o.value,
+      })),
+    }
+  }
+
   const PERMISSION_OPTIONS = computed(() => {
     const permissionOptions = [...buildBasePermissionOptions(t)]
-    permissionOptions.push(...CLAW_EXTRA_PERMS)
+    permissionOptions.push(...CLAW_EXTRA_PERMS.map(translatePermGroup))
     return [
       {
         label: t('setting.permSpecial'),

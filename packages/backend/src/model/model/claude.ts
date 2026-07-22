@@ -5,7 +5,7 @@
  */
 
 import { ChatAnthropic } from '@langchain/anthropic'
-import type { ModelConfig } from '../../config'
+import type { ModelConfig } from '../../utils/setting.js'
 
 /**
  * Create a LangChain ChatAnthropic model instance for Claude providers.

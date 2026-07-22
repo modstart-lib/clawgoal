@@ -12,7 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Tool as McpSdkTool } from '@modelcontextprotocol/sdk/types.js'
 import { config } from '../../../backend/src/config/index.js'
 import { safeJsonParse } from '../../../backend/src/utils/json.js'
-import { clawEventBus } from '../kernel/eventBus.js'
+import { eventBus } from '../event/eventBus.js'
 import { createLogger } from '../kernel/logger.js'
 import { clawDb } from '../storage/store/index.js'
 import type {
@@ -104,7 +104,7 @@ class McpManager {
       })
 
       // 广播连接成功事件
-      void clawEventBus.emit('mcp:connected', {
+      void eventBus.emit('claw:mcp:connected', {
         mcpId: row.id,
         mcpName: row.name,
       })
@@ -119,7 +119,7 @@ class McpManager {
       clawDb.updateMcp(row.id, { status: 'error' })
 
       // 广播连接失败事件（让前端感知到 error 状态）
-      void clawEventBus.emit('mcp:disconnected', {
+      void eventBus.emit('claw:mcp:disconnected', {
         mcpId: row.id,
         mcpName: row.name,
       })
@@ -139,7 +139,7 @@ class McpManager {
     }
     this.connections.delete(mcpName)
     clawDb.updateMcp(conn.row.id, { status: 'disconnected' })
-    void clawEventBus.emit('mcp:disconnected', { mcpId: conn.row.id, mcpName })
+    void eventBus.emit('claw:mcp:disconnected', { mcpId: conn.row.id, mcpName })
   }
 
   /** 获取所有已连接的 MCP 服务器名称列表 */

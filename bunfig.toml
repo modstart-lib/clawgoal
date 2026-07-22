@@ -4,7 +4,7 @@
 [install]
 # 使用 pnpm 的依赖管理
 registry = "https://registry.npmmirror.com/"
-auto = "auto"
+auto = false
 
 [install.scopes]
 "@clawgoal" = { registry = "https://registry.npmmirror.com/" }

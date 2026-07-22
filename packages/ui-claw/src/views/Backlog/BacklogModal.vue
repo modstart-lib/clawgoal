@@ -4,13 +4,21 @@ import type {
   BacklogStatus,
   BacklogItem,
 } from '@/claw/api/backlog'
-import { addBacklog, editBacklog } from '@/claw/api/backlog'
+import {
+  addBacklog,
+  editBacklog,
+  generateBacklogTitle,
+} from '@/claw/api/backlog'
+import { useAutoGenerate } from '@/composables/useAutoGenerate'
 import { BACKLOG_PRIORITIES } from '@/claw/views/Project/constant'
 import { message } from 'ant-design-vue'
+import MarkdownEditor from '@/components/MarkdownEditor.vue'
 import MetaEditor from '@/components/MetaEditor.vue'
 import dayjs, { type Dayjs } from 'dayjs'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AiRegenerateButton from '@/components/AiRegenerateButton.vue'
+import Check from '~icons/lucide/check'
 import { testActionSet, testActionUnset } from '@/utils/test'
 
 const { t } = useI18n()
@@ -28,6 +36,17 @@ const emit = defineEmits<{
 }>()
 
 const saving = ref(false)
+const autoGen = useAutoGenerate({
+  sourceField: () => form.value.detail,
+  titleField: () => form.value.title,
+  setTitle: (v: string) => {
+    form.value.title = v
+  },
+  generateTitle: async (desc: string) => {
+    const title = await generateBacklogTitle(desc)
+    return title || ''
+  },
+})
 
 const STATUSES = computed<{ value: BacklogStatus; label: string }[]>(() => [
   { value: 'pending', label: t('claw.backlog.statusPending') },
@@ -121,18 +140,35 @@ onMounted(() => {
   testActionSet('modal.fillTitle', (val: string) => {
     form.value.title = val
   })
+  testActionSet('claw.backlog.modal.fillTitle', (val: string) => {
+    form.value.title = val
+  })
   testActionSet('modal.submit', () => handleOk())
+  testActionSet('claw.backlog.modal.submit', () => handleOk())
+  testActionSet('modal.fillDetail', (val: string) => {
+    form.value.detail = val
+  })
+  testActionSet('claw.backlog.modal.fillDetail', (val: string) => {
+    form.value.detail = val
+  })
   testActionSet('modal.close', () => emit('update:open', false))
+  testActionSet('claw.backlog.modal.close', () => emit('update:open', false))
 })
 onUnmounted(() => {
   testActionUnset('modal.fillTitle')
+  testActionUnset('claw.backlog.modal.fillTitle')
+  testActionUnset('modal.fillDetail')
+  testActionUnset('claw.backlog.modal.fillDetail')
   testActionUnset('modal.submit')
+  testActionUnset('claw.backlog.modal.submit')
   testActionUnset('modal.close')
+  testActionUnset('claw.backlog.modal.close')
 })
 
 async function handleOk() {
-  if (!form.value.title.trim()) {
-    message.warning(t('claw.backlog.titleRequired'))
+  await autoGen.generateBeforeSubmit()
+  if (!form.value.detail.trim()) {
+    message.warning(t('claw.backlog.detailRequired'))
     return
   }
   if (form.value.status === 'dropped' && !form.value.reason.trim()) {
@@ -192,26 +228,55 @@ function handleCancel() {
     :open="open"
     :title="modalTitle"
     :confirm-loading="saving"
-    :ok-text="t('claw.backlog.saveBtnText')"
-    :cancel-text="t('claw.backlog.cancelBtnText')"
-    width="95vw"
-    @ok="handleOk"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="handleCancel"
   >
     <div class="space-y-4 py-2">
+      <!-- 描述（使用 MarkdownEditor） -->
+      <div>
+        <div class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          {{ t('claw.backlog.detailLabel') }}
+          <span class="text-red-500">{{
+            t('claw.backlog.detailRequiredMark')
+          }}</span>
+        </div>
+        <MarkdownEditor
+          v-model="form.detail"
+          :placeholder="t('claw.backlog.detailPlaceholder')"
+          :preview="false"
+          :toolbars-exclude="['image', 'htmlPreview', 'save']"
+          class="min-h-[160px]"
+        />
+      </div>
+
       <!-- 标题 -->
       <div>
         <div class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
           {{ t('claw.backlog.titleLabel') }}
-          <span class="text-red-500">{{
-            t('claw.backlog.titleRequiredMark')
-          }}</span>
+          <a-spin
+            v-if="autoGen.generatingTitle.value"
+            class="ml-2"
+            :size="'small'"
+          />
         </div>
-        <a-input
-          v-model:value="form.title"
-          :placeholder="t('claw.backlog.titlePlaceholder')"
-          @keydown.ctrl.enter="handleOk"
-        />
+        <div class="flex items-center gap-2">
+          <a-input
+            v-model:value="form.title"
+            :placeholder="
+              autoGen.generatingTitle.value
+                ? t('claw.backlog.titlePlaceholderGenerating')
+                : t('claw.backlog.titlePlaceholder')
+            "
+            class="flex-1"
+            @focus="autoGen.handleTitleFocus"
+            @keydown.ctrl.enter="handleOk"
+          />
+          <AiRegenerateButton
+            :loading="autoGen.generatingTitle.value"
+            @click="autoGen.regenerateTitle()"
+          />
+        </div>
       </div>
 
       <!-- 状态 + 优先级 + 类型 -->
@@ -309,18 +374,6 @@ function handleCancel() {
         </div>
       </div>
 
-      <!-- 详细内容 -->
-      <div>
-        <div class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-          {{ t('claw.backlog.detailLabel') }}
-        </div>
-        <a-textarea
-          v-model:value="form.detail"
-          :placeholder="t('claw.backlog.detailPlaceholder')"
-          :auto-size="{ minRows: 3, maxRows: 8 }"
-        />
-      </div>
-
       <!-- Meta (JSON) -->
       <div>
         <div class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -329,5 +382,22 @@ function handleCancel() {
         <MetaEditor v-model="form.meta" />
       </div>
     </div>
+
+    <!-- 自定义底部按钮（添加 Check 图标）-->
+    <template #footer>
+      <a-button @click="handleCancel">
+        {{ t('claw.backlog.cancelBtnText') }}
+      </a-button>
+      <a-button type="primary" :loading="saving" @click="handleOk">
+        <div class="inline-flex items-center gap-1">
+          <Check class="w-4 h-4" aria-hidden="true" />
+          {{
+            autoGen.generatingTitle.value
+              ? t('claw.backlog.savingBtnGenerateTitleText')
+              : t('claw.backlog.saveBtnText')
+          }}
+        </div>
+      </a-button>
+    </template>
   </a-modal>
 </template>

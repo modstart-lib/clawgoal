@@ -13,7 +13,10 @@ import { paramDb } from './store/userParam.js'
 import { userTempFileDb } from './store/userTempFile.js'
 import { getSharedDb } from './sqlite.js'
 import { buildMigrations } from './sqlite/migrate.js'
-
+import {
+  refreshCoreSettingCache,
+  seedSettingsFromEnvFile,
+} from '../utils/setting.js'
 // ─── 统一迁移类型（定义在 sqlite/migrate.ts，此处 re-export 保持向后兼容）────
 export type { MigrateItem } from './sqlite/migrate.js'
 
@@ -57,6 +60,9 @@ export async function initDatabase(): Promise<void> {
     if ((process.env.DATABASE_PROVIDER ?? 'sqlite').toLowerCase() !== 'mysql') {
       await runMigrations(buildMigrations(getSharedDb()))
     }
+
+    await seedSettingsFromEnvFile()
+    await refreshCoreSettingCache()
 
     logger.info('Database initialization completed')
   } catch (error: any) {

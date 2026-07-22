@@ -16,6 +16,7 @@ import { apiHandler } from '../../utils/api.js'
 import { error, success } from '../../utils/response.js'
 import { supervisorMiddleware } from '../middlewares/auth.js'
 import { ResponseCodes } from '../types/constants.js'
+import { userTempFileFromFile } from '../../utils/userTempFile.js'
 
 const router: Router = Router()
 
@@ -112,7 +113,34 @@ router.post(
       } catch {}
       return { name: db.name, path: db.path, size }
     })
+    // Sort: db/database.db first, then others by path alphabetically
+    result.sort((a, b) => {
+      if (a.path === 'db/database.db') return -1
+      if (b.path === 'db/database.db') return 1
+      return a.path.localeCompare(b.path)
+    })
     return success(res, result)
+  })
+)
+
+/**
+ * @Api /api/setting/sqlite/downloadTemp
+ * @Summary 为指定 db 创建临时下载链接（24h 有效）
+ * @BodyParam dbPath string Relative path to the SQLite database file
+ * @ReturnDataExample {"url":"/api/user_temp_file/abc123.db"}
+ */
+router.post(
+  '/setting/sqlite/downloadTemp',
+  supervisorMiddleware,
+  apiHandler(async (req, res) => {
+    const { dbPath: relPath } = req.body
+    if (!relPath)
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'dbPath is required')
+    const abs = safeDataPath(relPath)
+    if (!abs || !fs.existsSync(abs))
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'Database not found')
+    const url = await userTempFileFromFile(abs, 24 * 3600)
+    return success(res, { url })
   })
 )
 
@@ -206,13 +234,22 @@ router.post(
  * @BodyParam table string Table name
  * @BodyParam page number? Page number (default: 1)
  * @BodyParam pageSize number? Page size (default: 20)
+ * @BodyParam sortBy string? Column name to sort by (default: 'id')
+ * @BodyParam sortOrder string? Sort order 'asc' or 'desc' (default: 'desc')
  * @ReturnDataExample {"rows":[],"total":0,"page":1,"pageSize":20,"totalPages":0}
  */
 router.post(
   '/setting/sqlite/rows',
   supervisorMiddleware,
   apiHandler(async (req, res) => {
-    const { dbPath: relPath, table, page = 1, pageSize = 20 } = req.body
+    const {
+      dbPath: relPath,
+      table,
+      page = 1,
+      pageSize = 20,
+      sortBy,
+      sortOrder,
+    } = req.body
     if (!relPath || !table)
       return error(
         res,
@@ -223,12 +260,19 @@ router.post(
     if (!abs || !fs.existsSync(abs))
       return error(res, ResponseCodes.DEFAULT_ERROR, 'Database not found')
     const db = getOrOpenDb(abs)
+
+    // Determine sort column — fallback to primary key or first column, default desc
+    const sortCol = sortBy || 'id'
+    const sortDir = sortOrder === 'asc' ? 'ASC' : 'DESC'
+
     const offset = (page - 1) * pageSize
     const total = (
       db.prepare(`SELECT COUNT(*) as c FROM "${table}"`).get() as { c: number }
     ).c
     const rawRows = db
-      .prepare(`SELECT * FROM "${table}" LIMIT ? OFFSET ?`)
+      .prepare(
+        `SELECT * FROM "${table}" ORDER BY "${sortCol}" ${sortDir} LIMIT ? OFFSET ?`
+      )
       .all(pageSize, offset) as Record<string, unknown>[]
     const rows = rawRows.map(serializeRow)
     return success(res, {

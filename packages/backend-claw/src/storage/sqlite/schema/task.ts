@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS claw_task (
   start_at      TEXT,
   -- 任务结束时间
   end_at        TEXT,
-  -- draft=草稿, queue=队列（等待依赖）, pending=等待子任务完成, ready=就绪, asking=待反馈, running=进行中, success=成功, fail=失败, canceled=已取消
+  -- draft=草稿, ready=就绪, running=进行中, asking=待反馈, completed=已完成, success=成功, failed=失败, canceled=已取消
   status        TEXT     NOT NULL DEFAULT 'draft',
   -- 状态备注（错误信息等）
   status_remark TEXT,
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS claw_task (
   root_id         INTEGER  NOT NULL DEFAULT 0,
   -- 同级任务排序值（同一父任务下按升序排列）
   sort            INTEGER  NOT NULL DEFAULT 0,
-  -- 依赖任务 ID 列表（JSON 数组），仅当所有依赖任务都 success 后，才可从 queue 晋升为 ready
+  -- 依赖任务 ID 列表（JSON 数组），仅当所有依赖任务都 completed/success 后，才可晋升为 ready
   needs           TEXT     NOT NULL DEFAULT '[]',
   -- 所属项目 ID（NULL 表示不属于任何项目）
   project_id      INTEGER,

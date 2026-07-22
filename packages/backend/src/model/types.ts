@@ -17,6 +17,12 @@ export interface AgentContext {
   agentId: number
   /** DB task/session grouping ID (web UI sends this; used for message persistence). */
   taskId?: number
+  /** Current chat/conversation ID, used by tools that emit chat messages. */
+  chatId?: number
+  /** Origin channel ID; 0 means web or no external channel. */
+  channelId?: number
+  /** Origin source for the current agent turn. */
+  source?: string
 }
 
 /**
@@ -30,4 +36,12 @@ export interface ToolContext {
   agentContext: AgentContext
   /** Unique ID for the current tool call — shared across tool:start / tool:progress / tool:end events. */
   toolCallId: string
+  /** Raised when the user cancels the current agent turn. Tools may use it to stop long work early. */
+  abortSignal?: AbortSignal
+  /**
+   * Optional metadata describing the calling context.
+   * When called from a workflow engine: `{ source: 'workflow', workflowLogId: number }`.
+   * Rendering layer uses this to decide how to display tool progress.
+   */
+  meta?: Record<string, any>
 }

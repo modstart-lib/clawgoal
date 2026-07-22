@@ -23,5 +23,5 @@ const messages = {
 
 export type MessageKey = keyof (typeof messages)['zh-CN']
 
-const { t, useI18n } = createI18n(messages)
-export { getLocale, t, useI18n }
+const { t, useI18n, useLocale, tFromLocale } = createI18n(messages)
+export { getLocale, t, useI18n, useLocale, tFromLocale }

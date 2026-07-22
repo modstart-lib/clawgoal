@@ -1,12 +1,8 @@
 <script setup lang="ts">
-import {
-  removeAgent,
-  updateAgentBasic,
-  updateAgentParam,
-} from '@/claw/api/agent'
+import { removeAgent, updateAgentBasic } from '@/claw/api/agent'
 import ProjectSelector from '@/claw/components/ProjectSelector.vue'
-import type { Agent, RoleParamDef } from '@/types'
-import { copyText } from '@/utils/utils'
+import type { Agent } from '@/types'
+import { copyText, generateRandomString } from '@/utils/utils'
 import { message } from 'ant-design-vue'
 import Copy from '~icons/lucide/copy'
 import RefreshCw from '~icons/lucide/refresh-cw'
@@ -15,7 +11,6 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import ConfigChannelSelector from '../../../components/ChannelSelector.vue'
 import AgentEditModal from '../AgentEditModal.vue'
-import AgentParamForm from '../AgentParamForm.vue'
 import { useSiteUrl } from '@/composables/setting'
 import { useAgentStore } from '@/claw/stores/agent'
 import { testActionSet, testActionUnset } from '@/utils/test'
@@ -101,12 +96,7 @@ watch(
 )
 
 function generateToken() {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
-  let result = ''
-  for (let i = 0; i < 32; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length))
-  }
-  webhookToken.value = result
+  webhookToken.value = generateRandomString(32, 'alphanumeric')
 }
 
 const webhookCurlExample = computed(() => {
@@ -141,52 +131,6 @@ async function handleSaveWebhook() {
     message.error(msg)
   } finally {
     savingWebhook.value = false
-  }
-}
-
-// ── Param 配置 ────────────────────────────────────────────────────────────────
-const paramDefs = computed<RoleParamDef[]>(() => props.agent.config.param ?? [])
-
-function buildInitialParam(): Record<string, string> {
-  const values: Record<string, string> = {}
-  for (const def of paramDefs.value) {
-    const saved = (props.agent.param ?? {})[def.name]
-    values[def.name] = saved != null ? String(saved) : (def.defaultValue ?? '')
-  }
-  return values
-}
-
-const paramValues = ref<Record<string, string>>(buildInitialParam())
-const savedParamValues = ref<Record<string, string>>(buildInitialParam())
-const savingParam = ref(false)
-
-const paramChanged = computed(() => {
-  return paramDefs.value.some(
-    (def) => paramValues.value[def.name] !== savedParamValues.value[def.name]
-  )
-})
-
-watch(
-  () => props.agent,
-  () => {
-    const initial = buildInitialParam()
-    paramValues.value = { ...initial }
-    savedParamValues.value = { ...initial }
-  }
-)
-
-async function handleSaveParam() {
-  savingParam.value = true
-  try {
-    const result = await updateAgentParam(props.agent.id, paramValues.value)
-    emit('updated', { param: result.param })
-    savedParamValues.value = { ...paramValues.value }
-    message.success(t('claw.agent.paramSaved'))
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : t('common.saveFailed')
-    message.error(msg)
-  } finally {
-    savingParam.value = false
   }
 }
 
@@ -261,14 +205,14 @@ onUnmounted(() => {
 
 <template>
   <div class="p-5">
-    <h3 class="text-lg font-bold text-gray-900 dark:text-gray-100 mb-5">
+    <div class="text-lg font-bold text-gray-900 dark:text-gray-100 mb-5">
       {{ $t('claw.agent.settingsTitle') }}
-    </h3>
+    </div>
 
     <!-- 基础信息 -->
-    <h4 class="text-sm font-bold text-gray-700 dark:text-gray-300 mb-3">
+    <div class="text-sm font-bold text-gray-700 dark:text-gray-300 mb-3">
       {{ $t('claw.agent.basicInfo') }}
-    </h4>
+    </div>
     <div
       class="bg-gray-50 dark:bg-gray-700/30 border border-gray-200 dark:border-gray-600 rounded-xl p-4 flex items-center justify-between mb-6"
     >
@@ -303,33 +247,10 @@ onUnmounted(() => {
       }}</a-button>
     </div>
 
-    <!-- 角色参数 -->
-    <template v-if="paramDefs.length > 0">
-      <h4 class="text-sm font-bold text-gray-700 dark:text-gray-300 mb-3 mt-4">
-        {{ t('claw.agent.roleParamTitle') }}
-      </h4>
-      <div
-        class="bg-gray-50 dark:bg-gray-700/30 border border-gray-200 dark:border-gray-600 rounded-xl p-4 mb-6"
-      >
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          {{ t('claw.agent.roleParamDesc') }}
-        </p>
-        <AgentParamForm v-model="paramValues" :defs="paramDefs" />
-        <div v-if="paramChanged" class="flex justify-end mt-4">
-          <a-button
-            type="primary"
-            :loading="savingParam"
-            @click="handleSaveParam"
-            >{{ t('claw.agent.saveBtn') }}</a-button
-          >
-        </div>
-      </div>
-    </template>
-
     <!-- 消息渠道 -->
-    <h4 class="text-sm font-bold text-gray-700 dark:text-gray-300 mb-3 mt-4">
+    <div class="text-sm font-bold text-gray-700 dark:text-gray-300 mb-3 mt-4">
       {{ $t('claw.agent.messageChannel') }}
-    </h4>
+    </div>
     <div
       class="bg-gray-50 dark:bg-gray-700/30 border border-gray-200 dark:border-gray-600 rounded-xl p-4 mb-6"
     >
@@ -450,9 +371,9 @@ onUnmounted(() => {
 
     <!-- 所属项目（非 supervisor 可修改） -->
     <template v-if="!isSupervisor()">
-      <h4 class="text-sm font-bold text-gray-700 dark:text-gray-300 mb-3 mt-4">
+      <div class="text-sm font-bold text-gray-700 dark:text-gray-300 mb-3 mt-4">
         {{ t('claw.agent.projectTitle') }}
-      </h4>
+      </div>
       <div
         class="bg-gray-50 dark:bg-gray-700/30 border border-gray-200 dark:border-gray-600 rounded-xl p-4 mb-6"
       >
@@ -475,16 +396,16 @@ onUnmounted(() => {
       </div>
     </template>
 
-    <h4 class="text-sm font-bold text-gray-700 dark:text-gray-300 mb-3 mt-4">
+    <div class="text-sm font-bold text-gray-700 dark:text-gray-300 mb-3 mt-4">
       {{ $t('claw.agent.dangerZone') }}
-    </h4>
+    </div>
     <div
       class="bg-red-50 dark:bg-red-900/10 border border-red-100 dark:border-red-800 rounded-xl p-4 flex items-center justify-between"
     >
       <div>
-        <h5 class="font-bold text-red-600 dark:text-red-400">
+        <div class="font-bold text-red-600 dark:text-red-400">
           {{ $t('claw.agent.deleteAgent') }}
-        </h5>
+        </div>
         <p v-if="isSupervisor()" class="text-sm text-red-400/70 mt-1">
           {{ $t('claw.agent.supervisorCannotDelete') }}
         </p>

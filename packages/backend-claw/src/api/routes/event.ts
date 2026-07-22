@@ -12,13 +12,20 @@
  * GET  /claw/event/:idHash   — 公开分享查看（无需认证）
  */
 import { Router } from 'express'
+import {
+  modelCall,
+  resolveModelConfigListByParamName,
+} from '../../../../backend/src/model/model/index.js'
+import { paramDb } from '../../../../backend/src/storage/store/userParam.js'
+import { PROMPT_EVENT_TITLE, promptI18n } from '../prompts.js'
 import { ResponseCodes } from '../../../../backend/src/api/types/constants.js'
 import { apiHandler } from '../../../../backend/src/utils/api.js'
 import { error, success } from '../../../../backend/src/utils/response.js'
 import { useI18n } from '../../locale/index.js'
 import { clawDb } from '../../storage/store/index.js'
 import { renderMarkdown } from '../../../../backend/src/utils/markdown.js'
-import { config } from '../../../../backend/src/config/index.js'
+import { getCurrentSystemUrlSetting } from '../../../../backend/src/utils/setting.js'
+import type { AuthRequest } from '../../../../backend/src/api/middlewares/auth.js'
 import type { EventRow } from '../../storage/store/types.js'
 
 const router: Router = Router()
@@ -281,8 +288,9 @@ router.post(
     if (!row.share_hash) {
       clawDb.updateEvent(Number(id), { shareHash })
     }
-    const shareUrl = config.url
-      ? `${config.url}/claw/event/share/${id}_${shareHash}`
+    const systemUrl = getCurrentSystemUrlSetting()
+    const shareUrl = systemUrl
+      ? `${systemUrl}/claw/event/share/${id}_${shareHash}`
       : `/claw/event/share/${id}_${shareHash}`
     return success(res, { shareHash, shareUrl })
   })
@@ -349,5 +357,52 @@ router.get(
   })
 )
 
+
+/**
+ * @Api /api/claw/event/generateTitle
+ * @Summary Generate a concise title from content using AI
+ * @BodyParam content string Event content text
+ * @ReturnDataExample {"title":"Generated Title"}
+ */
+router.post(
+  '/claw/event/generateTitle',
+  apiHandler(async (req, res) => {
+    const { content } = req.body
+    const authReq = req as unknown as AuthRequest
+    const userId = authReq.user.userId
+    const tenantId = authReq.user.tenantId
+    const { locale } = useI18n(req)
+
+    const desc = String(content ?? '').trim()
+    if (!desc) {
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'Content is required')
+    }
+
+    const modelConfigList = await resolveModelConfigListByParamName(
+      paramDb,
+      tenantId,
+      userId,
+      'TaskTitleModel'
+    )
+
+    const systemPrompt = promptI18n(PROMPT_EVENT_TITLE, locale)
+
+    const result = await modelCall({
+      tenantId,
+      userId,
+      biz: 'EventTitleGenerate',
+      bizId: '0',
+      modelConfigList,
+      systemPrompt,
+      userPrompt: desc.slice(0, 500),
+      temperature: 0.3,
+      maxRetry: 1,
+    })
+
+    const title =
+      result.type === 'text' ? result.content.trim().slice(0, 50) : ''
+    return success(res, { title })
+  })
+)
 
 export default router

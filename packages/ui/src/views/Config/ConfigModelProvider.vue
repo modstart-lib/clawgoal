@@ -203,7 +203,7 @@
       @submit="onModalSubmit"
     />
 
-    <!-- 内置模型设置弹窗 -->
+    <!-- 官方模型设置弹窗 -->
   </div>
 </template>
 

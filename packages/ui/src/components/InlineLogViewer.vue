@@ -46,7 +46,8 @@ function openModal() {
     :keyboard="false"
     :mask-closable="false"
     :title="title || t('inlineLogViewer.logDetail')"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
   >
     <a-tabs v-if="content && logs" default-active-key="result" size="small">

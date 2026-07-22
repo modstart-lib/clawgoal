@@ -19,17 +19,17 @@ export class SqliteClawChannelStore {
   ): ChannelRow[] {
     if (onlyEnabled) {
       return this.sql(
-        'SELECT * FROM claw_channel WHERE tenant_id = ? AND user_id = ? AND enable = 1'
+        'SELECT * FROM claw_channel WHERE tenant_id = ? AND user_id = ? AND enable = 1 ORDER BY id DESC'
       ).all(tenantId, userId) as ChannelRow[]
     }
     return this.sql(
-      'SELECT * FROM claw_channel WHERE tenant_id = ? AND user_id = ?'
+      'SELECT * FROM claw_channel WHERE tenant_id = ? AND user_id = ? ORDER BY id DESC'
     ).all(tenantId, userId) as ChannelRow[]
   }
 
   findAllEnabledChannels(): ChannelRow[] {
     return this.sql(
-      'SELECT * FROM claw_channel WHERE enable = 1'
+      'SELECT * FROM claw_channel WHERE enable = 1 ORDER BY id DESC'
     ).all() as ChannelRow[]
   }
 

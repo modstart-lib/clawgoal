@@ -81,7 +81,10 @@ onMounted(async () => {
             </span>
           </div>
           <div class="flex flex-wrap gap-2">
-            <a-button size="small" @click="copyText(data!.title)">
+            <a-button
+              size="small"
+              @click="copyText(data!.title, t('claw.share.copyTitleSuccess'))"
+            >
               <div class="inline-flex items-center gap-1">
                 <Copy class="w-3 h-3" aria-hidden="true" />{{
                   t('claw.share.copyTitle')
@@ -91,7 +94,12 @@ onMounted(async () => {
             <a-button
               v-if="data.content.markdown"
               size="small"
-              @click="copyText(data!.content.markdown)"
+              @click="
+                copyText(
+                  data!.content.markdown,
+                  t('claw.share.copyBodyMdSuccess')
+                )
+              "
             >
               <div class="inline-flex items-center gap-1">
                 <Copy class="w-3 h-3" aria-hidden="true" />{{
@@ -102,7 +110,12 @@ onMounted(async () => {
             <a-button
               v-if="data.content.html"
               size="small"
-              @click="copyText(data!.content.html)"
+              @click="
+                copyText(
+                  data!.content.html,
+                  t('claw.share.copyBodyHtmlSuccess')
+                )
+              "
             >
               <div class="inline-flex items-center gap-1">
                 <Copy class="w-3 h-3" aria-hidden="true" />{{

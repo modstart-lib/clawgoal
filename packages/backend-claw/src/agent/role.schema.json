@@ -25,7 +25,12 @@
     "avatar": {
       "type": "string",
       "description": "角色默认头像。支持两种格式：\n1. URL 字符串（外部图片链接或 data URI）\n2. `system:xxx` — 使用内置系统头像，如 `system:supervisor`、`system:programmer`、`system:code-reviewer`。\n创建 Agent 时若未指定头像，则自动使用此默认值并解析 system: 前缀。",
-      "examples": ["system:supervisor", "system:programmer", "system:code-reviewer", "https://example.com/avatar.png"]
+      "examples": [
+        "system:supervisor",
+        "system:programmer",
+        "system:code-reviewer",
+        "https://example.com/avatar.png"
+      ]
     },
     "model": {
       "type": "object",
@@ -63,7 +68,11 @@
           "items": {
             "type": "string"
           },
-          "examples": [["*"], ["file", "web"], ["web.search", "web.fetch", "file.read"]]
+          "examples": [
+            ["*"],
+            ["file", "web"],
+            ["web.search", "web.fetch", "file.read"]
+          ]
         },
         "skills": {
           "type": "array",
@@ -196,16 +205,11 @@
         }
       }
     },
-    "intentRouterSlot": {
-      "type": "string",
-      "description": "Optional model slot name used for intent classification across named pipelines. Defaults to 'intent_router'. Omit when there is only one pipeline or when no intent routing is needed.",
-      "examples": ["intent_router"]
-    },
     "agents": {
       "type": "object",
-      "description": "Named pipeline definitions. Each key becomes a valid routing label for the intent router. When only one pipeline is defined and intentRouterSlot is absent, the intent router step is skipped and that pipeline always runs.",
+      "description": "Named workflow definitions. Each key becomes a valid routing label for the platform router.",
       "additionalProperties": {
-        "$ref": "#/$defs/AgentPipelineDefinition"
+        "$ref": "#/$defs/AgentWorkflowDefinition"
       },
       "examples": [
         {
@@ -222,19 +226,33 @@
     }
   },
   "$defs": {
-    "AgentPipelineDefinition": {
+    "AgentWorkflowDefinition": {
       "type": "object",
-      "description": "A single named pipeline definition. Each pipeline is an independent LangGraph that runs when the intent matches.",
+      "description": "A single named workflow definition. Each workflow is an independent workflow that runs when the intent matches.",
       "required": ["graph"],
       "additionalProperties": false,
       "properties": {
         "description": {
           "type": "string",
-          "description": "Human-readable description of what this pipeline handles. Used as hint for the intent router."
+          "description": "Human-readable description of what this workflow handles. Used as hint for the platform router."
+        },
+        "models": {
+          "type": "object",
+          "description": "Workflow-scoped model slots used by model nodes.",
+          "additionalProperties": {
+            "oneOf": [{ "type": "string" }, { "$ref": "#/$defs/ModelRef" }]
+          }
+        },
+        "inputFields": {
+          "type": "array",
+          "description": "Start 节点输入字段定义，内置 workflow 参数从这里生成。",
+          "items": {
+            "$ref": "#/$defs/WorkflowInputField"
+          }
         },
         "graph": {
           "type": "object",
-          "description": "LangGraph graph definition with nodes and edges.",
+          "description": "Role workflow definition with nodes and edges.",
           "required": ["entryPoint", "nodes", "edges"],
           "additionalProperties": false,
           "properties": {
@@ -244,15 +262,67 @@
             },
             "nodes": {
               "type": "array",
-              "description": "All node definitions in this graph.",
-              "items": { "$ref": "#/$defs/AgentGraphNode" }
+              "description": "All node definitions in this workflow.",
+              "items": { "$ref": "#/$defs/RoleWorkflowNode" }
             },
             "edges": {
               "type": "array",
-              "description": "All edge connections in this graph.",
-              "items": { "$ref": "#/$defs/AgentGraphEdge" }
+              "description": "All edge connections in this workflow.",
+              "items": { "$ref": "#/$defs/RoleWorkflowEdge" }
             }
           }
+        }
+      }
+    },
+    "WorkflowInputField": {
+      "type": "object",
+      "required": ["name", "title", "dataType", "widget"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "字段唯一标识。",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_]*$"
+        },
+        "title": {
+          "type": "string",
+          "description": "字段显示标题。"
+        },
+        "dataType": {
+          "type": "string",
+          "enum": ["string", "object", "array", "boolean"],
+          "description": "字段数据类型。"
+        },
+        "widget": {
+          "type": "string",
+          "description": "前端输入控件类型。"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "是否必填。"
+        },
+        "description": {
+          "type": "string",
+          "description": "字段说明。"
+        },
+        "defaultValue": {
+          "description": "静态默认值。"
+        },
+        "defaultFromAgentParam": {
+          "description": "从 Agent 参数读取默认值；数组表示按顺序取第一个非空值。",
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "可选项。"
+        },
+        "agentFill": {
+          "type": "boolean",
+          "description": "是否由智能体自动填充。"
         }
       }
     },
@@ -263,10 +333,17 @@
       "additionalProperties": false,
       "properties": {
         "type": { "type": "string", "enum": ["text"] },
-        "name": { "type": "string", "description": "字段标识符（用于模板占位符 {{name}}）。" },
+        "name": {
+          "type": "string",
+          "description": "字段标识符（用于模板占位符 {{name}}）。"
+        },
         "title": { "type": "string", "description": "字段显示标题。" },
         "defaultValue": { "type": "string", "description": "默认值。" },
-        "required": { "type": "boolean", "description": "是否必填。", "default": false }
+        "required": {
+          "type": "boolean",
+          "description": "是否必填。",
+          "default": false
+        }
       }
     },
     "ToolActionRadioField": {
@@ -276,7 +353,10 @@
       "additionalProperties": false,
       "properties": {
         "type": { "type": "string", "enum": ["radio"] },
-        "name": { "type": "string", "description": "字段标识符（用于模板占位符 {{name}}）。" },
+        "name": {
+          "type": "string",
+          "description": "字段标识符（用于模板占位符 {{name}}）。"
+        },
         "title": { "type": "string", "description": "字段显示标题。" },
         "options": {
           "type": "array",
@@ -284,7 +364,11 @@
           "description": "选项列表。"
         },
         "defaultValue": { "type": "string", "description": "默认选中值。" },
-        "required": { "type": "boolean", "description": "是否必填。", "default": false }
+        "required": {
+          "type": "boolean",
+          "description": "是否必填。",
+          "default": false
+        }
       }
     },
     "ToolActionTextareaField": {
@@ -294,12 +378,27 @@
       "additionalProperties": false,
       "properties": {
         "type": { "type": "string", "enum": ["textarea"] },
-        "name": { "type": "string", "description": "字段标识符（用于模板占位符 {{name}}）。" },
+        "name": {
+          "type": "string",
+          "description": "字段标识符（用于模板占位符 {{name}}）。"
+        },
         "title": { "type": "string", "description": "字段显示标题。" },
         "defaultValue": { "type": "string", "description": "默认值。" },
-        "required": { "type": "boolean", "description": "是否必填。", "default": false },
-        "minRows": { "type": "integer", "description": "最少显示行数，默认 3。", "default": 3 },
-        "maxRows": { "type": "integer", "description": "最多显示行数，默认 8。", "default": 8 }
+        "required": {
+          "type": "boolean",
+          "description": "是否必填。",
+          "default": false
+        },
+        "minRows": {
+          "type": "integer",
+          "description": "最少显示行数，默认 3。",
+          "default": 3
+        },
+        "maxRows": {
+          "type": "integer",
+          "description": "最多显示行数，默认 8。",
+          "default": 8
+        }
       }
     },
     "ToolActionFormConfig": {
@@ -394,24 +493,37 @@
         }
       }
     },
-    "AgentGraphNode": {
+    "RoleWorkflowNode": {
       "type": "object",
-      "description": "智能体图中的单个节点定义。",
+      "description": "角色工作流中的单个节点定义。",
       "required": ["name", "type"],
       "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string",
-          "description": "节点唯一标识符，在该图中必须唯一。"
+          "description": "节点唯一标识符，在该工作流中必须唯一。"
         },
         "type": {
           "type": "string",
-          "enum": ["model", "tool", "router", "parallel", "subgraph"],
-          "description": "节点类型：\n- model: 调用模型（可带工具）\n- tool: 直接执行一个注册工具（不经过 Model）\n- router: 轻量 Model 调用，返回路由键字符串\n- parallel: 并发执行多个子节点\n- subgraph: 嵌入另一个角色的 agent.graph 子图"
+          "enum": [
+            "model",
+            "tool",
+            "router",
+            "context_router",
+            "parallel",
+            "subgraph",
+            "code"
+          ],
+          "description": "节点类型：\n- model: 调用模型（可带工具）\n- tool: 直接执行一个注册工具（不经过 Model）\n- router: 轻量 Model 调用，返回路由键字符串\n- parallel: 并发执行多个子节点\n- subgraph: 委托执行另一个角色工作流"
         },
         "modelSlot": {
           "type": "string",
-          "description": "该节点使用的模型槽位名称（对应 models 配置中的 key）。model/router 节点默认为 default/router。"
+          "description": "model 节点使用的 workflow 模型槽位名称。"
+        },
+        "branches": {
+          "type": "array",
+          "description": "type=router 时的候选分支说明，由平台 Router 选择。",
+          "items": { "$ref": "#/$defs/AgentRouterBranch" }
         },
         "useTools": {
           "type": "boolean",
@@ -437,11 +549,55 @@
         },
         "subgraphRole": {
           "type": "string",
-          "description": "type=subgraph 时，被引用的角色名称（该角色必须有 agent.graph 配置）。"
+          "description": "type=subgraph 时，被引用的角色名称（该角色必须有工作流配置）。"
+        },
+        "contextKey": {
+          "type": "string"
+        },
+        "whenSet": {
+          "type": "string"
+        },
+        "whenNotSet": {
+          "type": "string"
+        },
+        "allowTools": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "codeTitle": {
+          "type": "string",
+          "description": "Custom title displayed on the node card for built-in code nodes."
+        },
+        "codeWorkflow": {
+          "type": "string"
+        },
+        "codeFn": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "codeFile": {
+          "type": "string"
         }
       }
     },
-    "AgentGraphEdgeBranch": {
+    "AgentRouterBranch": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "路由输出分支名。"
+        },
+        "description": {
+          "type": "string",
+          "description": "分支语义说明。"
+        }
+      }
+    },
+    "RoleWorkflowEdgeBranch": {
       "type": "object",
       "description": "条件边的分支。若 equals 与路由节点返回值匹配，则跳转到 next 节点。无 equals 的分支为默认分支。",
       "required": ["next"],
@@ -453,13 +609,13 @@
         },
         "next": {
           "type": "string",
-          "description": "匹配成功时跳转的目标节点名称。使用 '__end__' 表示结束图执行。"
+          "description": "匹配成功时跳转的目标节点名称。使用 '__end__' 表示结束工作流执行。"
         }
       }
     },
-    "AgentGraphEdge": {
+    "RoleWorkflowEdge": {
       "type": "object",
-      "description": "图中两个节点之间的连接边。支持简单直连和条件分支两种模式。",
+      "description": "工作流中两个节点之间的连接边。支持简单直连和条件分支两种模式。",
       "required": ["from"],
       "additionalProperties": false,
       "properties": {
@@ -478,7 +634,7 @@
         "branches": {
           "type": "array",
           "description": "条件分支列表，按顺序匹配；无 equals 的分支为默认分支。",
-          "items": { "$ref": "#/$defs/AgentGraphEdgeBranch" }
+          "items": { "$ref": "#/$defs/RoleWorkflowEdgeBranch" }
         }
       }
     }

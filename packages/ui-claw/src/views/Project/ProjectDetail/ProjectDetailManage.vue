@@ -132,7 +132,7 @@
     <!-- 编辑项目 Modal -->
     <a-modal
       v-model:open="showEditModal"
-      width="min(600px, 90vw)"
+      width="var(--modal-width-default)"
       :keyboard="false"
       :mask-closable="false"
       :title="t('claw.project.editModalTitle')"
@@ -211,7 +211,7 @@
           >
             {{ t('claw.project.editLogoLabel') }}
           </div>
-          <ImageCoverSelector v-model="editForm.logo" build-in-type="cover" />
+          <IconSelector v-model="editForm.logo" />
         </div>
         <div>
           <div
@@ -235,7 +235,7 @@ import {
 } from '@/claw/api/project'
 import { PROJECT_STATUS_COLOR } from '@/claw/views/Project/constant'
 import ColorSelector from '@/components/ColorSelector.vue'
-import ImageCoverSelector from '@/components/ImageCoverSelector.vue'
+import IconSelector from '@/components/IconSelector.vue'
 import MetaEditor from '@/components/MetaEditor.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import MarkdownViewer from '@/components/MarkdownViewer.vue'

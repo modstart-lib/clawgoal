@@ -1,5 +1,5 @@
 /**
- * LangGraph node log wrapper
+ * Native agent graph node log wrapper
  * Automatically records node entry and exit, providing unified node lifecycle logging
  */
 import { logger } from '../../utils/logger'

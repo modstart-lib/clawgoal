@@ -8,7 +8,7 @@
  */
 
 import { clawDb } from '../storage/store/index.js'
-import { clawEventBus } from '../kernel/eventBus.js'
+import { eventBus } from '../event/eventBus.js'
 import type { ToolContext, ToolDefinition, ToolResult } from '../types/index.js'
 
 // ─── task_job_dispatch ──────────────────────────────────────────────────────────
@@ -90,7 +90,7 @@ async function taskJobSuccess(args: {
       'success',
       args.output ?? null
     )
-    clawEventBus.emit('task:updated', {
+    eventBus.emit('claw:task:updated', {
       taskId: Number(args.action_id),
       status: 'success',
     })
@@ -129,7 +129,7 @@ async function taskJobFail(args: {
       'failed',
       args.reason ?? null
     )
-    clawEventBus.emit('task:updated', {
+    eventBus.emit('claw:task:updated', {
       taskId: Number(args.action_id),
       status: 'failed',
     })

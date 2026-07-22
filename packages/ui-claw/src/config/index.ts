@@ -5,10 +5,12 @@ import FolderKanban from '~icons/lucide/folder-kanban'
 import SlidersHorizontal from '~icons/lucide/sliders-horizontal'
 import Timer from '~icons/lucide/timer'
 import Users from '~icons/lucide/users'
+import Workflow from '~icons/lucide/workflow'
 export const getClawMenuItems = (t: (key: string) => string) => [
   { key: 'office', label: t('claw.nav.office'), icon: Building2 },
-  { key: 'agent', label: t('claw.nav.agent'), icon: Users },
   { key: 'project', label: t('claw.nav.project'), icon: FolderKanban },
+  { key: 'agent', label: t('claw.nav.agent'), icon: Users },
+  { key: 'workflow', label: t('claw.nav.workflow'), icon: Workflow },
   { key: 'cron', label: t('claw.nav.cron'), icon: Timer },
   { key: 'resource', label: t('claw.nav.resource'), icon: Box },
   { key: 'config', label: t('config.title'), icon: SlidersHorizontal },
@@ -18,6 +20,7 @@ export const clawRouteMap: Record<string, string> = {
   office: '/claw/office',
   agent: '/claw/agent',
   project: '/claw/project',
+  workflow: '/claw/workflow',
   cron: '/claw/cron',
   resource: '/claw/resource',
   config: '/claw/config',
@@ -34,6 +37,7 @@ export const useClaw = () => ({
   getActiveKey: (routeName: string): string | null => {
     if (routeName.includes('Office')) return 'office'
     if (routeName.includes('Project')) return 'project'
+    if (routeName.includes('Workflow')) return 'workflow'
     if (routeName.includes('Agent')) return 'agent'
     if (routeName.includes('Resource')) return 'resource'
     if (routeName.includes('Cron')) return 'cron'

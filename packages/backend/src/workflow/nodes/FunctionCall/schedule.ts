@@ -51,13 +51,21 @@ export function registerFunctionCallSchedule(
   _registry.set(name, schedule)
 }
 
+function getFunctionCallName(node: WorkflowNode): string {
+  return String(
+    node.properties.data?.functionCallName ??
+      node.properties.functionCallName ??
+      ''
+  )
+}
+
 export default {
   async run(
     controller: NodeRunController,
     param: NodeRunParam,
     ctx: WorkflowExecuteContext
   ): Promise<NodeRunResult> {
-    const name = param.node.properties.data?.functionCallName
+    const name = getFunctionCallName(param.node)
     if (!name) {
       return {
         status: 'error',
@@ -98,7 +106,7 @@ export default {
     return schedule.run(controller, param)
   },
   async check(node: WorkflowNode, lang?: 'zh-CN' | 'en-US') {
-    const name = node.properties.data?.functionCallName
+    const name = getFunctionCallName(node)
     if (!name) throw new Error(wtl(lang, 'WfFuncNameNotConfigured'))
     const schedule = _registry.get(name)
     if (schedule?.check) {

@@ -20,7 +20,7 @@ const handleClick = () => {
 
 <template>
   <div
-    class="flex items-center gap-1.5 min-w-0 overflow-hidden cursor-pointer hover:opacity-75"
+    class="inline-flex items-center gap-1.5 min-w-0 overflow-hidden cursor-pointer hover:opacity-75"
     @click.stop="handleClick"
   >
     <div>

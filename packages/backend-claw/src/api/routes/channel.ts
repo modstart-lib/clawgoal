@@ -14,7 +14,7 @@ import { ResponseCodes } from '../../../../backend/src/api/types/constants.js'
 import { apiHandler } from '../../../../backend/src/utils/api.js'
 import { error, success } from '../../../../backend/src/utils/response.js'
 import { safeJsonParse } from '../../../../backend/src/utils/json.js'
-import { clawEventBus } from '../../kernel/eventBus.js'
+import { eventBus } from '../../event/eventBus.js'
 import { createLogger } from '../../kernel/logger.js'
 import { useI18n } from '../../locale/index.js'
 import { clawDb } from '../../storage/store/index.js'
@@ -97,7 +97,7 @@ router.post(
       isGlobal,
       config: channelConfig,
     })
-    clawEventBus.emit('channel:configChanged', { channelId: row.id })
+    eventBus.emit('claw:channel:configChanged', { channelId: row.id })
     return success(res, { id: row.id })
   })
 )
@@ -174,7 +174,7 @@ router.post(
     })
 
     if (connectivityChanged || enableChanged) {
-      clawEventBus.emit('channel:configChanged', { channelId: id })
+      eventBus.emit('claw:channel:configChanged', { channelId: id })
     }
 
     return success(res, { saved: true })
@@ -192,7 +192,7 @@ router.post(
   apiHandler(async (req, res) => {
     const { id } = req.body as { id: number }
     // Emit before deleting so the manager can still resolve the channel row if needed
-    clawEventBus.emit('channel:configDeleted', { channelId: id })
+    eventBus.emit('claw:channel:configDeleted', { channelId: id })
     clawDb.deleteChannel(id)
     return success(res, { deleted: true })
   })
@@ -210,7 +210,7 @@ router.post(
   apiHandler(async (req, res) => {
     const { id, enable } = req.body as { id: number; enable: boolean }
     clawDb.updateChannel(id, { enable })
-    clawEventBus.emit('channel:configChanged', { channelId: id })
+    eventBus.emit('claw:channel:configChanged', { channelId: id })
     return success(res, { saved: true })
   })
 )
@@ -258,13 +258,14 @@ router.post(
       )
     }
 
-    clawEventBus.emit('message:outgoing', {
-      agentId: 'system',
+    eventBus.emit('claw:message:outgoing', {
+      agentId: 0,
       chatId: Number(chatId),
       content: clawMessage.text(t('claw.channelTestMessage')),
       userId: row.user_id,
       channelId: id,
       source: 'channel',
+      sessionId: 0,
       agentContext: {
         logger: createLogger('channel-test'),
         tenantId: row.tenant_id,

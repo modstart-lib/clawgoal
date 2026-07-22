@@ -35,15 +35,15 @@
       </div>
     </div>
     <!-- 详情按钮（有 meta 信息时显示） -->
-    <a-button
-      v-if="hasDetail"
-      type="text"
-      class="shrink-0 inline-flex items-center"
-      :title="$t('agentChat.stageDetail')"
-      @click.stop="showDetail = true"
-    >
-      <Eye class="w-3.5 h-3.5" aria-hidden="true" />
-    </a-button>
+    <a-tooltip v-if="hasDetail" :title="$t('agentChat.stageDetail')">
+      <a-button
+        type="text"
+        class="shrink-0 inline-flex items-center"
+        @click.stop="showDetail = true"
+      >
+        <Eye class="w-3.5 h-3.5" aria-hidden="true" />
+      </a-button>
+    </a-tooltip>
   </div>
 
   <MessageItemStageDetailModal
@@ -70,9 +70,12 @@ const props = defineProps<{
   stage: MessageStage
   meta?: Record<string, any>
   /** 获取工具日志的函数，由外部（claw）注入 */
-  fetchLogs?: (
-    toolCallId: string
-  ) => Promise<{ items: any[]; status?: string; durationMs?: number }>
+  fetchLogs?: (toolCallId: string) => Promise<{
+    items: any[]
+    process?: any[]
+    status?: string
+    durationMs?: number
+  }>
 }>()
 
 const showDetail = ref(false)

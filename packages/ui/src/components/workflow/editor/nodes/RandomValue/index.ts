@@ -11,5 +11,7 @@ export default {
   component: ViewComponent,
   configComponent: ConfigComponent,
   inputFields: [],
-  outputFields: [{ name: 'Value', type: 'text' as const }],
+  outputFields: [
+    { name: 'Value', dataType: 'string' as const, widget: 'input' as const },
+  ],
 } satisfies WorkflowNodeDef

@@ -60,8 +60,34 @@ const fetchProviders = async () => {
 onMounted(fetchProviders)
 
 const filterOption = (input: string, option: any) => {
-  return option.value.toLowerCase().includes(input.toLowerCase())
+  const searchStr = `${option.value} ${option.label ?? ''}`.toLowerCase()
+  return searchStr.includes(input.toLowerCase())
 }
+
+/** 默认提供商（第一个 isDefault 或无 _builtIn 的） */
+const defaultProvider = computed(() => {
+  if (!providers.value.length) return null
+  return providers.value.find((p) => p.isDefault) || providers.value[0]
+})
+
+/** 默认提供商中的默认模型名 */
+const defaultModelName = computed(() => {
+  if (!defaultProvider.value?.models.length) return ''
+  const dm =
+    defaultProvider.value.models.find((m) => m.isDefault) ||
+    defaultProvider.value.models[0]
+  return dm?.name ?? ''
+})
+
+/** "default" 选项的闭合态显示标签 */
+const defaultOptionLabel = computed(() => {
+  if (!defaultProvider.value) return 'default'
+  if (defaultProvider.value._builtIn) {
+    return `${t('config.builtinGroupLabel')}/default`
+  }
+  const providerLabel = getProviderLabel(defaultProvider.value.provider)
+  return `${providerLabel}/${defaultModelName.value || 'default'}`
+})
 
 const handleChange = (val: string) => {
   emit('update:value', val)
@@ -93,8 +119,8 @@ function getProviderLabel(provider: string): string {
     class="w-full"
     @change="handleChange"
   >
-    <!-- 默认模型 -->
-    <a-select-option value="default" label="default">
+    <!-- 默认模型（显示为实际默认渠道/模型的简称） -->
+    <a-select-option value="default" :label="defaultOptionLabel">
       <span class="flex items-center justify-between gap-2">
         <span class="flex items-center gap-1.5">
           <svg
@@ -114,7 +140,7 @@ function getProviderLabel(provider: string): string {
               stroke-linejoin="round"
             />
           </svg>
-          <span class="font-mono text-xs">default</span>
+          <span class="font-mono text-xs">{{ defaultOptionLabel }}</span>
         </span>
         <a-tag
           color="green"
@@ -125,7 +151,7 @@ function getProviderLabel(provider: string): string {
       </span>
     </a-select-option>
 
-    <!-- 内置模型分组 -->
+    <!-- 官方模型分组 -->
     <a-select-opt-group v-if="builtinVisibleModels.length > 0" key="builtin">
       <template #label>
         <span class="flex items-center gap-1.5">
@@ -142,7 +168,7 @@ function getProviderLabel(provider: string): string {
         v-for="m in builtinVisibleModels"
         :key="`builtin|${m.builtinId ?? m.name}`"
         :value="`builtin|${m.builtinId ?? m.name}`"
-        :label="m.name"
+        :label="`${t('config.builtinGroupLabel')}/${m.name}`"
       >
         <span class="flex items-center justify-between gap-2">
           <span class="flex items-center gap-1.5">
@@ -182,7 +208,7 @@ function getProviderLabel(provider: string): string {
           v-for="(m, mi) in p.models"
           :key="`${p.name}|${m.name}`"
           :value="`${p.name}|${m.name}`"
-          :label="m.name"
+          :label="`${getProviderLabel(p.provider)}/${m.name}`"
         >
           <span class="flex items-center justify-between gap-2">
             <span class="font-mono text-xs">{{ m.name }}</span>

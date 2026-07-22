@@ -29,7 +29,10 @@ const entries = computed<Array<{ key: string; value: unknown }>>(() => {
 </script>
 
 <template>
-  <div v-if="entries.length > 0" class="space-y-1.5">
+  <div
+    v-if="entries.length > 0"
+    class="border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 bg-gray-50 dark:bg-gray-800/20 space-y-1"
+  >
     <div
       v-for="entry in entries"
       :key="entry.key"

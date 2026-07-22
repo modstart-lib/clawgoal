@@ -85,7 +85,7 @@
             : 'md:left-3',
           viewMode === 'client'
             ? 'md:top-40px md:h-[calc(100vh-0.75rem-40px)]'
-            : 'md:top-3 md:h-[calc(100vh-0.75rem)]',
+            : 'md:top-3 md:h-[calc(100vh-1.5rem)]',
         ]"
       >
         <!-- Logo Area (仅在非 Web Component 模式下显示) -->
@@ -189,7 +189,7 @@
             collapsed ? 'flex-col gap-1 justify-center' : 'justify-around'
           "
         >
-          <!-- 用户登录 -->
+          <!-- 用户登录（仅 supervisor 可见） -->
           <a-tooltip :title="$t('mainLayout.feedback')" placement="right">
             <div
               class="flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-200 group relative cursor-pointer text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/50"
@@ -229,14 +229,15 @@
         </div>
       </aside>
 
-      <!-- 收缩/展开细长条：固定在 sidebar 右侧边缘垂直居中 (仅桌面显示) -->
+      <!-- 收缩/展开控制：贴合 sidebar 边缘，默认弱化为细导轨 (仅桌面显示) -->
       <a-tooltip
         v-if="viewMode !== 'webComponent'"
         :title="collapsed ? $t('nav.expandMenu') : $t('nav.collapseMenu')"
         placement="right"
       >
-        <div
-          class="hidden md:flex fixed -translate-x-1/2 z-50 cursor-pointer flex-col items-center justify-center w-[6px] h-14 rounded-full bg-white dark:bg-zinc-950 border border-gray-200 dark:border-gray-700/80 shadow-sm overflow-hidden transition-all duration-200 hover:w-[16px] hover:border-primary/50 hover:shadow-md group"
+        <button
+          type="button"
+          class="sidebar-toggle-handle hidden md:flex fixed -translate-x-1/2 z-50 cursor-pointer items-center justify-center group"
           :class="
             viewMode === 'client'
               ? 'top-[calc(40px+50%)] -translate-y-1/2'
@@ -247,17 +248,17 @@
               ? 'left: calc(3.5rem + 0.75rem)'
               : 'left: calc(13rem + 0.75rem)'
           "
+          :aria-label="
+            collapsed ? $t('nav.expandMenu') : $t('nav.collapseMenu')
+          "
           @click="toggleCollapsed"
         >
-          <ChevronLeftIcon
-            v-if="!collapsed"
-            class="w-3 h-3 text-gray-400 dark:text-gray-500 group-hover:text-primary transition-colors opacity-0 group-hover:opacity-100 shrink-0"
-          />
-          <ChevronRightIcon
-            v-else
-            class="w-3 h-3 text-gray-400 dark:text-gray-500 group-hover:text-primary transition-colors opacity-0 group-hover:opacity-100 shrink-0"
-          />
-        </div>
+          <span class="sidebar-toggle-rail" aria-hidden="true" />
+          <span class="sidebar-toggle-icon" aria-hidden="true">
+            <ChevronRightIcon v-if="collapsed" class="w-3.5 h-3.5" />
+            <ChevronLeftIcon v-else class="w-3.5 h-3.5" />
+          </span>
+        </button>
       </a-tooltip>
 
       <!-- Main Content Card -->
@@ -267,10 +268,10 @@
           isFullscreenRoute
             ? (viewMode === 'client'
                 ? 'h-[calc(100vh-0.95rem-40px)]'
-                : 'h-[calc(100vh-0.95rem)]') + ' rounded-lg overflow-hidden'
+                : 'h-[calc(100vh-1.5rem)]') + ' rounded-lg overflow-hidden'
             : (viewMode === 'client'
                 ? 'min-h-[calc(100vh-0.95rem-40px)]'
-                : 'min-h-[calc(100vh-0.95rem)]') +
+                : 'min-h-[calc(100vh-1.5rem)]') +
               ' bg-white/60 dark:bg-zinc-900/60 backdrop-blur-2xl rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.2)] border border-white/60 dark:border-white/10',
           viewMode === 'webComponent' ? 'overflow-hidden flex flex-col' : '',
         ]"
@@ -325,6 +326,35 @@
       {{ wsStatusLabel }}
     </div>
   </Transition>
+
+  <!-- Server Restart Detection Modal -->
+  <a-modal
+    v-model:open="restartModalVisible"
+    :title="$t('mainLayout.serverRestartTitle')"
+    :closable="false"
+    :mask-closable="false"
+    :footer="null"
+    width="420px"
+  >
+    <div class="py-2">
+      <p class="text-gray-600 dark:text-gray-400 text-sm">
+        {{ $t('mainLayout.serverRestartContent') }}
+      </p>
+    </div>
+    <div
+      class="flex justify-end gap-3 pt-4 border-t border-gray-100 dark:border-gray-800"
+    >
+      <a-button @click="handleRestartLater">
+        {{ $t('mainLayout.restartLater') }}
+      </a-button>
+      <a-button type="primary" @click="handleRestartConfirm">
+        <div class="inline-flex items-center gap-1">
+          <RefreshCwIcon class="w-4 h-4" aria-hidden="true" />
+          {{ $t('mainLayout.restartConfirm') }}
+        </div>
+      </a-button>
+    </div>
+  </a-modal>
 </template>
 
 <script setup lang="ts">
@@ -337,6 +367,7 @@ import ChevronRightIcon from '~icons/lucide/chevron-right'
 import SettingsIcon from '~icons/lucide/settings'
 import XIcon from '~icons/lucide/x'
 import MessageSquareIcon from '~icons/lucide/message-square'
+import RefreshCwIcon from '~icons/lucide/refresh-cw'
 import { AppConfig } from './config'
 import FeedbackModal from './components/FeedbackModal.vue'
 import UpgradePanel from './components/UpgradePanel.vue'
@@ -367,6 +398,7 @@ const mobileMenuOpen = ref(false)
 // 在 setup 中捕获编译时常量，供模板使用（Vite define 仅替换裸标识符）
 const hidePro = __HIDE_PRO__
 
+
 const wsStatus = systemWs.status
 const wsStatusLabel = computed(() => {
   if (wsStatus.value === 'connected') return t('mainLayout.wsConnected')
@@ -378,6 +410,31 @@ const collapsed = ref(
 )
 
 const feedbackVisible = ref(false)
+
+// ─── Server Restart Detection ─────────────────────────────────────────────────
+const restartModalVisible = ref(false)
+let restartTimer: ReturnType<typeof setTimeout> | null = null
+
+function handleServerRestart() {
+  restartModalVisible.value = true
+}
+
+function handleRestartConfirm() {
+  if (restartTimer) clearTimeout(restartTimer)
+  restartTimer = null
+  window.location.reload()
+}
+
+function handleRestartLater() {
+  restartModalVisible.value = false
+  if (restartTimer) clearTimeout(restartTimer)
+  restartTimer = setTimeout(() => {
+    restartTimer = null
+    restartModalVisible.value = true
+  }, 60000)
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
 
 const allModules = [
   useClaw(),
@@ -511,6 +568,15 @@ const handleSettingsClick = () => {
 onMounted(() => {
   const token = authStore.token
   if (token) systemWs.connect(token)
+  systemWs.on('system:serverRestarted', handleServerRestart)
+})
+
+onBeforeUnmount(() => {
+  systemWs.off('system:serverRestarted', handleServerRestart)
+  if (restartTimer) {
+    clearTimeout(restartTimer)
+    restartTimer = null
+  }
 })
 </script>
 
@@ -525,6 +591,100 @@ onMounted(() => {
   line-height: 16px;
   letter-spacing: 0;
   transform: scale(0.8);
+}
+
+.sidebar-toggle-handle {
+  width: 28px;
+  height: 76px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(100 116 139);
+  outline: none;
+}
+
+.sidebar-toggle-rail {
+  width: 3px;
+  height: 44px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.08),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.62);
+  transition:
+    width 0.2s ease,
+    height 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.sidebar-toggle-icon {
+  position: absolute;
+  display: flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 8px 20px rgba(15, 23, 42, 0.08),
+    0 1px 2px rgba(15, 23, 42, 0.08);
+  opacity: 0;
+  transform: scale(0.86);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.sidebar-toggle-handle:hover,
+.sidebar-toggle-handle:focus-visible {
+  color: var(--token-primary);
+}
+
+.sidebar-toggle-handle:hover .sidebar-toggle-rail,
+.sidebar-toggle-handle:focus-visible .sidebar-toggle-rail {
+  width: 4px;
+  height: 56px;
+  background: color-mix(in srgb, var(--token-primary) 38%, transparent);
+  box-shadow:
+    0 6px 16px color-mix(in srgb, var(--token-primary) 16%, transparent),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.68);
+}
+
+.sidebar-toggle-handle:hover .sidebar-toggle-icon,
+.sidebar-toggle-handle:focus-visible .sidebar-toggle-icon {
+  border-color: color-mix(in srgb, var(--token-primary) 24%, transparent);
+  opacity: 1;
+  transform: scale(1);
+}
+
+.sidebar-toggle-handle:focus-visible .sidebar-toggle-icon {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--token-primary) 18%, transparent),
+    0 8px 20px rgba(15, 23, 42, 0.08);
+}
+
+:global(.dark) .sidebar-toggle-handle {
+  color: rgb(148 163 184);
+}
+
+:global(.dark) .sidebar-toggle-rail {
+  background: rgba(148, 163, 184, 0.22);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+:global(.dark) .sidebar-toggle-icon {
+  border-color: rgba(63, 63, 70, 0.9);
+  background: rgba(24, 24, 27, 0.94);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.34),
+    0 1px 2px rgba(0, 0, 0, 0.36);
 }
 
 @keyframes float {

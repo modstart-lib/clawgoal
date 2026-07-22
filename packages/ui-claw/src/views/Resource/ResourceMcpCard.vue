@@ -4,7 +4,14 @@
   >
     <div class="flex items-start justify-between mb-3">
       <div class="flex items-center gap-2">
+        <IconImageViewer
+          v-if="mcp.icon"
+          :icon="mcp.icon.icon"
+          :color="mcp.icon.color"
+          :size="36"
+        />
         <div
+          v-else
           :class="typeIconClass"
           class="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
         >
@@ -145,6 +152,7 @@ import type { McpRow } from '@/claw/api/mcp'
 import { copyText } from '@/utils/utils'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import IconImageViewer from '../../../../ui/src/components/IconImageViewer.vue'
 import Copy from '~icons/lucide/copy'
 import Globe from '~icons/lucide/globe'
 import MoreHorizontal from '~icons/lucide/more-horizontal'

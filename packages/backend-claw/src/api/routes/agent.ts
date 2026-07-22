@@ -163,7 +163,7 @@ router.post(
  * @BodyParam overrides object? Config overrides
  * @BodyParam param object? 角色参数初始值（对象）
  * @BodyParam projectId number 所属项目 ID（必填）
- * @ReturnDataExample {"id":1,"name":"agent1","title":"My Agent"}
+ * @ReturnDataExample {"id":1,"name":"agent1","title":"My Agent","projectId":1}
  */
 router.post(
   '/claw/agent/add',

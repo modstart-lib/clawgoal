@@ -1,6 +1,6 @@
 <template>
   <a-modal
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :keyboard="false"
     :mask-closable="false"
     :open="open"
@@ -116,6 +116,10 @@
         </a-form-item>
       </template>
 
+      <a-form-item :label="$t('claw.resource.iconLabel')">
+        <IconImageSelector v-model="form.icon" />
+      </a-form-item>
+
       <a-form-item :label="$t('claw.resource.descriptionLabel')">
         <a-input
           v-model:value="form.description"
@@ -137,7 +141,13 @@ import Terminal from '~icons/lucide/terminal'
 import Zap from '~icons/lucide/zap'
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { HttpMcpConfig, McpRow, StdioMcpConfig } from '@/claw/api/mcp'
+import IconImageSelector from '../../../../ui/src/components/IconImageSelector.vue'
+import type {
+  HttpMcpConfig,
+  IconConfig,
+  McpRow,
+  StdioMcpConfig,
+} from '@/claw/api/mcp'
 import { addMcp, updateMcp } from '@/claw/api/mcp'
 import { testActionSet, testActionUnset } from '@/utils/test'
 
@@ -162,6 +172,7 @@ const form = reactive({
   type: 'stdio' as 'stdio' | 'sse' | 'http',
   description: '',
   enable: true,
+  icon: null as IconConfig | null,
 })
 
 const stdioConfig = reactive<StdioMcpConfig>({
@@ -185,6 +196,7 @@ function resetForm() {
   form.type = 'stdio'
   form.description = ''
   form.enable = true
+  form.icon = null
   stdioConfig.command = ''
   stdioArgsRaw.value = ''
   stdioEnvRaw.value = ''
@@ -198,6 +210,7 @@ function loadFromRow(row: McpRow) {
   form.type = row.type as 'stdio' | 'sse' | 'http'
   form.description = row.description ?? ''
   form.enable = row.enable === 1
+  form.icon = row.icon ?? null
   const cfg = (row.config ?? {}) as any
   if (row.type === 'stdio') {
     stdioConfig.command = cfg.command ?? ''
@@ -289,6 +302,7 @@ async function handleSubmit() {
         enable: form.enable,
         config,
         description: form.description,
+        icon: form.icon ?? undefined,
       })
       message.success(t('claw.resource.mcpUpdated'))
     } else {
@@ -299,6 +313,7 @@ async function handleSubmit() {
         enable: form.enable,
         config,
         description: form.description,
+        icon: form.icon ?? undefined,
       })
       message.success(t('claw.resource.mcpAdded'))
     }
@@ -314,14 +329,49 @@ async function handleSubmit() {
 }
 
 onMounted(() => {
+  testActionSet(
+    'mcp.add.fill',
+    (
+      data?:
+        | {
+            name?: string
+            title?: string
+            type?: 'stdio' | 'sse' | 'http'
+            command?: string
+            args?: string
+            url?: string
+            description?: string
+            enable?: boolean
+          }
+        | string
+    ) => {
+      const ts = Date.now()
+      if (typeof data === 'string') {
+        form.title = data
+        form.name = `ui_mcp_${ts}`
+      } else {
+        form.title = data?.title || `UITest MCP ${ts}`
+        form.name = data?.name || `ui_mcp_${ts}`
+        form.type = data?.type || 'stdio'
+        form.description = data?.description || 'UI test MCP'
+        form.enable = data?.enable ?? true
+        stdioConfig.command = data?.command || 'node'
+        stdioArgsRaw.value = data?.args || '--version'
+        httpConfig.url = data?.url || 'http://127.0.0.1:1/mcp'
+      }
+    }
+  )
   testActionSet('modal.fillTitle', (title: string) => {
     form.title = title
   })
+  testActionSet('mcp.add.submit', () => handleSubmit())
   testActionSet('modal.submit', () => handleSubmit())
   testActionSet('modal.close', () => emit('update:open', false))
 })
 
 onUnmounted(() => {
+  testActionUnset('mcp.add.fill')
+  testActionUnset('mcp.add.submit')
   testActionUnset('modal.fillTitle')
   testActionUnset('modal.submit')
   testActionUnset('modal.close')

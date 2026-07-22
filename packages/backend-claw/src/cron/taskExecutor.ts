@@ -1,35 +1,40 @@
 /**
  * Task Executor — 直接从 claw_task 中拉取 ready 状态任务执行。
  *
- * 并发控制：同一 project_id 下同时只执行一个任务（project 级别并发=1）；
- *           无 project_id 时按 agent 维度控制。
+ * 并发控制：同一工作主机 + 工作目录同时只执行一个任务。
  * 执行流程：
- *   1. 轮询（10s）+ 事件驱动（task:updated status=ready）
- *   2. 查找 ready 且有 agent_id 的 claw_task，按 project/agent 维度过滤已运行的
+ *   1. 事件驱动（task:updated status=ready）+ 启动时轻扫历史 ready 任务
+ *   2. 按 taskId 主动创建会话并执行；启动补偿时才扫描 ready 队列
  *   3. 将 claw_task 状态改为 running
- *   4. 通过 message:incoming 事件触发 gateway 执行 agent loop
- *   5. 监听 message:outgoing 回填结果，更新 claw_task 状态
+ *   4. 通过 AgentTurnService 统一执行一轮 Agent turn
+ *   5. 根据结构化结果更新 claw_task 状态
  */
 
 import { agentManager } from '../agent/index.js'
-import { clawEventBus } from '../kernel/eventBus.js'
+import { eventBus } from '../event/eventBus.js'
 import { createLogger } from '../kernel/logger.js'
 import { clawDb } from '../storage/store/index.js'
 import { createNewSession } from '../storage/sessionManager.js'
 import { clawMessage } from '../types/index.js'
 import { safeJsonParse } from '../../../backend/src/utils/json.js'
 import { modelCall } from '../../../backend/src/model/model/index.js'
-import { getModelConfigList } from '../../../backend/src/config/index.js'
+import { getModelConfigList } from '../../../backend/src/utils/setting.js'
+import { handleAgentTurn } from '../kernel/agentTurnService.js'
+import type { Agent } from '../types/index.js'
 
 const logger = createLogger('task-executor')
-
-const POLL_INTERVAL_MS = 10_000
 
 /** taskId → true，记录当前正在执行的任务 */
 const runningTasks = new Set<number>()
 
 /** agentId → taskId，用于 message:outgoing 回调时定位 */
 const agentRunningTask = new Map<number, number>()
+
+/** workspaceHostId/path → taskId，工作路径串行锁 */
+const workspacePathRunningTask = new Map<string, number>()
+
+/** taskId → workspaceHostId/path，用于任务结束释放锁 */
+const taskWorkspacePathKey = new Map<number, string>()
 
 /** taskId → 元数据，供结果提取使用 */
 const taskMeta = new Map<
@@ -44,6 +49,18 @@ const taskMeta = new Map<
 
 let executing = false
 let pendingExecute = false
+let executorStarted = false
+
+function normalizeWorkspacePath(cwd: string): string {
+  return cwd.trim().replace(/[\\/]+$/, '')
+}
+
+function getAgentWorkspacePathKey(agent: Agent): string {
+  const param = (agent.param ?? {}) as Record<string, unknown>
+  const workdir = String(param.workdir ?? param.codespace ?? '').trim() || '-'
+  const workspaceHost = String(param.workspaceHost ?? '-1').trim() || '-1'
+  return `${workspaceHost}:${normalizeWorkspacePath(workdir)}`
+}
 
 async function executeReadyTasks(): Promise<void> {
   if (executing) {
@@ -78,103 +95,252 @@ async function _doExecute(): Promise<void> {
   const activeAgents = agentManager.listActive()
   const activeById = new Map(activeAgents.map((a) => [a.id, a]))
 
-  const dispatchedProjects = new Set<string>()
+  const dispatchedWorkspaceKeys = new Set<string>()
 
   for (const task of readyTasks) {
-    // 跳过已在本次轮次中派发的
-    if (runningTasks.has(task.id)) continue
+    const agent = task.agent_id ? activeById.get(task.agent_id) : undefined
+    const workspaceKey = agent
+      ? getAgentWorkspacePathKey(agent)
+      : `task:${task.id}`
+    if (dispatchedWorkspaceKeys.has(workspaceKey)) continue
+    if (await startReadyTask(task.id, activeById))
+      dispatchedWorkspaceKeys.add(workspaceKey)
+  }
+}
 
-    const projectKey =
-      task.project_id != null
-        ? String(task.project_id)
-        : `agent:${task.agent_id}`
+async function executeTaskById(taskId: number): Promise<void> {
+  const activeAgents = agentManager.listActive()
+  const activeById = new Map(activeAgents.map((a) => [a.id, a]))
+  await startReadyTask(taskId, activeById)
+}
 
-    if (dispatchedProjects.has(projectKey)) continue
+async function startReadyTask(
+  taskId: number,
+  activeById: Map<number, Agent>
+): Promise<boolean> {
+  const task = clawDb.findTaskById(taskId)
+  if (!task || task.status !== 'ready' || !task.agent_id) return false
+  if (runningTasks.has(task.id)) return false
 
-    // 按 project 维度检查是否有其他任务正在运行
-    if (
-      task.project_id != null &&
-      clawDb.hasRunningTaskForProject(task.project_id)
-    ) {
-      logger.debug(
-        `executor: project_id=${task.project_id} already has running task, skip task id=${task.id}`
-      )
-      continue
-    }
+  if (!clawDb.isTaskNeedsMet(task)) {
+    logger.debug(`executor: task id=${task.id} dependencies not met, skip`)
+    return false
+  }
 
-    // 按 agent 维度检查（无 project_id 时）
-    if (task.project_id == null && agentRunningTask.has(task.agent_id!)) {
-      logger.debug(
-        `executor: agent_id=${task.agent_id} already running, skip task id=${task.id}`
-      )
-      continue
-    }
-
-    const agent = activeById.get(task.agent_id!)
-    if (!agent) {
-      logger.debug(
-        `executor: agent id=${task.agent_id} not active, skip task id=${task.id}`
-      )
-      continue
-    }
-
-    dispatchedProjects.add(projectKey)
-
-    logger.info(`executor: executing task id=${task.id} agent="${agent.title}"`)
-
-    // 清空旧日志，准备新一轮执行
-    clawDb.clearTaskLogs(task.id)
-
-    // 创建或复用 session
-    let sessionId = task.session_id ?? 0
-    if (sessionId === 0) {
-      sessionId = createNewSession(
-        agent.tenantId,
-        agent.userId,
-        agent.id,
-        0,
-        task.title || '',
-        task.description || task.title || ''
-      )
-      clawDb.updateTask(task.id, { sessionId })
-      clawDb.updateSessionData(sessionId, {
-        taskId: task.id,
-        taskMission: task.description || task.title || '',
-      })
-    }
-
-    // 更新状态为 running
-    clawDb.updateTaskStatus(task.id, 'running')
-    clawDb.updateTask(task.id, { startAt: new Date().toISOString() })
-
-    clawEventBus.emit('task:updated', { taskId: task.id, status: 'running' })
-
-    // 记录运行状态
-    runningTasks.add(task.id)
-    agentRunningTask.set(agent.id, task.id)
-    taskMeta.set(task.id, {
-      title: task.title,
-      description: task.description,
-      tenantId: agent.tenantId,
-      userId: agent.userId,
-    })
-
-    const parentTaskId = task.parent_id ?? task.id
-    const content = clawMessage.text(
-      task.status_remark ?? task.description ?? task.title
+  const agent = activeById.get(task.agent_id)
+  if (!agent) {
+    logger.debug(
+      `executor: agent id=${task.agent_id} not active, skip task id=${task.id}`
     )
+    return false
+  }
 
-    clawEventBus.emit('message:incoming', {
+  const workspacePathKey = getAgentWorkspacePathKey(agent)
+  if (workspacePathRunningTask.has(workspacePathKey)) {
+    logger.debug(
+      `executor: workspace path ${workspacePathKey} already running, skip task id=${task.id}`
+    )
+    return false
+  }
+
+  logger.info(`executor: executing task id=${task.id} agent="${agent.title}"`)
+
+  // 清空旧日志，准备新一轮执行
+  clawDb.clearTaskLogs(task.id)
+
+  // 创建或复用 session
+  let sessionId = task.session_id ?? 0
+  if (sessionId === 0) {
+    sessionId = createNewSession(
+      agent.tenantId,
+      agent.userId,
+      agent.id,
+      0,
+      task.title || '',
+      task.description || task.title || ''
+    )
+    clawDb.updateTask(task.id, { sessionId })
+    clawDb.updateSessionData(sessionId, {
+      taskId: task.id,
+      taskMission: task.description || task.title || '',
+    })
+  }
+
+  clawDb.updateTaskStatus(task.id, 'running')
+  clawDb.updateTask(task.id, { startAt: new Date().toISOString() })
+  eventBus.emit('claw:task:updated', { taskId: task.id, status: 'running' })
+
+  runningTasks.add(task.id)
+  agentRunningTask.set(agent.id, task.id)
+  workspacePathRunningTask.set(workspacePathKey, task.id)
+  taskWorkspacePathKey.set(task.id, workspacePathKey)
+  taskMeta.set(task.id, {
+    title: task.title,
+    description: task.description,
+    tenantId: agent.tenantId,
+    userId: agent.userId,
+  })
+
+  const parentTaskId =
+    task.parent_id && task.parent_id > 0 ? task.parent_id : task.id
+  const content = clawMessage.text(
+    task.status_remark ?? task.description ?? task.title
+  )
+
+  // 任务执行器直接调用 AgentTurnService，需主动补齐首条任务消息，
+  // 以便会话历史和 Web 聊天都能还原本次任务的起因。
+  eventBus.emit('claw:message:incoming', {
+    agentId: agent.id,
+    chatId: 0,
+    content,
+    userId: agent.userId,
+    messageId: task.id,
+    timestamp: new Date(),
+    channelId: 0,
+    source: 'task_job',
+    sessionId,
+    taskId: parentTaskId,
+  })
+
+  runTaskTurn(task.id, agent, sessionId, parentTaskId, content).catch((err) => {
+    logger.error({ err, taskId: task.id }, 'executor: task turn failed')
+  })
+  return true
+}
+
+async function runTaskTurn(
+  taskId: number,
+  agent: Agent,
+  sessionId: number,
+  parentTaskId: number,
+  content: ReturnType<typeof clawMessage.text>
+): Promise<void> {
+  const result = await handleAgentTurn({
+    source: 'task',
+    tenantId: agent.tenantId,
+    userId: agent.userId,
+    agentId: agent.id,
+    sessionId,
+    taskId: parentTaskId,
+    channelId: 0,
+    chatId: 0,
+    content,
+    workflowName: agent.roleName === 'programer' ? 'coder' : undefined,
+  })
+  const agentContext = {
+    logger,
+    tenantId: agent.tenantId,
+    userId: agent.userId,
+    agentId: agent.id,
+    sessionId,
+    taskId: parentTaskId,
+  }
+  const emitTaskReply = (text: string, isError = false) => {
+    eventBus.emit('claw:message:outgoing', {
       agentId: agent.id,
       chatId: 0,
-      content,
+      content: clawMessage.text(text),
       userId: agent.userId,
-      messageId: 0,
-      timestamp: new Date(),
+      isError,
+      channelId: 0,
       source: 'task_job',
       sessionId,
-      channelId: 0,
-      taskId: parentTaskId,
+      agentContext,
+    })
+  }
+
+  const meta = taskMeta.get(taskId)
+  const finishRunning = () => {
+    agentRunningTask.delete(agent.id)
+    runningTasks.delete(taskId)
+    const workspacePathKey = taskWorkspacePathKey.get(taskId)
+    if (workspacePathKey) {
+      workspacePathRunningTask.delete(workspacePathKey)
+      taskWorkspacePathKey.delete(taskId)
+    }
+    taskMeta.delete(taskId)
+  }
+
+  if (result.type === 'paused') {
+    logger.info(`executor: task id=${taskId} paused: ${result.reason}`)
+    finishRunning()
+    clawDb.updateTaskStatus(taskId, 'asking', result.reason)
+    clawDb.updateTask(taskId, { processing: null })
+    eventBus.emit('claw:task:updated', { taskId, status: 'asking' })
+    return
+  }
+
+  if (result.type === 'failed') {
+    finishRunning()
+    logger.error(`executor: task id=${taskId} failed: ${result.error}`)
+    emitTaskReply(result.error, true)
+    clawDb.updateTaskStatus(taskId, 'failed', result.error)
+    clawDb.updateTask(taskId, {
+      result: result.error,
+      processing: null,
+      endAt: new Date().toISOString(),
+    })
+    eventBus.emit('claw:task:updated', { taskId, status: 'failed' })
+    clawDb.checkAndPromoteQueuedSiblings(taskId)
+    executeReadyTasks().catch(() => {})
+    return
+  }
+
+  if (result.type === 'aborted') {
+    finishRunning()
+    emitTaskReply(result.text)
+    clawDb.updateTaskStatus(taskId, 'canceled', result.text)
+    clawDb.updateTask(taskId, {
+      result: result.text,
+      processing: null,
+      endAt: new Date().toISOString(),
+    })
+    eventBus.emit('claw:task:updated', { taskId, status: 'canceled' })
+    clawDb.checkAndPromoteQueuedSiblings(taskId)
+    executeReadyTasks().catch(() => {})
+    return
+  }
+
+  const reply = result.text
+  finishRunning()
+  emitTaskReply(reply)
+  logger.info(`executor: task id=${taskId} completed, replyLen=${reply.length}`)
+  clawDb.updateTaskStatus(taskId, 'completed', null)
+  clawDb.updateTask(taskId, {
+    result: reply,
+    processing: null,
+    endAt: new Date().toISOString(),
+  })
+  eventBus.emit('claw:task:updated', { taskId, status: 'completed' })
+
+  const completedTask = clawDb.findTaskById(taskId)
+  if (completedTask && completedTask.parent_id) {
+    const parent = clawDb.findTaskById(completedTask.parent_id)
+    if (parent) {
+      const sc = safeJsonParse(
+        parent.shared_content,
+        {},
+        'taskExecutor.sharedContent'
+      ) as Record<string, unknown>
+      sc[String(taskId)] = reply.slice(0, 2000)
+      clawDb.updateTask(completedTask.parent_id, { sharedContent: sc })
+    }
+  }
+
+  clawDb.checkAndPromoteQueuedSiblings(taskId)
+  clawDb.checkAndAutoCompleteParent(taskId)
+  executeReadyTasks().catch(() => {})
+
+  if (meta) {
+    extractTaskResult(
+      taskId,
+      meta.title,
+      meta.description,
+      reply,
+      meta.tenantId,
+      meta.userId
+    ).catch((err) => {
+      logger.warn({ err }, `extractTaskResult failed for task id=${taskId}`)
     })
   }
 }
@@ -204,42 +370,46 @@ async function extractTaskResult(
     const extracted = summaryResult.type === 'text' ? summaryResult.content : ''
     if (extracted) {
       clawDb.updateTask(taskId, { result: extracted })
-      clawEventBus.emit('task:updated', { taskId, status: 'success' })
+      eventBus.emit('claw:task:updated', { taskId, status: 'completed' })
     }
   } catch (err) {
     logger.warn({ err }, `extractTaskResult: failed for task id=${taskId}`)
   }
 }
 
-let intervalHandle: ReturnType<typeof setInterval> | null = null
-
 export function startTaskExecutor(): void {
-  if (intervalHandle !== null) {
+  if (executorStarted) {
     logger.warn('executor: already running, ignoring duplicate start')
     return
   }
+  executorStarted = true
 
-  intervalHandle = setInterval(() => {
-    executeReadyTasks().catch((err) => {
-      logger.error({ err }, 'executor: error in executeReadyTasks')
-    })
-  }, POLL_INTERVAL_MS)
+  executeReadyTasks().catch((err) => {
+    logger.error({ err }, 'executor: error in startup executeReadyTasks')
+  })
 
   // 监听 task:updated，任务变为 ready 时立即尝试执行
-  clawEventBus.on('task:updated', (evt) => {
+  eventBus.on('claw:task:updated', (evt) => {
     if (evt.status === 'ready') {
       if (evt.taskId) clawDb.checkAndPromoteQueuedChildren(evt.taskId)
-      executeReadyTasks().catch((err) => {
+      const runner = evt.taskId
+        ? executeTaskById(evt.taskId)
+        : executeReadyTasks()
+      runner.catch((err) => {
         logger.error({ err }, 'executor: error on task:updated ready')
       })
     }
-    if (evt.status === 'success' || evt.status === 'failed') {
+    if (
+      evt.status === 'completed' ||
+      evt.status === 'success' ||
+      evt.status === 'failed'
+    ) {
       executeReadyTasks().catch(() => {})
     }
   })
 
   // 监听 tool:progress，实时更新 task.processing 和 task.logs
-  clawEventBus.on('tool:progress', (evt) => {
+  eventBus.on('claw:tool:progress', (evt) => {
     const taskId = agentRunningTask.get(evt.agentId)
     if (!taskId) return
 
@@ -248,7 +418,7 @@ export function startTaskExecutor(): void {
       : (evt.stepContent?.slice(0, 200) ?? '')
 
     clawDb.updateTask(taskId, { processing })
-    clawEventBus.emit('task:updated', { taskId, processing })
+    eventBus.emit('claw:task:updated', { taskId, processing })
 
     if (processing) {
       clawDb.appendTaskLog(taskId, processing)
@@ -256,7 +426,7 @@ export function startTaskExecutor(): void {
   })
 
   // 监听 task:paused — asks tool 暂停执行
-  clawEventBus.on('task:paused', (evt) => {
+  eventBus.on('claw:task:paused', (evt) => {
     const taskId = agentRunningTask.get(evt.agentId)
     if (!taskId) return
     logger.info(`executor: task id=${taskId} paused waiting for user input`)
@@ -265,87 +435,10 @@ export function startTaskExecutor(): void {
     taskMeta.delete(taskId)
   })
 
-  // 监听 message:outgoing (task_job) — agent loop 执行完成
-  clawEventBus.on('message:outgoing', async (evt) => {
-    if (evt.source !== 'task_job') return
-    const taskId = agentRunningTask.get(evt.agentId)
-    if (!taskId) return
-
-    const reply = evt.content.text ?? ''
-    const meta = taskMeta.get(taskId)
-
-    // 清理运行状态
-    agentRunningTask.delete(evt.agentId)
-    runningTasks.delete(taskId)
-    taskMeta.delete(taskId)
-
-    if (evt.isError) {
-      logger.error(`executor: task id=${taskId} failed: ${reply}`)
-      clawDb.updateTaskStatus(taskId, 'failed', reply)
-      clawDb.updateTask(taskId, {
-        result: reply,
-        processing: null,
-        endAt: new Date().toISOString(),
-      })
-      clawEventBus.emit('task:updated', { taskId, status: 'failed' })
-      clawDb.checkAndPromoteQueuedSiblings(taskId)
-      executeReadyTasks().catch(() => {})
-      return
-    }
-
-    logger.info(
-      `executor: task id=${taskId} completed, replyLen=${reply.length}`
-    )
-    clawDb.updateTaskStatus(taskId, 'success', null)
-    clawDb.updateTask(taskId, {
-      result: reply,
-      processing: null,
-      endAt: new Date().toISOString(),
-    })
-    clawEventBus.emit('task:updated', { taskId, status: 'success' })
-
-    // 将子任务结果写入父任务 shared_content
-    const completedTask = clawDb.findTaskById(taskId)
-    if (completedTask && completedTask.parent_id) {
-      const parent = clawDb.findTaskById(completedTask.parent_id)
-      if (parent) {
-        let sc: Record<string, unknown> = {}
-        sc = safeJsonParse(
-          parent.shared_content,
-          {},
-          'taskExecutor.sharedContent'
-        )
-        sc[String(taskId)] = reply.slice(0, 2000)
-        clawDb.updateTask(completedTask.parent_id, { sharedContent: sc })
-      }
-    }
-
-    clawDb.checkAndPromoteQueuedSiblings(taskId)
-    clawDb.checkAndAutoCompleteParent(taskId)
-
-    executeReadyTasks().catch(() => {})
-
-    if (meta) {
-      extractTaskResult(
-        taskId,
-        meta.title,
-        meta.description,
-        reply,
-        meta.tenantId,
-        meta.userId
-      ).catch((err) => {
-        logger.warn({ err }, `extractTaskResult failed for task id=${taskId}`)
-      })
-    }
-  })
-
-  logger.info(`executor: started (poll every ${POLL_INTERVAL_MS / 1000}s)`)
+  logger.info('executor: started (event-driven)')
 }
 
 export function stopTaskExecutor(): void {
-  if (intervalHandle !== null) {
-    clearInterval(intervalHandle)
-    intervalHandle = null
-    logger.info('executor: stopped')
-  }
+  executorStarted = false
+  logger.info('executor: stopped')
 }

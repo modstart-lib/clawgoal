@@ -5,13 +5,90 @@ import type {
   WorkflowExecuteContext,
   WorkflowSchedule,
 } from '../../../../backend/src/workflow/type.js'
-import {
-  modelCall,
-  resolveAgentModelListByRef,
-} from '../../../../backend/src/model/model/index.js'
 import { getUserLang } from '../../../../backend/src/locale/index.js'
 import { resolvePlaceholders } from '../../kernel/promptPlaceholders.js'
-import type { AgentGraphSharedContext } from '../types.js'
+import type { WorkflowSharedContext } from '../types.js'
+import { routeWorkflowBranch } from '../../kernel/platformRouter.js'
+import { clawDb } from '../../storage/store/index.js'
+import { classifyReviewIntent } from '../../utils/reviewClassifier.js'
+
+async function getReviewDecisionRoute(
+  branches: Array<{ name: string; description?: string }>,
+  context: Record<string, unknown>,
+  agent: {
+    userId: number
+    tenantId: number
+    config: {
+      models?: Record<string, unknown>
+      model: { temperature?: number; maxTokens?: number }
+    }
+  },
+  userMessage?: string
+): Promise<string | undefined> {
+  const names = new Set(branches.map((item) => item.name))
+  if (
+    !names.has('approved') ||
+    !names.has('rejected') ||
+    !names.has('cancelled')
+  ) {
+    return undefined
+  }
+
+  const reviewDecision = String(context.reviewDecision ?? '')
+  if (
+    reviewDecision === 'approved' ||
+    reviewDecision === 'rejected' ||
+    reviewDecision === 'cancelled'
+  ) {
+    return reviewDecision
+  }
+
+  // Check audit DB first (more reliable and cheaper than LLM)
+  const auditId = Number(context.auditId ?? 0)
+  if (auditId) {
+    const audit = clawDb.findAgentAuditById(auditId)
+    if (
+      audit?.status === 'approved' ||
+      audit?.status === 'rejected' ||
+      audit?.status === 'cancelled'
+    ) {
+      return audit.status
+    }
+  } else {
+    const sessionId = Number(context.sessionId ?? 0)
+    const agentId = Number(context.agentId ?? 0)
+    const tenantId = Number(context.tenantId ?? 0)
+    const userId = Number(context.userId ?? 0)
+    if (sessionId && agentId && tenantId && userId) {
+      const latest = clawDb
+        .listAgentAudits(tenantId, userId, {
+          agentId,
+          sessionId,
+          limit: 1,
+        })
+        .find((item) =>
+          ['approved', 'rejected', 'cancelled'].includes(item.status)
+        )
+      if (
+        latest?.status === 'approved' ||
+        latest?.status === 'rejected' ||
+        latest?.status === 'cancelled'
+      ) {
+        return latest.status
+      }
+    }
+  }
+
+  // Infer decision from user message: keywords first, LLM fallback
+  const messageDecision = await classifyReviewIntent(userMessage ?? '', {
+    tenantId: agent.tenantId,
+    userId: agent.userId,
+    agent,
+  })
+  if (messageDecision) return messageDecision
+
+  return undefined
+}
 
 /**
  * AgentRouter node — lightweight LLM call that returns a single routing key.
@@ -31,67 +108,104 @@ export default {
     param: NodeRunParam,
     _ctx: WorkflowExecuteContext
   ): Promise<NodeRunResult> {
-    const shared = param.sharedContext as AgentGraphSharedContext
+    const shared = param.sharedContext as WorkflowSharedContext
     const { agent, agentContext } = shared
     const state = shared.state
 
     const data = param.node.properties.data || {}
-    const slot: string = data.modelSlot ?? 'router'
     const systemPromptExtra: string | undefined = data.systemPromptExtra
-
-    const { modelRef, modelConfigs } = await resolveAgentModelListByRef(
-      agent,
-      slot
-    )
+    const branches = Array.isArray(data.branches)
+      ? (data.branches as Array<{ name?: unknown; description?: unknown }>)
+          .map((item) => ({
+            name: String(item.name ?? '')
+              .trim()
+              .toLowerCase(),
+            description:
+              typeof item.description === 'string'
+                ? item.description
+                : undefined,
+          }))
+          .filter((item) => item.name)
+      : []
 
     const language = await getUserLang(
       Number(agent.tenantId),
       Number(agent.userId)
     )
-
-    const baseSystemPrompt =
-      agent.config.models[slot] && typeof agent.config.models[slot] === 'object'
-        ? ((agent.config.models[slot] as any).systemPrompt ?? '')
-        : ''
-    const resolvedSystemPrompt = await resolvePlaceholders(baseSystemPrompt, {
-      language,
-      agentParam: agent.param,
-      context: state.context,
-    })
-    const systemPrompt = systemPromptExtra
-      ? `${resolvedSystemPrompt}\n\n${systemPromptExtra}`
-      : resolvedSystemPrompt
+    const resolvedSystemPrompt = await resolvePlaceholders(
+      systemPromptExtra ?? '',
+      {
+        agentRoleName: agent.roleName,
+        tenantId: agent.tenantId,
+        userId: agent.userId,
+        agentProjectId: agent.projectId,
+        language,
+        agentParam: agent.param,
+        context: state.context,
+      }
+    )
 
     const log = agentContext.logger
     log.info(`[AgentRouter node=${param.node.id}] model:call`)
-    let lastModel = ''
 
-    const result = await modelCall({
-      tenantId: agent.tenantId,
-      userId: agent.userId,
-      biz: 'Session',
+    if (branches.length === 0) {
+      return {
+        status: 'error',
+        statusMsg: 'AgentRouter: branches is required',
+        runOutputs: {},
+      }
+    }
+
+    const latestHumanMessage = [...state.messages]
+      .reverse()
+      .find((msg) => msg._getType() === 'human')
+    const userMessage =
+      latestHumanMessage && typeof latestHumanMessage.content === 'string'
+        ? latestHumanMessage.content
+        : state.messages
+            .map((msg) =>
+              typeof msg.content === 'string'
+                ? msg.content
+                : JSON.stringify(msg.content ?? '')
+            )
+            .join('\n\n')
+    const reviewRoute = await getReviewDecisionRoute(
+      branches,
+      {
+        ...state.context,
+        sessionId: agentContext.sessionId,
+        agentId: agentContext.agentId,
+        tenantId: agentContext.tenantId,
+        userId: agentContext.userId,
+      },
+      agent,
+      userMessage
+    )
+    if (reviewRoute) {
+      log.info(
+        `[AgentRouter node=${param.node.id}] routing key: "${reviewRoute}"`
+      )
+      return {
+        status: 'success',
+        statusMsg: '',
+        runOutputs: { Route: reviewRoute },
+        runData: { Next: reviewRoute, _meta: { router: 'review_decision' } },
+      }
+    }
+
+    const routingKey = await routeWorkflowBranch({
+      agent,
       bizId: String(agentContext.sessionId),
-      modelConfigList: modelConfigs,
-      systemPrompt,
-      appendMessages: [...state.messages],
-      tools: undefined,
-      temperature: modelRef.temperature ?? 0.1,
-      maxRetry: modelConfigs.length,
-      onModelCallStart: (model) => {
-        lastModel = model
-        log.info({ model }, `[AgentRouter node=${param.node.id}] model:start`)
-      },
-      onModelCallEnd: (model, status, duration) => {
-        log.info(
-          { model, status, duration },
-          `[AgentRouter node=${param.node.id}] model:done`
-        )
-      },
+      userMessage,
+      branches: resolvedSystemPrompt
+        ? branches.map((item) => ({
+            ...item,
+            description: item.description
+              ? `${item.description}\n${resolvedSystemPrompt}`
+              : resolvedSystemPrompt,
+          }))
+        : branches,
     })
-
-    const routingKey = (result.type === 'text' ? result.content : '')
-      .trim()
-      .toLowerCase()
     log.info(`[AgentRouter node=${param.node.id}] routing key: "${routingKey}"`)
 
     // Router nodes do NOT write to state.lastOutput to avoid polluting the final reply
@@ -100,7 +214,7 @@ export default {
       status: 'success',
       statusMsg: '',
       runOutputs: { Route: routingKey },
-      runData: { Next: routingKey, _meta: { model: lastModel } },
+      runData: { Next: routingKey, _meta: { router: 'platform' } },
     }
   },
 } satisfies WorkflowSchedule

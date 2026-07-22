@@ -31,6 +31,7 @@ export default {
   'claw.cron.runNowBtn': 'Run Now',
   'claw.cron.runNowSuccess': 'Task triggered',
   'claw.cron.viewLogs': 'View Logs',
+  'claw.cron.viewLogsTip': 'View execution logs of this task',
   'claw.cron.editBtn': 'Edit',
   'claw.cron.deleteConfirm': 'Confirm delete this task?',
   'claw.cron.deleteBtn': 'Delete',

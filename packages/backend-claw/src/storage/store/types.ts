@@ -35,6 +35,10 @@ export interface AgentRow {
   webhook_token: string | null
   /** JSON 字符串，3D 角色配置（CharacterConfig） */
   avatar_config: string | null
+  /** JSON 字符串，用户为该 Agent 填写的 param 值（对象），由角色 config.yaml param 字段定义 */
+  param: string | null
+  /** 所属项目 ID（NULL 仅用于 supervisor 或历史数据） */
+  project_id: number | null
 }
 
 export interface AddAgentInput {
@@ -55,6 +59,10 @@ export interface AddAgentInput {
   channelIds?: number[]
   /** 3D 角色配置（CharacterConfig） */
   avatarConfig?: Record<string, unknown>
+  /** 用户填写的角色参数值 */
+  param?: Record<string, unknown> | null
+  /** 所属项目 ID */
+  projectId?: number
 }
 
 export interface UpdateAgentInput {
@@ -73,6 +81,8 @@ export interface UpdateAgentInput {
   webhookToken?: string | null
   /** 3D 角色配置（CharacterConfig） */
   avatarConfig?: Record<string, unknown> | null
+  /** 用户填写的角色参数值 */
+  param?: Record<string, unknown>
 }
 
 // ─── Channel ──────────────────────────────────────────────────────────────────
@@ -175,11 +185,11 @@ export interface UpdateChannelInput {
   status?: ChannelStatus
 }
 
-// ─── Runtime ────────────────────────────────────────────────────────────────
+// ─── WorkspaceHost ────────────────────────────────────────────────────────────────
 
-export type RuntimeStatus = 'online' | 'offline'
+export type WorkspaceHostStatus = 'online' | 'offline'
 
-export interface RuntimeRow {
+export interface WorkspaceHostRow {
   id: number
   created_at: string
   updated_at: string
@@ -189,37 +199,71 @@ export interface RuntimeRow {
   name: string
   /** 显示名称 */
   title: string
-  /** 连接凭证，runtime 通过 ?token=xxx 接入 WebSocket */
+  /** 连接凭证，工作主机通过 ?token=xxx 接入 WebSocket */
   token: string
   /** online | offline */
   status: string
   /** 最后活跃时间 */
   active_at: string | null
-  /** 已发现的本地 Runner 工具列表（JSON 字符串，如 [{name,title},...]），null=未同步 */
-  runners: string | null
+  /** 已发现的本地 AI 执行器列表（JSON 字符串，如 [{name,title},...]），null=未同步 */
+  ai_executors: string | null
+  /** 工作主机操作系统平台，如 win32/darwin/linux */
+  os_platform?: string | null
+  /** 工作主机 CPU 架构，如 x64/arm64 */
+  os_arch?: string | null
+  /** 工作主机系统版本 */
+  os_release?: string | null
+  /** 系统资源统计 JSON（cpu/memory/disk 使用情况），由工作主机客户端定期上报 */
+  system_stats?: string | null
+  /** 图标配置 JSON（如 {"icon":"Target","color":"blue"}），由前端的 IconImageSelector 组件生成 */
+  icon?: string | null
 }
 
-export interface RunnerInfo {
+export interface AiExecutorInfo {
   name: string
   title: string
-  /** 工具本身的可用状态（如是否已登录授权），由 runtime 客户端上报 */
+  /** AI 执行器本身的可用状态（如是否已登录授权），由工作主机客户端上报 */
   status?: string
-  /** 是否启用，由用户在界面上控制，runtime 数据同步时不会覆盖此字段 */
+  /** 是否启用，由用户在界面上控制，工作主机数据同步时不会覆盖此字段 */
+  enable?: boolean
+  /** 执行器启动时上报的可用模型列表 */
+  models?: AiExecutorModelInfo[]
+}
+
+export interface AiExecutorModelInfo {
+  name: string
+  title?: string
+  /** 是否启用，由用户在界面上控制，工作主机数据同步时不会覆盖此字段 */
   enable?: boolean
 }
 
-export interface AddRuntimeInput {
+export interface AddWorkspaceHostInput {
   tenantId: number
   userId: number
-  name: string
   title: string
-  token: string
+  name?: string
+  token?: string
+  icon?: string | null
 }
 
-export interface UpdateRuntimeInput {
+export interface UpdateWorkspaceHostInput {
   title?: string
   token?: string
-  runners?: RunnerInfo[] | null
+  icon?: string | null
+  aiExecutors?: AiExecutorInfo[] | null
+}
+
+export interface WorkspaceHostSystemInfoInput {
+  osPlatform?: string | null
+  osArch?: string | null
+  osRelease?: string | null
+  hostname?: string | null
+  cpuModel?: string | null
+  cpuCount?: number | null
+  memoryTotal?: number | null
+  memoryUsed?: number | null
+  diskTotal?: number | null
+  diskUsed?: number | null
 }
 
 // ─── Cron ─────────────────────────────────────────────────────────────────────
@@ -355,14 +399,31 @@ export type {
   InsertAgentMessageInput,
 } from './agentMessage.js'
 
+// ─── WorkspaceHost Execute Log ───────────────────────────────────────────────
+
+export type {
+  AddWorkspaceHostExecuteLogInput,
+  PaginateExecuteLogInput,
+  UpdateWorkspaceHostExecuteLogInput,
+  WorkspaceHostExecuteLogRow,
+  WorkspaceHostExecuteLogStatus,
+} from './workspaceHostExecuteLog.js'
+export type {
+  AddToolCallLogInput,
+  PaginateToolCallLogInput,
+  ToolCallLogRow,
+} from './toolCallLog.js'
+
 // ─── Claw Task ───────────────────────────────────────────────────────────────
 
 export type ClawTaskStatus =
   | 'draft'
+  | 'queue'
   | 'pending'
   | 'ready'
   | 'asking'
   | 'running'
+  | 'completed'
   | 'success'
   | 'failed'
   | 'canceled'
@@ -384,7 +445,7 @@ export interface ClawTaskRow {
   start_at: string | null
   /** 任务结束时间 */
   end_at: string | null
-  /** draft草稿 | pending等待子任务 | ready就绪 | asking待反馈 | running进行中 | success成功 | failed失败 | canceled已取消 */
+  /** draft草稿 | ready就绪 | running进行中 | asking待反馈 | completed已完成 | success成功 | failed失败 | canceled已取消 */
   status: string
   /** 状态备注（错误信息等） */
   status_remark: string | null
@@ -418,6 +479,8 @@ export interface ClawTaskRow {
   needs: string
   /** 所属项目 ID（NULL 表示不属于任何项目） */
   project_id: number | null
+  /** 执行日志（JSON 数组字符串） */
+  logs: string
 }
 
 export interface InsertClawTaskInput {
@@ -443,6 +506,9 @@ export interface InsertClawTaskInput {
   parentId?: number
   rootId?: number
   sort?: number
+  needs?: string[]
+  content?: Record<string, unknown>
+  projectId?: number
 }
 
 export interface UpdateClawTaskInput {
@@ -464,6 +530,7 @@ export interface UpdateClawTaskInput {
   source?: string | null
   parentId?: number
   rootId?: number
+  needs?: string[]
 }
 
 // ─── MCP ──────────────────────────────────────────────────────────────────────
@@ -517,6 +584,7 @@ export interface AddMcpInput {
   enable?: boolean
   config?: McpConfig
   description?: string
+  icon?: any | null
 }
 
 export interface UpdateMcpInput {

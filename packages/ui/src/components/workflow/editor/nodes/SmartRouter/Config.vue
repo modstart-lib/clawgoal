@@ -42,7 +42,14 @@ function makeBranch(): Branch {
 
 function sync() {
   const bs = branches.value
-  const inputFields = [{ name: 'Input', type: 'textarea', value: input.value }]
+  const inputFields = [
+    {
+      name: 'Input',
+      dataType: 'string',
+      widget: 'textarea',
+      value: input.value,
+    },
+  ]
   emit('update:properties', {
     data: { model: model.value, branches: bs },
     inputFields,

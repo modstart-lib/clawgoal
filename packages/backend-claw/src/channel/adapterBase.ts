@@ -1,17 +1,20 @@
 import { agentManager } from '../agent/index.js'
 import {
-  clawEventBus,
+  eventBus,
   type IncomingMessageEvent,
   type MaxRoundsReachedEvent,
   type OutgoingMessageEvent,
   type ToolEndEvent,
   type ToolStartEvent,
   type TypingEvent,
-} from '../kernel/eventBus.js'
+} from '../event/eventBus.js'
 import { createLogger } from '../kernel/logger.js'
-import { toolRegistry } from '../tools/index.js'
 import type { Agent } from '../types/index.js'
 import type { BaseChannelAdapter, ChannelAdapterStatus } from './base.js'
+import {
+  IM_CHANNEL_CAPABILITIES,
+  renderSessionMessage,
+} from './sessionMessageRenderer.js'
 
 const logger = createLogger('channel')
 
@@ -172,7 +175,16 @@ export abstract class ChannelAdapterBase implements BaseChannelAdapter {
     evt: OutgoingMessageEvent
   ): Promise<void> {
     this.busyAgentIds.delete(evt.agentId)
-    const rawText = evt.content.text ?? ''
+    const rendered = renderSessionMessage({
+      message: evt.dbContent ?? {
+        role: 'assistant',
+        text: evt.content.text ?? '',
+        timestamp: Date.now().toString(),
+      },
+      capabilities: IM_CHANNEL_CAPABILITIES,
+    })
+    if (!rendered.shouldSend) return
+    const rawText = rendered.text
     logger.debug(
       `[channel:${this.channelId}] [outgoing] agent=${evt.agentId} chat=${chatId} len=${rawText.length} text=${rawText.slice(0, 300)}`
     )
@@ -352,11 +364,11 @@ export abstract class ChannelAdapterBase implements BaseChannelAdapter {
       )
     }
 
-    clawEventBus.on('message:typing', this._boundOnTyping)
-    clawEventBus.on('message:incoming', this._boundOnIncoming)
-    clawEventBus.on('tool:start', this._boundOnToolStart)
-    clawEventBus.on('tool:end', this._boundOnToolEnd)
-    clawEventBus.on('agent:maxRoundsReached', this._boundOnMaxRoundsReached)
+    eventBus.on('claw:message:typing', this._boundOnTyping)
+    eventBus.on('claw:message:incoming', this._boundOnIncoming)
+    eventBus.on('claw:tool:start', this._boundOnToolStart)
+    eventBus.on('claw:tool:end', this._boundOnToolEnd)
+    eventBus.on('claw:agent:maxRoundsReached', this._boundOnMaxRoundsReached)
   }
 
   /**
@@ -364,11 +376,11 @@ export abstract class ChannelAdapterBase implements BaseChannelAdapter {
    * Call this inside `stop()` before returning.
    */
   protected _teardownEventBus(): void {
-    clawEventBus.off('message:typing', this._boundOnTyping)
-    clawEventBus.off('message:incoming', this._boundOnIncoming)
-    clawEventBus.off('tool:start', this._boundOnToolStart)
-    clawEventBus.off('tool:end', this._boundOnToolEnd)
-    clawEventBus.off('agent:maxRoundsReached', this._boundOnMaxRoundsReached)
+    eventBus.off('claw:message:typing', this._boundOnTyping)
+    eventBus.off('claw:message:incoming', this._boundOnIncoming)
+    eventBus.off('claw:tool:start', this._boundOnToolStart)
+    eventBus.off('claw:tool:end', this._boundOnToolEnd)
+    eventBus.off('claw:agent:maxRoundsReached', this._boundOnMaxRoundsReached)
 
     for (const { timer } of this._pendingToolStarts.values())
       clearTimeout(timer)

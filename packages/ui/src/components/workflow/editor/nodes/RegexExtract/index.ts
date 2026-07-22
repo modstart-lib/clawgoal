@@ -10,6 +10,10 @@ export default {
   description: i18n.global.t('workflowNode.regexExtractDesc'),
   component: ViewComponent,
   configComponent: ConfigComponent,
-  inputFields: [{ name: 'Value', type: 'text' as const }],
-  outputFields: [{ name: 'Value', type: 'text' as const }],
+  inputFields: [
+    { name: 'Value', dataType: 'string' as const, widget: 'textarea' as const },
+  ],
+  outputFields: [
+    { name: 'Value', dataType: 'string' as const, widget: 'input' as const },
+  ],
 } satisfies WorkflowNodeDef

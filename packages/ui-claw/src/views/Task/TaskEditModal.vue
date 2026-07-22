@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { editTask } from '@/claw/api/task'
+import { editTask, generateTaskTitle } from '@/claw/api/task'
 import { useAgentStore } from '@/claw/stores/agent'
+import MarkdownEditor from '@/components/MarkdownEditor.vue'
 import AgentSelector from '@/claw/views/Agent/AgentSelector.vue'
 import TaskSelector from '@/claw/views/Task/TaskSelector.vue'
 import { message } from 'ant-design-vue'
@@ -24,6 +25,25 @@ const { t } = useI18n()
 
 const props = defineProps<{ open: boolean; task: TaskItem | null }>()
 const emit = defineEmits<{ 'update:open': [value: boolean]; updated: [] }>()
+
+const generatingTitle = ref(false)
+
+/** Auto-generate title from description when title is empty and title input receives focus */
+const handleTitleFocus = async () => {
+  if (form.value.title.trim() || !form.value.description.trim()) return
+  if (generatingTitle.value) return
+  generatingTitle.value = true
+  try {
+    const title = await generateTaskTitle(form.value.description)
+    if (title && !form.value.title.trim()) {
+      form.value.title = title
+    }
+  } catch {
+    // silent fail — user can type title manually
+  } finally {
+    generatingTitle.value = false
+  }
+}
 
 const submitting = ref(false)
 const form = ref({
@@ -64,7 +84,12 @@ const handleOk = async () => {
       id: props.task.id,
       title: form.value.title.trim(),
       description: form.value.description.trim() || null,
-      agentId: form.value.agentId ? Number(form.value.agentId) : null,
+      agentId:
+        form.value.agentId === '0'
+          ? null
+          : form.value.agentId
+            ? Number(form.value.agentId)
+            : null,
       dueAt: form.value.dueAt || null,
       estimatedHours: form.value.estimatedHours ?? null,
       needs: form.value.needs,
@@ -96,7 +121,7 @@ onUnmounted(() => {
 
 <template>
   <a-modal
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :keyboard="false"
     :mask-closable="false"
     :open="open"
@@ -108,28 +133,29 @@ onUnmounted(() => {
     @cancel="emit('update:open', false)"
   >
     <a-form layout="vertical" class="mt-4">
+      <a-form-item :label="t('claw.task.descLabel')">
+        <MarkdownEditor
+          v-model="form.description"
+          :placeholder="t('claw.task.addDescPlaceholder')"
+        />
+      </a-form-item>
+
       <a-form-item :label="t('claw.task.titleLabel')" required>
         <a-input
           v-model:value="form.title"
           :placeholder="t('claw.task.addTitlePlaceholder')"
           :maxlength="200"
+          :disabled="generatingTitle"
+          @focus="handleTitleFocus"
         />
       </a-form-item>
 
       <a-form-item :label="t('claw.task.agentLabel')">
         <AgentSelector
           v-model:value="form.agentId"
-          :placeholder="t('claw.task.agentPlaceholder')"
+          :empty-label="t('claw.task.manualExecution')"
+          :allow-clear="true"
           :project-id="task?.projectId ?? undefined"
-        />
-      </a-form-item>
-
-      <a-form-item :label="t('claw.task.descLabel')">
-        <a-textarea
-          v-model:value="form.description"
-          :placeholder="t('claw.task.addDescPlaceholder')"
-          :rows="4"
-          :maxlength="2000"
         />
       </a-form-item>
       <div class="grid grid-cols-2 gap-3">

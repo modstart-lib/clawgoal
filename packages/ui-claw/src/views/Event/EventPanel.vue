@@ -296,13 +296,19 @@ const handleUnshare = async (item: ProjectEvent) => {
 
 onMounted(() => {
   testActionSet('list.refresh', () => handleRefresh())
+  testActionSet('claw.event.refresh', () => handleRefresh())
   testActionSet('list.add', () => {
+    showAddModal.value = true
+  })
+  testActionSet('claw.event.add', () => {
     showAddModal.value = true
   })
 })
 
 onUnmounted(() => {
   testActionUnset('list.refresh')
+  testActionUnset('claw.event.refresh')
   testActionUnset('list.add')
+  testActionUnset('claw.event.add')
 })
 </script>

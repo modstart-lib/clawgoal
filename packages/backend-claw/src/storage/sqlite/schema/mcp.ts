@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS claw_mcp (
   status        TEXT     NOT NULL DEFAULT 'disconnected',
   description   TEXT,
   -- JSON 数组：[{name, description, inputSchema}]，连接成功后写入
-  tools         TEXT
+  tools         TEXT,
+  -- 自定义图标图片 URL
+  icon          TEXT
 );
 
 CREATE TRIGGER IF NOT EXISTS claw_mcp_updated_at

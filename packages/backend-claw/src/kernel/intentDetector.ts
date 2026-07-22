@@ -5,16 +5,12 @@
  * Returns an IntentAction that the gateway uses to decide how to handle the message.
  */
 
-import { HumanMessage } from '@langchain/core/messages'
-import { modelCall } from '../../../backend/src/model/model/index.js'
-import { buildSystemInfoPrompt } from '../../../backend/src/utils/env'
-import { getUserLang } from '../../../backend/src/locale/index.js'
-import type { Agent, ClawMessage } from '../types/index.js'
+import type { Agent } from '../types/index.js'
 import type { AgentContext } from '../../../backend/src/model/types.js'
-import { resolveAgentModelListByRef } from '../../../backend/src/model/model/index.js'
 import { createLogger } from './logger.js'
 import type { SessionWorkflowData } from './sessionWorkflow.js'
-import { findPausedWorkflowSession } from './sessionWorkflow.js'
+import { routeWorkflowIntent } from './platformRouter.js'
+import { listWorkflowCatalog } from './workflowCatalog.js'
 
 const logger = createLogger('intent-detector')
 
@@ -22,7 +18,7 @@ const logger = createLogger('intent-detector')
 
 export type IntentAction =
   | 'chat'
-  | { type: 'start_workflow'; pipelineKey: string }
+  | { type: 'start_workflow'; workflowName: string }
   | { type: 'continue_workflow' }
   | { type: 'terminate_workflow' }
   | { type: 'restore_previous_workflow' }
@@ -43,31 +39,22 @@ export async function detectIntent(
   userMessage: string,
   wfState: SessionWorkflowData
 ): Promise<IntentAction> {
-  // If current session is idle, check if another session of this agent is paused.
-  // This handles the case where the user answers an asks question while viewing a
-  // different session than the one where the workflow was paused.
-  if (wfState.mode === 'idle' && agentContext.sessionId) {
-    const crossSession = findPausedWorkflowSession(
-      agentContext.agentId,
-      agentContext.tenantId,
-      agentContext.userId
-    )
-    if (crossSession) {
-      logger.info(
-        {
-          currentSession: agentContext.sessionId,
-          pausedSession: crossSession.sessionId,
-        },
-        '[intent-detector] idle session but found paused workflow in another session — continue_workflow'
-      )
-      return { type: 'continue_workflow' }
-    }
-  }
-
-  const pipelineEntries = Object.entries(agent.config.agents ?? {})
+  const callableWorkflowKeys = new Set(
+    listWorkflowCatalog({ agentId: agent.id, callableOnly: true })
+      .filter((item) => item.roleName === agent.roleName)
+      .map((item) => item.roleWorkflowKey)
+      .filter((item): item is string => !!item)
+  )
+  const workflowEntries = Object.entries(agent.config.agents ?? {}).filter(
+    ([key]) => callableWorkflowKeys.size === 0 || callableWorkflowKeys.has(key)
+  )
 
   // ── Case 1: workflow is paused — check if user wants to terminate or restore ──
   if (wfState.mode === 'paused') {
+    if (_isReviewDecisionIntent(userMessage)) {
+      return { type: 'continue_workflow' }
+    }
+
     // Check for explicit "restore previous workflow" intent
     if (wfState.stack && wfState.stack.length > 0) {
       if (_isRestorePreviousIntent(userMessage)) {
@@ -110,39 +97,42 @@ export async function detectIntent(
   }
 
   // ── Case 3: idle — check if user wants to start a workflow ──
-  if (pipelineEntries.length === 0) {
+  if (workflowEntries.length === 0) {
     return 'chat'
   }
 
-  // Use intent_router slot if available, otherwise pick the only pipeline
-  const routerSlotName = agent.config.intentRouterSlot ?? 'intent_router'
-  const hasRouterSlot = !!agent.config.models?.[routerSlotName]
+  const mentionedWorkflow = workflowEntries.find(([name]) =>
+    userMessage.includes(name)
+  )
+  if (mentionedWorkflow) {
+    return { type: 'start_workflow', workflowName: mentionedWorkflow[0] }
+  }
 
-  if (!hasRouterSlot) {
-    // Only one pipeline — use it if this seems like a task request, else chat
-    if (pipelineEntries.length === 1) {
-      const pipelineKey = pipelineEntries[0]![0]
-      const isTaskRequest = await _detectPipelineIntent(
-        agent,
-        agentContext,
-        userMessage,
-        pipelineEntries
-      )
-      return isTaskRequest === pipelineKey
-        ? { type: 'start_workflow', pipelineKey }
-        : 'chat'
-    }
+  if (workflowEntries.length === 1) {
+    const workflowName = workflowEntries[0]![0]
+    const isTaskRequest = await _detectWorkflowIntent(
+      agent,
+      agentContext,
+      userMessage,
+      workflowEntries
+    )
+    return isTaskRequest === workflowName
+      ? { type: 'start_workflow', workflowName }
+      : 'chat'
+  }
+
+  if (workflowEntries.length === 0) {
     return 'chat'
   }
 
-  const key = await _detectPipelineIntent(
+  const key = await _detectWorkflowIntent(
     agent,
     agentContext,
     userMessage,
-    pipelineEntries
+    workflowEntries
   )
   if (key === 'chat') return 'chat'
-  return { type: 'start_workflow', pipelineKey: key }
+  return { type: 'start_workflow', workflowName: key }
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
@@ -165,62 +155,49 @@ function _isRestorePreviousIntent(text: string): boolean {
 }
 
 /**
+ * Detect whether the user message expresses a review decision (approve/reject/cancel)
+ * on the current code review or merge request workflow.
+ *
+ * A two-stage keyword check is used:
+ *   1. The message must reference a review target (e.g. 审核, 合并, 代码, audit, merge).
+ *   2. The message must also contain a decision verb (e.g. 批准, 通过, 拒绝, approve, reject).
+ *
+ * @param text - The raw user message text.
+ * @returns `true` if the user is making a review decision, `false` otherwise.
+ */
+function _isReviewDecisionIntent(text: string): boolean {
+  const lower = text.toLowerCase()
+  const hasReviewTarget =
+    lower.includes('审核') ||
+    lower.includes('合并') ||
+    lower.includes('变更') ||
+    lower.includes('修改') ||
+    lower.includes('代码') ||
+    lower.includes('audit') ||
+    lower.includes('merge')
+  if (!hasReviewTarget) return false
+  return (
+    lower.includes('批准') ||
+    lower.includes('通过') ||
+    lower.includes('拒绝') ||
+    lower.includes('取消') ||
+    lower.includes('不合并') ||
+    lower.includes('approve') ||
+    lower.includes('reject') ||
+    lower.includes('cancel')
+  )
+}
+
+/**
  * LLM-based terminate intent detection (16 tokens, temperature 0).
  * Returns true if the user clearly wants to stop/cancel the current workflow.
  */
 async function _detectTerminateIntent(
-  agent: Agent,
-  agentContext: AgentContext,
+  _agent: Agent,
+  _agentContext: AgentContext,
   userMessage: string
 ): Promise<boolean> {
-  const terminateSlotName = 'terminate_detector'
-  const slotConfig = agent.config.models?.[terminateSlotName]
-
-  // If no terminate_detector slot, fall back to keyword matching only
-  if (!slotConfig) {
-    return _isTerminateKeyword(userMessage)
-  }
-
-  try {
-    const { modelRef, modelConfigs } = await resolveAgentModelListByRef(
-      agent,
-      terminateSlotName
-    )
-    const language = await getUserLang(
-      Number(agent.tenantId),
-      Number(agent.userId)
-    )
-    const slotRef = typeof slotConfig === 'object' ? slotConfig : null
-    const basePrompt = (slotRef as any)?.systemPrompt ?? ''
-    const systemPrompt =
-      `${basePrompt}\n\n` +
-      `Valid output values: yes, no\n\n` +
-      buildSystemInfoPrompt(new Date(), language)
-
-    const result = await modelCall({
-      tenantId: agent.tenantId,
-      userId: agent.userId,
-      biz: 'Session',
-      bizId: String(agentContext.sessionId),
-      modelConfigList: modelConfigs,
-      systemPrompt,
-      appendMessages: [new HumanMessage(userMessage)],
-      tools: undefined,
-      temperature: modelRef.temperature ?? 0.0,
-      maxRetry: modelConfigs.length,
-    })
-
-    const key = (result.type === 'text' ? result.content : '')
-      .trim()
-      .toLowerCase()
-    return key === 'yes'
-  } catch (err) {
-    logger.warn(
-      { err },
-      'terminate intent detection failed, using keyword fallback'
-    )
-    return _isTerminateKeyword(userMessage)
-  }
+  return _isTerminateKeyword(userMessage)
 }
 
 /** Keyword-based fallback for terminate intent */
@@ -244,62 +221,30 @@ function _isTerminateKeyword(text: string): boolean {
 }
 
 /**
- * LLM-based pipeline selection (same as AgentAgentRunner._runIntentRouter).
- * Returns a pipeline key or 'chat'.
+ * LLM-based workflow selection (same as AgentWorkflowRunner._runIntentRouter).
+ * Returns a workflow name or 'chat'.
  */
-async function _detectPipelineIntent(
+async function _detectWorkflowIntent(
   agent: Agent,
   agentContext: AgentContext,
   userMessage: string,
-  pipelineEntries: [string, { description?: string }][]
+  workflowEntries: [string, { description?: string }][]
 ): Promise<string> {
-  const pipelineKeys = pipelineEntries.map(([k]) => k)
-  const pipelineList = pipelineEntries
-    .map(([k, p]) => (p.description ? `- ${k}: ${p.description}` : `- ${k}`))
-    .join('\n')
-
-  const routerSlotName = agent.config.intentRouterSlot ?? 'intent_router'
-  const { modelRef, modelConfigs } = await resolveAgentModelListByRef(
-    agent,
-    routerSlotName
-  )
-  const language = await getUserLang(
-    Number(agent.tenantId),
-    Number(agent.userId)
-  )
-
-  const slotConfig = agent.config.models[routerSlotName]
-  const basePrompt =
-    slotConfig && typeof slotConfig === 'object'
-      ? ((slotConfig as any).systemPrompt ?? '')
-      : ''
-  const systemPrompt =
-    `${basePrompt}\n\n` +
-    `Classify the user's message into one of the following pipelines, or output "chat" for general conversation.\n` +
-    `Available pipelines:\n${pipelineList}\n` +
-    `Valid output values: ${[...pipelineKeys, 'chat'].join(', ')}\n\n` +
-    buildSystemInfoPrompt(new Date(), language)
+  const workflowNames = workflowEntries.map(([k]) => k)
 
   try {
-    const result = await modelCall({
-      tenantId: agent.tenantId,
-      userId: agent.userId,
-      biz: 'Session',
+    const key = await routeWorkflowIntent({
+      agent,
       bizId: String(agentContext.sessionId),
-      modelConfigList: modelConfigs,
-      systemPrompt,
-      appendMessages: [new HumanMessage(userMessage)],
-      tools: undefined,
-      temperature: modelRef.temperature ?? 0.0,
-      maxRetry: modelConfigs.length,
+      userMessage,
+      workflows: workflowEntries.map(([name, item]) => ({
+        name,
+        description: item.description,
+      })),
     })
-
-    const key = (result.type === 'text' ? result.content : '')
-      .trim()
-      .toLowerCase()
-    return pipelineKeys.includes(key) ? key : 'chat'
+    return workflowNames.includes(key) ? key : 'chat'
   } catch (err) {
-    logger.warn({ err }, 'pipeline intent detection failed')
+    logger.warn({ err }, 'workflow intent detection failed')
     return 'chat'
   }
 }

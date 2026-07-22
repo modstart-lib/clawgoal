@@ -2,7 +2,7 @@
   <a-modal
     :open="open"
     :title="$t('agentChat.toolLogTitle')"
-    width="min(800px, 95vw)"
+    width="var(--modal-width-large)"
     :footer="null"
     :body-style="{ padding: 0 }"
     @cancel="$emit('update:open', false)"
@@ -57,9 +57,52 @@
         <!-- 结构化日志 -->
         <div v-else-if="items && items.length > 0" class="p-3 space-y-1">
           <template v-for="(item, idx) in items" :key="idx">
+            <!-- JSON-RPC 数据包 -->
+            <div
+              v-if="item.type === 'jsonrpc'"
+              class="rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden"
+            >
+              <div
+                class="flex items-center gap-2 px-2 py-1.5 text-xs border-b border-gray-100 dark:border-gray-700"
+              >
+                <span class="font-mono text-blue-600 dark:text-blue-400">
+                  JSON-RPC
+                </span>
+                <span class="text-gray-400 dark:text-gray-500">
+                  {{
+                    item.direction === 'clientToAgent'
+                      ? 'Client -> Agent'
+                      : 'Agent -> Client'
+                  }}
+                </span>
+                <span
+                  v-if="item.method"
+                  class="font-mono text-gray-600 dark:text-gray-300 truncate"
+                >
+                  {{ item.method }}
+                </span>
+                <span
+                  v-if="item.rpcId !== undefined && item.rpcId !== null"
+                  class="font-mono text-gray-400 dark:text-gray-500 shrink-0"
+                >
+                  #{{ item.rpcId }}
+                </span>
+                <span
+                  v-if="item.truncated"
+                  class="text-amber-600 dark:text-amber-400 shrink-0"
+                >
+                  truncated
+                </span>
+              </div>
+              <pre
+                class="px-2 py-1.5 text-xs font-mono text-gray-600 dark:text-gray-400 whitespace-pre-wrap break-all leading-relaxed max-h-64 overflow-auto"
+                >{{ item.content }}</pre
+              >
+            </div>
+
             <!-- 动作行 -->
             <div
-              v-if="item.type === 'action'"
+              v-else-if="item.type === 'action'"
               class="flex items-start gap-2 px-2 py-1.5 rounded text-xs"
               :class="
                 item.status === 'error'
@@ -133,10 +176,14 @@ import Loader2 from '~icons/lucide/loader-2'
 import XCircle from '~icons/lucide/x-circle'
 
 export interface ToolLogItem {
-  type: 'text' | 'action'
+  type: 'text' | 'action' | 'jsonrpc'
   title?: string
   content: string
   status?: 'running' | 'success' | 'error'
+  direction?: 'clientToAgent' | 'agentToClient'
+  method?: string
+  rpcId?: string | number | null
+  truncated?: boolean
 }
 
 defineProps<{

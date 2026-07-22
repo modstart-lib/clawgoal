@@ -19,7 +19,7 @@
       :mask-closable="false"
       :title="t('claw.compTextTemplateSelector.selectTemplate')"
       :footer="null"
-      width="min(600px, 90vw)"
+      width="var(--modal-width-default)"
     >
       <div class="py-2 space-y-2">
         <div

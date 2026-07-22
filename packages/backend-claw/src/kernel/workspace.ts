@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { config } from '../../../backend/src/config'
+import { config } from '../../../backend/src/config/index.js'
 import type { Agent } from '../types'
 
 export async function getAgentWorkspacePath(param: {

@@ -3,16 +3,17 @@
     :keyboard="false"
     :mask-closable="false"
     :open="open"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @cancel="$emit('update:open', false)"
   >
     <template #title>
       <div class="flex items-center gap-2">
-        <img
-          :src="project?.logo || mockAvatarPrefix + project?.id"
-          class="w-5 h-5 rounded object-cover shrink-0"
-          alt="logo"
+        <IconViewer
+          v-if="project?.logo"
+          :name="project.logo"
+          class="w-5 h-5 shrink-0"
         />
         <span
           class="font-semibold text-gray-900 dark:text-gray-100 truncate max-w-xs"
@@ -245,7 +246,6 @@
 </template>
 
 <script setup lang="ts">
-import { resolveApiPath } from '@/api/base'
 import {
   addEvent as apiAddEvent,
   deleteEvent as apiDeleteEvent,
@@ -255,6 +255,7 @@ import {
 import { deleteProject, type ProjectItem } from '@/claw/api/project'
 import { PROJECT_STATUS_BADGE } from '@/claw/views/Project/constant'
 import DatetimeViewer from '@/components/DatetimeViewer.vue'
+import IconViewer from '@/components/IconViewer.vue'
 import { message, Modal } from 'ant-design-vue'
 import dayjs from 'dayjs'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
@@ -281,8 +282,6 @@ function confirmDeleteEvent(id: number) {
     onOk: () => deleteEvent(id),
   })
 }
-const mockAvatarPrefix = resolveApiPath('/mock/randomAvatar?seed=')
-
 const props = defineProps<{
   open: boolean
   project: ProjectItem | null

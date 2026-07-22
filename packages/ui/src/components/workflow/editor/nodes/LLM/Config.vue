@@ -14,6 +14,10 @@ const model = ref('')
 const prompt = ref('')
 const format = ref('text')
 
+function cloneInputFields(value: any[] = []) {
+  return value.map((field) => ({ ...field }))
+}
+
 watch(
   () => props.properties,
   (p) => {
@@ -26,20 +30,27 @@ watch(
 )
 
 function sync() {
-  const inputFields = JSON.parse(
-    JSON.stringify(
-      props.properties?.inputFields || [
-        { name: 'Prompt', type: 'textarea', value: '' },
-      ]
-    )
+  const inputFields = cloneInputFields(
+    props.properties?.inputFields || [
+      { name: 'Prompt', dataType: 'string', widget: 'textarea', value: '' },
+    ]
   )
   const pIdx = inputFields.findIndex((f: any) => f.name === 'Prompt')
   if (pIdx >= 0) inputFields[pIdx].value = prompt.value
   else
-    inputFields.push({ name: 'Prompt', type: 'textarea', value: prompt.value })
+    inputFields.push({
+      name: 'Prompt',
+      dataType: 'string',
+      widget: 'textarea',
+      value: prompt.value,
+    })
   emit('update:properties', {
     data: { model: model.value, format: format.value },
     inputFields,
+    outputs: [
+      { id: 'Text', type: 'output', label: t('workflowEditor.llmOutputText') },
+      { id: 'Json', type: 'output', label: t('workflowEditor.llmOutputJson') },
+    ],
   })
 }
 </script>

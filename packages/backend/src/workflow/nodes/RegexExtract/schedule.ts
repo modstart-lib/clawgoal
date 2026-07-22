@@ -19,20 +19,22 @@ export default {
       statusMsg: wt(ctx, 'WfUnknownError'),
       runOutputs: {},
     }
-    const { regex } = param.node.properties.data || {}
+    const { regex, flags } = param.node.properties.data || {}
     if (!regex) {
       result.statusMsg = wt(ctx, 'WfRegexNotConfigured')
       return result
     }
     const inputText = param.runInputs['Value']
-    if (!inputText) {
+    if (inputText === undefined || inputText === null) {
       result.statusMsg = wt(ctx, 'WfInputTextEmpty')
       return result
     }
     try {
-      const reg = new RegExp(regex)
+      const reg = new RegExp(regex, flags || undefined)
       const matches = String(inputText).match(reg)
-      result.runOutputs['Value'] = matches ? matches[1] || '' : ''
+      result.runOutputs['Value'] = matches
+        ? (matches[1] ?? matches[0] ?? '')
+        : ''
       result.statusMsg = wt(ctx, 'WfExtractSuccess')
       result.status = 'success'
     } catch (e) {
@@ -41,10 +43,10 @@ export default {
     return result
   },
   async check(node: WorkflowNode, lang?: 'zh-CN' | 'en-US') {
-    const { regex } = node.properties.data || {}
+    const { regex, flags } = node.properties.data || {}
     if (!regex) throw new Error(wtl(lang, 'WfRegexNotConfiguredCheck'))
     try {
-      new RegExp(regex)
+      new RegExp(regex, flags || undefined)
     } catch (e) {
       throw new Error(wtl(lang, 'WfRegexInvalidDetail', (e as Error).message))
     }

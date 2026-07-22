@@ -10,7 +10,7 @@ const router = Router()
 /**
  * @Api /api/account/current
  * @Summary Get current
- * @ReturnDataExample {"authType":"fixed","username":"admin","isSupervisor":true,"isCreator":false}
+ * @ReturnDataExample {"username":"admin","isSupervisor":true,"isCreator":false}
  */
 router.post(
   '/account/current',
@@ -20,20 +20,16 @@ router.post(
     const tenantId = authReq.user.tenantId
     const isSup = isSupervisor(userId, tenantId)
 
-    // client 模式强制为 fixed 模式
-    const effectiveAuthType =
-      config.viewMode === 'client' ? 'fixed' : config.auth.type
-
-    // isCreator 仅在 database 模式下从 user 表读取
     let isCreatorVal = false
-    if (effectiveAuthType === 'database') {
+    try {
       const { userDb } = await import('../../storage/sqlite/store/user.js')
       const user = await userDb.findById(userId)
       isCreatorVal = user?.isCreator ?? false
+    } catch {
+      // ignore — fallback to false
     }
 
     return success(res, {
-      authType: effectiveAuthType,
       username: config.auth.username,
       isSupervisor: isSup,
       isCreator: isCreatorVal,

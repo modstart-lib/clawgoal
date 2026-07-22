@@ -120,6 +120,18 @@
         </div>
       </a-tab-pane>
 
+      <a-tab-pane v-if="isSupervisor" key="router">
+        <template #tab>
+          <span class="inline-flex items-center gap-1.5">
+            <GitBranch class="w-4 h-4" />
+            {{ $t('claw.setting.tabRouter') }}
+          </span>
+        </template>
+        <div class="bg-white dark:bg-gray-800 rounded-xl p-5">
+          <SettingRouter />
+        </div>
+      </a-tab-pane>
+
       <!-- 关于系统 -->
       <a-tab-pane key="about">
         <template #tab>
@@ -147,6 +159,7 @@ import SettingFile from '@/views/Setting/SettingFile.vue'
 import SettingModelLog from '@/views/Setting/SettingModelLog.vue'
 import SettingNotice from '@/views/Setting/SettingNotice.vue'
 import SettingProxy from '@/views/Setting/SettingProxy.vue'
+import SettingRouter from './Setting/SettingRouter.vue'
 import SettingSqlite from '@/views/Setting/SettingSqlite.vue'
 import SettingUpload from '@/views/Setting/SettingUpload.vue'
 import { ref, watch, onMounted, onUnmounted } from 'vue'
@@ -154,6 +167,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Bell from '~icons/lucide/bell'
 import Database from '~icons/lucide/database'
 import FolderOpen from '~icons/lucide/folder-open'
+import GitBranch from '~icons/lucide/git-branch'
 import Globe from '~icons/lucide/globe'
 import Info from '~icons/lucide/info'
 import KeyRound from '~icons/lucide/key-round'

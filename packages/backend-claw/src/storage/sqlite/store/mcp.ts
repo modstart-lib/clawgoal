@@ -38,8 +38,8 @@ export class SqliteClawMcpStore {
   insertMcp(input: AddMcpInput): McpRow {
     const info = this.sql(
       `
-      INSERT INTO claw_mcp (created_at, updated_at, tenant_id, user_id, name, title, type, enable, config, description)
-      VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $name, $title, $type, $enable, $config, $description)
+      INSERT INTO claw_mcp (created_at, updated_at, tenant_id, user_id, name, title, type, enable, config, description, icon)
+      VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $name, $title, $type, $enable, $config, $description, $icon)
     `
     ).run({
       tenantId: input.tenantId,
@@ -50,6 +50,7 @@ export class SqliteClawMcpStore {
       enable: input.enable !== false ? 1 : 0,
       config: input.config ? JSON.stringify(input.config) : null,
       description: input.description ?? null,
+      icon: input.icon != null ? JSON.stringify(input.icon) : null,
     })
     return this.findMcpById(Number(info.lastInsertRowid))!
   }
@@ -89,6 +90,10 @@ export class SqliteClawMcpStore {
     if (input.tools !== undefined) {
       fields.push('tools = $tools')
       params.tools = input.tools
+    }
+    if ('icon' in input) {
+      fields.push('icon = $icon')
+      params.icon = input.icon != null ? JSON.stringify(input.icon) : null
     }
 
     if (fields.length === 0) return

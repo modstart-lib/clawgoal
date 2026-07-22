@@ -225,13 +225,17 @@ function handleDelete() {
       </button>
 
       <!-- 查看日志卡片 -->
-      <button
-        class="w-full flex flex-col items-center gap-1 px-3 py-2 rounded-lg border bg-gray-50 border-gray-200 text-gray-500 hover:bg-gray-100 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-400 transition-all duration-150 cursor-pointer"
-        @click="emit('viewLogs', task)"
-      >
-        <ScrollText class="w-4 h-4" />
-        <span class="text-xs leading-none">{{ $t('claw.cron.viewLogs') }}</span>
-      </button>
+      <a-tooltip :title="$t('claw.cron.viewLogsTip')">
+        <button
+          class="w-full flex flex-col items-center gap-1 px-3 py-2 rounded-lg border bg-gray-50 border-gray-200 text-gray-500 hover:bg-gray-100 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-400 transition-all duration-150 cursor-pointer"
+          @click="emit('viewLogs', task)"
+        >
+          <ScrollText class="w-4 h-4" />
+          <span class="text-xs leading-none">{{
+            $t('claw.cron.viewLogs')
+          }}</span>
+        </button>
+      </a-tooltip>
     </div>
 
     <!-- 更多操作 -->

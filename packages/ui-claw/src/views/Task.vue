@@ -98,7 +98,12 @@
 
 <script setup lang="ts">
 import { useAgentStore } from '@/claw/stores/agent'
-import { getTaskStats, paginateTasks, type Task } from '@/claw/api/task'
+import {
+  changeTaskStatus,
+  getTaskStats,
+  paginateTasks,
+  type Task,
+} from '@/claw/api/task'
 import AgentSelector from '@/claw/views/Agent/AgentSelector.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LabelSelector from '@/components/LabelSelector.vue'
@@ -110,6 +115,7 @@ import { useI18n } from 'vue-i18n'
 import { testActionSet, testActionUnset } from '@/utils/test'
 import CheckCircle2 from '~icons/lucide/check-circle-2'
 import Clock from '~icons/lucide/clock'
+import ClipboardCheck from '~icons/lucide/clipboard-check'
 import List from '~icons/lucide/list'
 import Loader2 from '~icons/lucide/loader-2'
 import MessageCircle from '~icons/lucide/message-circle'
@@ -196,12 +202,52 @@ onMounted(async () => {
   testActionSet('list.add', () => {
     showAddModal.value = true
   })
+  testActionSet('claw.task.add', () => {
+    showAddModal.value = true
+  })
+  testActionSet(
+    'claw.task.waitStatus',
+    async (data: { title: string; status: string; timeoutMs?: number }) => {
+      const start = Date.now()
+      const timeoutMs = data.timeoutMs ?? 300_000
+      while (Date.now() - start < timeoutMs) {
+        await loadData()
+        const task = tasks.value.find((item) => item.title === data.title)
+        if (task?.status === data.status) return task
+        if (task && ['failed', 'canceled', 'error'].includes(task.status)) {
+          throw new Error(
+            `task ${task.title} failed: ${task.status} ${task.statusRemark || ''}`
+          )
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+      throw new Error(`task status timeout: ${data.title} -> ${data.status}`)
+    }
+  )
+  testActionSet(
+    'claw.task.changeStatusByTitle',
+    async (data: { title: string; status: string; statusRemark?: string }) => {
+      await loadData()
+      const task = tasks.value.find((item) => item.title === data.title)
+      if (!task) throw new Error(`task not found: ${data.title}`)
+      const updated = await changeTaskStatus(
+        task.id,
+        data.status,
+        data.statusRemark
+      )
+      await loadData()
+      return updated
+    }
+  )
 })
 
 onUnmounted(() => {
   testActionUnset('list.refresh')
   testActionUnset('list.search')
   testActionUnset('list.add')
+  testActionUnset('claw.task.add')
+  testActionUnset('claw.task.waitStatus')
+  testActionUnset('claw.task.changeStatusByTitle')
 })
 
 const statusFilters = computed(() => {
@@ -226,16 +272,22 @@ const statusFilters = computed(() => {
       count: statusCounts.value.ready,
     },
     {
+      value: 'running',
+      label: t('claw.task.statusRunning'),
+      icon: Loader2,
+      count: statusCounts.value.running,
+    },
+    {
       value: 'asking',
       label: t('claw.task.statusAsking'),
       icon: MessageCircle,
       count: statusCounts.value.asking,
     },
     {
-      value: 'running',
-      label: t('claw.task.statusRunning'),
-      icon: Loader2,
-      count: statusCounts.value.running,
+      value: 'completed',
+      label: t('claw.task.statusCompleted'),
+      icon: ClipboardCheck,
+      count: statusCounts.value.completed,
     },
     {
       value: 'success',

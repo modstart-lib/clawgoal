@@ -4,7 +4,7 @@
     :mask-closable="true"
     :open="open"
     :title="item?.title"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :footer="null"
     @cancel="$emit('update:open', false)"
   >

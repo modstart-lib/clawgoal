@@ -75,11 +75,17 @@ const ctx = createOfficeContext()
 // 暴露给 OfficeHeader 的 agents 视图
 const agents = computed(() => ctx.agents)
 
-const { t } = useI18n()
+const i18n = useI18n()
 
 function getHandupText(busy: boolean): string {
-  const pool = busy ? t('claw.office.busyTexts') : t('claw.office.idleTexts')
-  return pool[Math.floor(Math.random() * pool.length)]
+  const key = busy ? 'claw.office.busyTexts' : 'claw.office.idleTexts'
+  // 直接通过 i18n.messages 按 flat key 取值（tm() 对非 string 消息值会返回 {}）
+  const msgs = (i18n.messages as any).value?.[i18n.locale.value] ?? {}
+  const pool: unknown = msgs[key]
+  if (Array.isArray(pool) && pool.length > 0) {
+    return pool[Math.floor(Math.random() * pool.length)]
+  }
+  return ''
 }
 
 function onAgentClick(idx: number) {

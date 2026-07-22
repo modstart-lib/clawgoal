@@ -9,7 +9,7 @@
 
 import yaml from 'js-yaml'
 import fs from 'node:fs'
-import { config } from '../../../../backend/src/config'
+import { config } from '../../../../backend/src/config/index.js'
 import { resolvePath } from '../../../../backend/src/config/env.js'
 import { resolveAvatar } from '../../assets/avatar.js'
 import { createLogger } from '../../kernel/logger.js'

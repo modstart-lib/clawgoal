@@ -3,7 +3,6 @@
  * Handles tool registration, permission checking, and execution dispatch.
  */
 
-import { config } from '../../../backend/src/config/index.js'
 import { createLogger } from '../kernel/logger.js'
 import { mcpManager } from '../mcp/manager.js'
 import type {
@@ -12,16 +11,9 @@ import type {
   ToolDefinition,
   ToolResult,
 } from '../types/index.js'
+import { clawDb } from '../storage/store/index.js'
 
 import { asksDefinition, asksTool } from './asks.js'
-import {
-  auditCodespaceAcceptDefinition,
-  auditCodespaceAcceptTool,
-  auditCodespaceChangeDefinition,
-  auditCodespaceChangeTool,
-  auditCodespaceCancelDefinition,
-  auditCodespaceCancelTool,
-} from './audit.js'
 import { contextSetDefinition, contextSet } from './context.js'
 import {
   agentListDefinition,
@@ -191,21 +183,31 @@ import {
   wikiBatchDelete,
 } from './wiki.js'
 import {
-  runtimeListDefinition,
-  runtimeList,
-  runtimeExecuteDefinition,
-  runtimeExecute,
-  runtimeSystemInfoDefinition,
-  runtimeSystemInfo,
-  runtimeShellDefinition,
-  runtimeShell,
-  runtimeFileReadDefinition,
-  runtimeFileRead,
-  runtimeFileWriteDefinition,
-  runtimeFileWrite,
-  runtimeGrepDefinition,
-  runtimeGrep,
-} from './runtime.js'
+  workspaceHostListDefinition,
+  workspaceHostList,
+  workspaceHostExecuteDefinition,
+  workspaceHostExecute,
+  workspaceHostSystemInfoDefinition,
+  workspaceHostSystemInfo,
+  workspaceHostShellDefinition,
+  workspaceHostShell,
+  workspaceHostFileReadDefinition,
+  workspaceHostFileRead,
+  workspaceHostFileStatDefinition,
+  workspaceHostFileStat,
+  workspaceHostDirListDefinition,
+  workspaceHostDirList,
+  workspaceHostFileWriteDefinition,
+  workspaceHostFileWrite,
+  workspaceHostGrepDefinition,
+  workspaceHostGrep,
+} from './workspaceHost.js'
+import {
+  workflowListDefinition,
+  workflowList,
+  workflowExecuteDefinition,
+  workflowExecute,
+} from './workflow.js'
 
 const logger = createLogger('tools')
 
@@ -228,6 +230,9 @@ export const AGENT_DEFAULT_TOOLS = [
   'cron_batch_delete',
   'cron_batch_update',
   'cron_run',
+  'skills_search',
+  'workflow_list',
+  'workflow_execute',
 ] as const
 
 type ToolHandler = (
@@ -253,18 +258,6 @@ export class ToolRegistry {
     const tools: [ToolDefinition, ToolHandler][] = [
       // Interaction
       [asksDefinition, asksTool as unknown as ToolHandler],
-      [
-        auditCodespaceAcceptDefinition,
-        auditCodespaceAcceptTool as unknown as ToolHandler,
-      ],
-      [
-        auditCodespaceChangeDefinition,
-        auditCodespaceChangeTool as unknown as ToolHandler,
-      ],
-      [
-        auditCodespaceCancelDefinition,
-        auditCodespaceCancelTool as unknown as ToolHandler,
-      ],
       [contextSetDefinition, contextSet as unknown as ToolHandler],
       // Agent
       [agentListDefinition, agentList as unknown as ToolHandler],
@@ -389,17 +382,46 @@ export class ToolRegistry {
       [wikiBatchAddDefinition, wikiBatchAdd as unknown as ToolHandler],
       [wikiBatchEditDefinition, wikiBatchEdit as unknown as ToolHandler],
       [wikiBatchDeleteDefinition, wikiBatchDelete as unknown as ToolHandler],
-      // Runtime
-      [runtimeListDefinition, runtimeList as unknown as ToolHandler],
-      [runtimeExecuteDefinition, runtimeExecute as unknown as ToolHandler],
+      // WorkspaceHost
       [
-        runtimeSystemInfoDefinition,
-        runtimeSystemInfo as unknown as ToolHandler,
+        workspaceHostListDefinition,
+        workspaceHostList as unknown as ToolHandler,
       ],
-      [runtimeShellDefinition, runtimeShell as unknown as ToolHandler],
-      [runtimeFileReadDefinition, runtimeFileRead as unknown as ToolHandler],
-      [runtimeFileWriteDefinition, runtimeFileWrite as unknown as ToolHandler],
-      [runtimeGrepDefinition, runtimeGrep as unknown as ToolHandler],
+      [
+        workspaceHostExecuteDefinition,
+        workspaceHostExecute as unknown as ToolHandler,
+      ],
+      [
+        workspaceHostSystemInfoDefinition,
+        workspaceHostSystemInfo as unknown as ToolHandler,
+      ],
+      [
+        workspaceHostShellDefinition,
+        workspaceHostShell as unknown as ToolHandler,
+      ],
+      [
+        workspaceHostFileReadDefinition,
+        workspaceHostFileRead as unknown as ToolHandler,
+      ],
+      [
+        workspaceHostFileStatDefinition,
+        workspaceHostFileStat as unknown as ToolHandler,
+      ],
+      [
+        workspaceHostDirListDefinition,
+        workspaceHostDirList as unknown as ToolHandler,
+      ],
+      [
+        workspaceHostFileWriteDefinition,
+        workspaceHostFileWrite as unknown as ToolHandler,
+      ],
+      [
+        workspaceHostGrepDefinition,
+        workspaceHostGrep as unknown as ToolHandler,
+      ],
+      // Workflow
+      [workflowListDefinition, workflowList as unknown as ToolHandler],
+      [workflowExecuteDefinition, workflowExecute as unknown as ToolHandler],
     ]
     for (const [def, handler] of tools) {
       this.register(def, handler)
@@ -459,6 +481,10 @@ export class ToolRegistry {
     context: ToolContext,
     allowedMcps: string[] = []
   ): Promise<ToolResult> {
+    if (context.abortSignal?.aborted) {
+      return { success: false, output: '', error: 'Tool execution aborted.' }
+    }
+
     // Route MCP tool calls (name format: mcp_{serverName}_{toolName})
     if (toolName.startsWith('mcp_')) {
       const withoutPrefix = toolName.slice(4) // strip 'mcp_'
@@ -477,19 +503,55 @@ export class ToolRegistry {
             error: `MCP server "${mcpServerName}" is not allowed for this agent.`,
           }
         }
+        const startedAt = new Date().toISOString()
         try {
           const output = await mcpManager.callTool(
             mcpServerName,
             mcpToolName,
             args
           )
-          return { success: true, output }
+          const finishedAt = new Date().toISOString()
+          if (context.abortSignal?.aborted) {
+            this._logToolCall(
+              context,
+              toolName,
+              args,
+              { success: false, output: '', error: 'aborted' },
+              startedAt,
+              finishedAt
+            )
+            return {
+              success: false,
+              output: '',
+              error: 'Tool execution aborted.',
+            }
+          }
+          const result: ToolResult = { success: true, output }
+          this._logToolCall(
+            context,
+            toolName,
+            args,
+            result,
+            startedAt,
+            finishedAt
+          )
+          return result
         } catch (err) {
+          const finishedAt = new Date().toISOString()
           const msg = err instanceof Error ? err.message : String(err)
+          const result: ToolResult = { success: false, output: '', error: msg }
+          this._logToolCall(
+            context,
+            toolName,
+            args,
+            result,
+            startedAt,
+            finishedAt
+          )
           context.agentContext.logger.error(
             `MCP tool exception: ${toolName} — ${msg}`
           )
-          return { success: false, output: '', error: msg }
+          return result
         }
       }
     }
@@ -512,9 +574,15 @@ export class ToolRegistry {
       }
     }
 
+    const startedAt = new Date().toISOString()
     context.agentContext.logger.debug({ toolName, args }, 'Executing tool')
     try {
       const result = await tool.handler(args, context)
+      const finishedAt = new Date().toISOString()
+      this._logToolCall(context, toolName, args, result, startedAt, finishedAt)
+      if (context.abortSignal?.aborted) {
+        return { success: false, output: '', error: 'Tool execution aborted.' }
+      }
       if (result.success) {
         context.agentContext.logger.debug(`Tool success: ${toolName}`)
       } else {
@@ -524,9 +592,107 @@ export class ToolRegistry {
       }
       return result
     } catch (err) {
+      const finishedAt = new Date().toISOString()
       const msg = err instanceof Error ? err.message : String(err)
+      const result: ToolResult = { success: false, output: '', error: msg }
+      this._logToolCall(context, toolName, args, result, startedAt, finishedAt)
       context.agentContext.logger.error(`Tool exception: ${toolName} — ${msg}`)
-      return { success: false, output: '', error: msg }
+      return result
+    }
+  }
+
+  /** Execute a trusted workflow-internal builtin tool without role tool exposure checks */
+  async executeInternal(
+    toolName: string,
+    args: Record<string, any>,
+    context: ToolContext
+  ): Promise<ToolResult> {
+    if (context.abortSignal?.aborted) {
+      return { success: false, output: '', error: 'Tool execution aborted.' }
+    }
+
+    if (toolName.startsWith('mcp_')) {
+      return {
+        success: false,
+        output: '',
+        error: `MCP tool "${toolName}" cannot be executed as an internal builtin tool.`,
+      }
+    }
+
+    const tool = this.tools.get(toolName)
+    if (!tool) {
+      return {
+        success: false,
+        output: '',
+        error: `Tool "${toolName}" not found in registry.`,
+      }
+    }
+
+    const startedAt = new Date().toISOString()
+    context.agentContext.logger.debug(
+      { toolName, args },
+      'Executing internal workflow tool'
+    )
+    try {
+      const result = await tool.handler(args, context)
+      const finishedAt = new Date().toISOString()
+      this._logToolCall(context, toolName, args, result, startedAt, finishedAt)
+      if (context.abortSignal?.aborted) {
+        return { success: false, output: '', error: 'Tool execution aborted.' }
+      }
+      if (result.success) {
+        context.agentContext.logger.debug(`Internal tool success: ${toolName}`)
+      } else {
+        context.agentContext.logger.warn(
+          `Internal tool failed: ${toolName} — ${result.error}`
+        )
+      }
+      return result
+    } catch (err) {
+      const finishedAt = new Date().toISOString()
+      const msg = err instanceof Error ? err.message : String(err)
+      const result: ToolResult = { success: false, output: '', error: msg }
+      this._logToolCall(context, toolName, args, result, startedAt, finishedAt)
+      context.agentContext.logger.error(
+        `Internal tool exception: ${toolName} — ${msg}`
+      )
+      return result
+    }
+  }
+
+  /** Log a tool call to the database */
+  private _logToolCall(
+    context: ToolContext,
+    toolName: string,
+    args: Record<string, unknown>,
+    result: ToolResult,
+    startedAt: string,
+    finishedAt: string
+  ): void {
+    try {
+      const ac = context.agentContext
+      const argsSnippet = JSON.stringify(args).slice(0, 1000)
+      const resultSnippet = (result.output ?? result.error ?? '').slice(0, 500)
+      clawDb.insertToolCallLog({
+        tenantId: ac.tenantId,
+        userId: ac.userId,
+        agentId: ac.agentId,
+        sessionId: ac.sessionId ?? 0,
+        taskId: ac.taskId,
+        toolName,
+        toolCallId: context.toolCallId,
+        args: argsSnippet,
+        result: resultSnippet,
+        success: result.success,
+        internal: !!context.meta?.source,
+        meta: context.meta ?? {},
+        startedAt,
+        finishedAt,
+        durationMs: Date.parse(finishedAt) - Date.parse(startedAt),
+      })
+    } catch (err) {
+      // logging should never break tool execution
+      context.agentContext.logger.error({ err }, 'Failed to log tool call')
     }
   }
 

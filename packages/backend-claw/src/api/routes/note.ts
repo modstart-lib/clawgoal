@@ -8,13 +8,20 @@
  * POST /project-note/delete  — 删除笔记 (body: { id })
  */
 import { Router } from 'express'
+import {
+  modelCall,
+  resolveModelConfigListByParamName,
+} from '../../../../backend/src/model/model/index.js'
+import { paramDb } from '../../../../backend/src/storage/store/userParam.js'
+import { PROMPT_NOTE_TITLE, promptI18n } from '../prompts.js'
 import { ResponseCodes } from '../../../../backend/src/api/types/constants'
 import { apiHandler } from '../../../../backend/src/utils/api'
 import { error, success } from '../../../../backend/src/utils/response'
 import { useI18n } from '../../locale/index.js'
 import { clawDb } from '../../storage/store/index.js'
 import { renderMarkdown } from '../../../../backend/src/utils/markdown.js'
-import { config } from '../../../../backend/src/config/index.js'
+import { getCurrentSystemUrlSetting } from '../../../../backend/src/utils/setting.js'
+import type { AuthRequest } from '../../../../backend/src/api/middlewares/auth.js'
 import type { NoteRow } from '../../storage/store/types.js'
 
 const router: Router = Router()
@@ -249,8 +256,9 @@ router.post(
     if (!row.share_hash) {
       clawDb.updateNote(Number(id), { shareHash })
     }
-    const shareUrl = config.url
-      ? `${config.url}/claw/note/share/${id}_${shareHash}`
+    const systemUrl = getCurrentSystemUrlSetting()
+    const shareUrl = systemUrl
+      ? `${systemUrl}/claw/note/share/${id}_${shareHash}`
       : `/claw/note/share/${id}_${shareHash}`
     return success(res, { shareHash, shareUrl })
   })
@@ -311,5 +319,52 @@ router.get(
   })
 )
 
+
+/**
+ * @Api /api/claw/note/generateTitle
+ * @Summary Generate a concise title from content using AI
+ * @BodyParam content string Note content text
+ * @ReturnDataExample {"title":"Generated Title"}
+ */
+router.post(
+  '/claw/note/generateTitle',
+  apiHandler(async (req, res) => {
+    const { content } = req.body
+    const authReq = req as unknown as AuthRequest
+    const userId = authReq.user.userId
+    const tenantId = authReq.user.tenantId
+    const { locale } = useI18n(req)
+
+    const desc = String(content ?? '').trim()
+    if (!desc) {
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'Content is required')
+    }
+
+    const modelConfigList = await resolveModelConfigListByParamName(
+      paramDb,
+      tenantId,
+      userId,
+      'TaskTitleModel'
+    )
+
+    const systemPrompt = promptI18n(PROMPT_NOTE_TITLE, locale)
+
+    const result = await modelCall({
+      tenantId,
+      userId,
+      biz: 'NoteTitleGenerate',
+      bizId: '0',
+      modelConfigList,
+      systemPrompt,
+      userPrompt: desc.slice(0, 500),
+      temperature: 0.3,
+      maxRetry: 1,
+    })
+
+    const title =
+      result.type === 'text' ? result.content.trim().slice(0, 50) : ''
+    return success(res, { title })
+  })
+)
 
 export default router

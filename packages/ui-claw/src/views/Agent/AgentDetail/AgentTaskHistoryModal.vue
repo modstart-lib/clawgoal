@@ -12,6 +12,7 @@ import LabelSelector from '@/components/LabelSelector.vue'
 import { message, Modal } from 'ant-design-vue'
 import Briefcase from '~icons/lucide/briefcase'
 import FlagTriangleRight from '~icons/lucide/flag-triangle-right'
+import FileText from '~icons/lucide/file-text'
 import Play from '~icons/lucide/play'
 import RotateCcw from '~icons/lucide/rotate-ccw'
 import Square from '~icons/lucide/square'
@@ -37,6 +38,8 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 const tasks = ref<Task[]>([])
 const loading = ref(false)
 const actionLoading = ref<Record<number, string>>({})
+const logVisible = ref(false)
+const activeLogTask = ref<Task | null>(null)
 
 // 筛选状态
 const filterStatus = ref('all')
@@ -111,6 +114,17 @@ const statusStyle = TASK_STATUS_STYLE
 const canStop = canStopTask
 const canRetry = canRetryTask
 const canDelete = canDeleteTask
+const activeTaskLogs = computed(() => activeLogTask.value?.logs ?? [])
+const activeTaskLogText = computed(() =>
+  activeTaskLogs.value.length
+    ? activeTaskLogs.value.join('\n')
+    : t('claw.agent.taskNoLogs')
+)
+
+const handleViewLogs = (task: Task) => {
+  activeLogTask.value = task
+  logVisible.value = true
+}
 
 const handleStop = (task: Task) => {
   Modal.confirm({
@@ -301,6 +315,16 @@ const handleDelete = (task: Task) => {
 
             <!-- 操作按钮 -->
             <div class="flex items-center gap-1 shrink-0">
+              <a-tooltip :title="$t('claw.agent.taskLogs')">
+                <a-button
+                  type="default"
+                  class="inline-flex items-center"
+                  :disabled="!task.logs?.length"
+                  @click="handleViewLogs(task)"
+                >
+                  <FileText class="w-4 h-4" aria-hidden="true" />
+                </a-button>
+              </a-tooltip>
               <a-tooltip
                 v-if="canStop(task.status)"
                 :title="$t('claw.agent.taskStop')"
@@ -366,5 +390,19 @@ const handleDelete = (task: Task) => {
         }}</a-button>
       </div>
     </div>
+    <a-modal
+      v-model:open="logVisible"
+      :title="$t('claw.agent.taskLogs')"
+      width="var(--modal-width-default)"
+      :footer="null"
+    >
+      <div class="mb-2 text-xs text-gray-500 truncate">
+        {{ activeLogTask?.title }}
+      </div>
+      <pre
+        class="max-h-[60vh] overflow-auto rounded bg-gray-950 p-3 text-xs leading-5 text-gray-100 whitespace-pre-wrap"
+        >{{ activeTaskLogText }}</pre
+      >
+    </a-modal>
   </div>
 </template>

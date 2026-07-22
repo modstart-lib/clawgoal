@@ -1,10 +1,18 @@
-export type NodeFieldType =
-  | 'text'
+export type NodeFieldDataType =
+  | 'string'
+  | 'object'
+  | 'array'
+  | 'number'
+  | 'boolean'
+
+export type NodeFieldWidget =
+  | 'input'
   | 'textarea'
-  | 'file'
-  | 'files'
   | 'select'
-  | 'json'
+  | 'multiSelect'
+  | 'jsonEditor'
+  | 'filePicker'
+  | 'fileListPicker'
 
 export interface NodeAnchor {
   id: string
@@ -12,13 +20,15 @@ export interface NodeAnchor {
 }
 
 export interface NodeField {
-  type: NodeFieldType
   name: string
-  defaultValue?: string | string[] | object
+  dataType: NodeFieldDataType
+  widget: NodeFieldWidget
+  defaultValue?: string | string[] | object | number | boolean
+  title?: string
   placeholder?: string
-  value?: string | string[] | object
+  value?: string | string[] | object | number | boolean
   fileExtensions?: string[]
-  selectOptions?: string[]
+  selectOptions?: Array<string | { label: string; value: string }>
 }
 
 export type NodeStatus =
@@ -29,6 +39,17 @@ export type NodeStatus =
   | 'error'
   | 'success_ignore'
 export type WorkflowStatus = 'idle' | 'running' | 'pause' | 'success' | 'error'
+
+export type TriggerMode = 'manual' | 'scheduled' | 'event'
+
+export interface TriggerConfig {
+  /** Trigger mode: manual / scheduled / event */
+  mode: TriggerMode
+  /** Cron expression for scheduled mode (5-part format) */
+  cronExpression?: string
+  /** Event name for event mode (e.g. 'claw:message:incoming') */
+  eventName?: string
+}
 
 export interface NodeProperties {
   width: number
@@ -47,6 +68,8 @@ export interface NodeProperties {
   runRuntime?: { variables: Record<string, any> }
   data?: { [key: string]: any }
   functionCallName?: string
+  /** Runtime metadata set by code nodes (e.g. AI executor prompt, sessionId) */
+  meta?: Record<string, any>
 }
 
 export interface WorkflowNode {
@@ -96,6 +119,7 @@ export interface NodeRunController {
       runOutputs: NodeProperties['runOutputs']
       runData: NodeProperties['runData']
       data: NodeProperties['data']
+      meta: NodeProperties['meta']
     }>,
     merge: boolean
   ): void

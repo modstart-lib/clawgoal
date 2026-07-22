@@ -9,7 +9,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { config } from '../../../backend/src/config/index.js'
+import {
+  getCurrentRuntimeSetting,
+  getCurrentShellEnvSetting,
+} from '../../../backend/src/utils/setting.js'
 import type { ToolDefinition, ToolResult } from '../types/index.js'
 
 const execAsync = promisify(exec)
@@ -40,7 +43,7 @@ export async function pythonExec(args: {
   code: string
   cwd?: string
 }): Promise<ToolResult> {
-  const pythonRuntime = config.runtime['python']
+  const pythonRuntime = getCurrentRuntimeSetting().python
   const interpreter = pythonRuntime?.path || 'python3'
 
   // Create an isolated temp directory and write the script there
@@ -63,7 +66,7 @@ export async function pythonExec(args: {
         cwd: args.cwd || tempDir,
         timeout: TIMEOUT_MS,
         maxBuffer: 2 * 1024 * 1024, // 2 MB output limit
-        env: { ...process.env, ...config.shellEnv },
+        env: { ...process.env, ...getCurrentShellEnvSetting() },
       }
     )
 

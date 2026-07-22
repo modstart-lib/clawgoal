@@ -89,49 +89,85 @@ const handleOk = async () => {
       roleName: form.value.roleName,
       avatar: avatarUrl.value || undefined,
       avatarConfig: avatarConfig.value ?? undefined,
-      param: paramDefs.value.length > 0 ? paramValues.value : undefined,
+      param:
+        Object.keys(paramValues.value).length > 0
+          ? paramValues.value
+          : undefined,
       projectId: selectedProjectId.value,
     })
     message.success(t('claw.agent.addSuccess'))
     emit('created', agent)
     emit('update:open', false)
+    return agent
   } catch (e: any) {
     message.error(e.message || t('claw.agent.addFailed'))
+    return undefined
   } finally {
     submitting.value = false
   }
 }
 
 onMounted(() => {
-  testActionSet('agent.add.fill', async () => {
-    form.value.name = `测试Agent_${Date.now()}`
-    // 加载角色列表，取第一个
-    const roles = await getRoles().catch(() => [])
-    if (roles.length > 0) {
-      form.value.roleName = roles[0].name
-      await handleRoleChange(roles[0].name)
-    }
-    // 为所有 required param 填充测试默认值
-    for (const def of paramDefs.value) {
-      if (def.required && !paramValues.value[def.name]?.trim()) {
-        paramValues.value[def.name] =
-          def.defaultValue?.trim() || './_temp/test-workspace'
+  testActionSet(
+    'agent.add.fill',
+    async (
+      data?:
+        | {
+            name?: string
+            roleName?: string
+            projectTitle?: string
+            projectDescription?: string
+            param?: Record<string, string>
+          }
+        | string
+    ) => {
+      const options = typeof data === 'string' ? { name: data } : data
+      form.value.name = options?.name || `UITestAgent_${Date.now()}`
+      // 加载角色列表，取第一个
+      const roles = await getRoles().catch(() => [])
+      const role =
+        roles.find((item) => item.name === options?.roleName) ?? roles[0]
+      if (role) {
+        form.value.roleName = role.name
+        await handleRoleChange(role.name)
+      }
+      // 为所有 required param 填充测试默认值
+      for (const def of paramDefs.value) {
+        if (def.required && !paramValues.value[def.name]?.trim()) {
+          paramValues.value[def.name] =
+            def.defaultValue?.trim() || './_temp/test-workspace'
+        }
+      }
+      paramValues.value = { ...paramValues.value, ...(options?.param ?? {}) }
+      // 加载项目列表，取第一个
+      let projects = await listProjects().catch(() => [])
+      if (projects.length === 0) {
+        const project = await addProject({
+          title: options?.projectTitle || `UITest Project ${Date.now()}`,
+          description: options?.projectDescription || 'UI test project',
+          status: 'active',
+        }).catch(() => null)
+        projects = project ? [project] : []
+      }
+      if (options?.projectTitle) {
+        const matched = projects.find(
+          (item) => item.title === options.projectTitle
+        )
+        if (matched) selectedProjectId.value = matched.id
+        else {
+          const project = await addProject({
+            title: options.projectTitle,
+            description: options.projectDescription || 'UI test project',
+            status: 'active',
+          }).catch(() => null)
+          if (project) selectedProjectId.value = project.id
+        }
+      }
+      if (projects.length > 0) {
+        selectedProjectId.value = selectedProjectId.value || projects[0].id
       }
     }
-    // 加载项目列表，取第一个
-    let projects = await listProjects().catch(() => [])
-    if (projects.length === 0) {
-      const project = await addProject({
-        title: `测试项目_${Date.now()}`,
-        description: 'UI test project',
-        status: 'active',
-      }).catch(() => null)
-      projects = project ? [project] : []
-    }
-    if (projects.length > 0) {
-      selectedProjectId.value = projects[0].id
-    }
-  })
+  )
   testActionSet('agent.add.submit', () => handleOk())
 })
 onUnmounted(() => {
@@ -142,7 +178,7 @@ onUnmounted(() => {
 
 <template>
   <a-modal
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :keyboard="false"
     :mask-closable="false"
     :open="open"

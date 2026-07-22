@@ -33,8 +33,9 @@ export default {
     'e.g. User feedback, Competitor analysis (optional)',
   'claw.backlog.dueDateLabel': 'Due Date',
   'claw.backlog.dueDatePlaceholder': 'Select due date',
-  'claw.backlog.detailLabel': 'Detail',
-  'claw.backlog.detailPlaceholder': 'Detailed description (optional)',
+  'claw.backlog.detailLabel': 'Description',
+  'claw.backlog.detailPlaceholder':
+    'Describe the requirement in detail (optional)',
   'claw.backlog.metaLabel': 'Meta (JSON)',
   'claw.backlog.saveBtnText': 'Save',
   'claw.backlog.cancelBtnText': 'Cancel',
@@ -63,5 +64,9 @@ export default {
   'claw.backlog.createLabel': 'Created:',
   'claw.backlog.activeLabel': 'Adopted:',
   'claw.backlog.doneLabel': 'Done:',
+  'claw.backlog.detailRequired': 'Please enter a description',
+  'claw.backlog.detailRequiredMark': '*',
+  'claw.backlog.titlePlaceholderGenerating': 'Generating title…',
+  'claw.backlog.savingBtnGenerateTitleText': 'Generating title',
   'claw.backlog.metaTitle': 'Meta',
 } as const

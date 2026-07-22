@@ -88,13 +88,15 @@ export const clawEnUS = {
     'Task is running, please stop it before deleting',
   'claw.taskStopNotAllowed': 'Current status does not support stop operation',
   'claw.taskRetryOnlyFailed': 'Only failed tasks can be retried',
+  'claw.taskAgentRequiredForReady':
+    'Tasks without an agent cannot be set to ready status',
   'claw.nodeFieldsRequired': 'name, title and token are required',
   'claw.nodeNotFound': 'Node not found',
   'claw.nodeCreated': 'Node created',
   'claw.nodeDeleted': 'Node deleted',
   'claw.nodeCopilotsSynced': 'Copilot list synced',
   'claw.invalidInput': 'Invalid input',
-  'claw.runnerNotFound': 'Runner not found',
+  'claw.aiExecutorNotFound': 'AI executor not found',
   'claw.mcpFieldsRequired': 'name, title and type are required',
   'claw.mcpNotFound': 'MCP server not found',
   'claw.mcpNameExists': 'MCP identifier already exists',
@@ -107,7 +109,15 @@ export const clawEnUS = {
   'claw.mcpIdEnableRequired': 'id and enable are required',
   'claw.mcpConnectFailed': 'Failed to connect MCP server',
   'claw.skillNameRequired': 'name is required',
+  'claw.skillDirRequired':
+    'Multiple skills share this name. Please specify skillDir',
   'claw.skillNotFound': 'Skill not found',
+  'claw.skillAddTypeRequired': 'Add type is required',
+  'claw.skillRepoUrlRequired': 'Git repository URL is required',
+  'claw.skillUrlRequired': 'Remote URL is required',
+  'claw.skillContentRequired': 'SKILL.md content is required',
+  'claw.skillAdded': 'Skill added',
+  'claw.skillAddFailed': 'Failed to add skill',
   'claw.skillDeleted': 'Skill deleted',
   'claw.channelNotFound': 'Message channel not found',
   'claw.channelChatIdRequired':
@@ -120,6 +130,7 @@ export const clawEnUS = {
   'claw.auditIdRequired': 'auditId is required',
   'claw.auditNotFound': 'Audit record not found',
   'claw.auditAlreadyHandled': 'This audit record has already been handled',
+  'claw.auditRejectReasonRequired': 'Please provide a rejection reason',
   'claw.keyResultTitleRequired': 'Key result title is required',
   'claw.keyResultNotFound': 'Key result not found',
   'claw.keyResultIdRequired': 'keyResultId is required',
@@ -132,8 +143,8 @@ export const clawEnUS = {
   'claw.objectiveGenerateFailed': 'Objective generation failed, please retry',
   'claw.taskGenerateFailed': 'Task generation failed, please retry',
   'claw.taskBatchGenerateFailed': 'Batch generation failed, please retry',
-  'claw.runtimeLocalCannotEdit': 'Local host cannot be edited',
-  'claw.runtimeLocalCannotDelete': 'Local host cannot be deleted',
+  'claw.workspaceHostLocalCannotEdit': 'Local host cannot be edited',
+  'claw.workspaceHostLocalCannotDelete': 'Local host cannot be deleted',
   'claw.objectiveProjectIdRequired': 'projectId is required',
   'claw.objectiveAiTriggered': 'AI decomposition triggered, please wait',
   'claw.objectiveSettingSaved': 'Settings saved',
@@ -161,10 +172,76 @@ export const clawEnUS = {
   'claw.cronShellCompleted': 'Shell command completed',
   'claw.cronShellFailed': 'Shell execution failed',
   'claw.cronExecFailed': 'Execution failed',
-  'claw.runtimeFieldsRequired': 'name, title and token are required',
-  'claw.runtimeCreated': 'Runtime created',
-  'claw.runtimeNotFound': 'Runtime not found',
-  'claw.runtimeDeleted': 'Runtime deleted',
+  'claw.workspaceHostFieldsRequired': 'title is required',
+  'claw.workspaceHostCreated': 'Workspace host created',
+  'claw.workspaceHostDeleted': 'Workspace host deleted',
   'claw.agentWorkflowParamRequired': 'workflowId is required',
+  'claw.agentIdRequired': 'agentId is required',
+  'claw.workflowIdRequired': 'workflowId or name is required',
+  'claw.workflowNameRequired': 'name is required',
+  'claw.workflowTitleRequired': 'title is required',
+  'claw.workflowNameExists': 'Workflow name already exists',
+  'claw.workflowNotFound': 'Workflow not found',
+  'claw.workflowReadonly': 'Builtin workflow cannot be modified',
+  'claw.workflowLogIdRequired': 'logId is required',
+  'claw.workflowLogNotFound': 'Workflow log not found',
+  'claw.workflowChoiceRequired': 'choice is required',
+  'claw.workflowMcpServerUrlRequired': 'MCP server URL is required',
   'claw.bizRequired': 'biz is required',
+  'claw.workflowHookTokenRequired': 'token is required',
+  'claw.workflowHookInvalidToken': 'Invalid hook token',
+  'claw.workflowHookDisabled': 'Hook trigger is not enabled',
+  'claw.workflowStartNodeRequired': 'Workflow must contain a start node',
+  'claw.workflowStartNodeMultiple': 'Workflow can only have one start node',
+  'claw.executeLogNotFound': 'Execute log not found',
+
+  // Flow node status messages
+  'flowNode.error.missingInput': 'Missing input {name} ({desc})',
+  'flowNode.videoMergeAudio.missingVideo':
+    'Missing input Video (video file path)',
+  'flowNode.videoMergeAudio.missingAudio':
+    'Missing input Audio (audio file path)',
+  'flowNode.videoMark.missingVideo': 'Missing input Video (video file path)',
+  'flowNode.videoSubtitle.missingVideo':
+    'Missing input Video (video file path)',
+  'flowNode.videoSubtitle.missingSubtitle':
+    'Missing input Subtitle (subtitle file path)',
+  'flowNode.videoSubtitle.missingSrt':
+    'Missing input Srt (subtitle file path or content)',
+  'flowNode.videoCompress.missingVideo':
+    'Missing input Video (video file path)',
+  'flowNode.videoMerge.missingVideos':
+    'Missing input Videos (video file path array)',
+  'flowNode.videoZoom.missingVideo': 'Missing input Video (video file path)',
+  'flowNode.videoBackground.missingVideo':
+    'Missing input Video (video file path)',
+  'flowNode.videoMergeImage.missingVideo':
+    'Missing input Video (video file path)',
+  'flowNode.videoMergeImage.missingImage':
+    'Missing input Image (image file path)',
+  'flowNode.videoKeepPart.missingVideo':
+    'Missing input Video (video file path)',
+  'flowNode.videoInfo.missingFile': 'Missing input File (video file path)',
+  'flowNode.videoSpeedPart.missingVideo':
+    'Missing input Video (video file path)',
+  'flowNode.videoSpeed.missingVideo': 'Missing input Video (video file path)',
+  'flowNode.audioNormal.missingFile':
+    'Missing input File (audio/video file path)',
+  'flowNode.mediaFormatConvert.missingValue':
+    'Missing input Value (media file path)',
+  'flowNode.chatOutput.empty': 'Chat output cannot be empty',
+
+  // WorkspaceHost status messages
+  'claw.workspaceHostOffline':
+    'WorkspaceHost "{title}" (id={id}) is currently offline',
+  'claw.workspaceHostAccessDenied': 'WorkspaceHost id={id} access denied',
+  'claw.workspaceHostOfflineBrief': 'WorkspaceHost is offline',
+  'claw.workspaceHostNotFound': 'WorkspaceHost id={id} not found',
+  'claw.workspaceHostNameNotFound': 'WorkspaceHost "{name}" not found',
+  'claw.workspaceHostDisconnectedBefore':
+    'WorkspaceHost disconnected before AiExecutor finished',
+  'claw.workspaceHostOnlineNotif':
+    '🔌 WorkspaceHost online: "{title}" (id={id})',
+  'claw.workspaceHostOfflineNotif':
+    '🔌 WorkspaceHost offline: "{title}" (id={id})',
 } as const

@@ -9,8 +9,8 @@
  * 如未传 projects 则组件自行请求。
  */
 import { listProjects, type ProjectItem } from '@/claw/api/project'
-import { resolveApiPath } from '@/api/base'
 import { computed, onMounted, ref } from 'vue'
+import IconViewer from '@/components/IconViewer.vue'
 
 const props = defineProps<{
   projectId: number
@@ -18,7 +18,6 @@ const props = defineProps<{
 }>()
 
 const localProjects = ref<ProjectItem[]>([])
-const mockCoverPrefix = resolveApiPath('/mock/randomCover?seed=')
 
 onMounted(async () => {
   if (!props.projects) {
@@ -34,11 +33,15 @@ const project = computed(() =>
 </script>
 
 <template>
-  <span v-if="project" class="inline-flex items-center gap-1 min-w-0">
-    <img
-      :src="project.logo || mockCoverPrefix + project.id"
-      class="w-4 h-4 rounded shrink-0 object-cover"
-      alt=""
+  <span
+    v-if="project"
+    class="inline-flex items-center gap-1 min-w-0"
+    :style="{ color: project.color || '#6366f1' }"
+  >
+    <IconViewer
+      v-if="project.logo"
+      :name="project.logo"
+      class="w-4 h-4 shrink-0"
     />
     <span class="truncate text-sm">{{ project.title }}</span>
   </span>

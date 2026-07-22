@@ -4,34 +4,43 @@
     :mask-closable="false"
     :open="open"
     :title="t('claw.objective.editTitle')"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :confirm-loading="saving"
     @cancel="$emit('update:open', false)"
-    @ok="handleSave"
   >
+    <template #footer>
+      <a-button @click="$emit('update:open', false)">{{
+        t('common.cancel')
+      }}</a-button>
+      <a-button type="primary" :loading="saving" @click="handleSave">
+        <div class="inline-flex items-center gap-1">
+          <Check class="w-4 h-4" aria-hidden="true" />
+          {{ t('common.confirm') }}
+        </div>
+      </a-button>
+    </template>
     <div class="py-2 space-y-4">
-      <div>
-        <label
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
-          >{{ t('claw.objective.nameLabel') }}
-          <span class="text-red-500">*</span></label
-        >
-        <a-input
-          v-model:value="form.title"
-          :placeholder="t('claw.objective.namePlaceholder')"
-          class="!rounded-xl"
-        />
-      </div>
       <div>
         <label
           class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
           >{{ t('claw.objective.descriptionLabel') }}</label
         >
-        <a-textarea
-          v-model:value="form.description"
+        <MarkdownEditor
+          v-model="form.description"
           :placeholder="t('claw.objective.descriptionPlaceholder')"
-          :auto-size="{ minRows: 3, maxRows: 6 }"
+        />
+      </div>
+      <div>
+        <label
+          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
+          >{{ t('claw.objective.titleLabel') }}
+          <span class="text-red-500">*</span></label
+        >
+        <a-input
+          v-model:value="form.title"
+          :placeholder="t('claw.objective.titlePlaceholder')"
           class="!rounded-xl"
+          @focus="handleTitleFocus"
         />
       </div>
       <div>
@@ -93,12 +102,18 @@
 </template>
 
 <script setup lang="ts">
-import { editObjective, type Objective } from '@/claw/api/objective'
+import MarkdownEditor from '@/components/MarkdownEditor.vue'
+import {
+  editObjective,
+  generateObjectiveTitle,
+  type Objective,
+} from '@/claw/api/objective'
 import IconSelector from '@/components/IconSelector.vue'
 import { message } from 'ant-design-vue'
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { testActionSet, testActionUnset } from '@/utils/test'
 import { useI18n } from 'vue-i18n'
+import Check from '~icons/lucide/check'
 
 const { t } = useI18n()
 
@@ -150,9 +165,25 @@ watch(
   }
 )
 
+const generatingTitle = ref(false)
+
+async function handleTitleFocus() {
+  if (form.title.trim() || !form.description.trim() || generatingTitle.value)
+    return
+  generatingTitle.value = true
+  try {
+    const title = await generateObjectiveTitle(form.description)
+    if (title) form.title = title
+  } catch {
+    // silent fail
+  } finally {
+    generatingTitle.value = false
+  }
+}
+
 const handleSave = async () => {
   if (!form.title.trim()) {
-    message.warning(t('claw.objective.nameRequired'))
+    message.warning(t('claw.objective.titleRequired'))
     return
   }
   if (!props.objective) return

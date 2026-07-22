@@ -34,7 +34,7 @@ const logger = createLogger('skills')
  *
  * Everything after the closing `---` is the Markdown prompt context.
  */
-function parseSkillMd(content: string, skillDir: string): SkillManifest {
+export function parseSkillMd(content: string, skillDir: string): SkillManifest {
   if (!content.startsWith('---')) {
     throw new Error(`SKILL.md in ${skillDir} does not contain YAML frontmatter`)
   }
@@ -68,7 +68,7 @@ function parseSkillMd(content: string, skillDir: string): SkillManifest {
 }
 
 export class SkillRegistry {
-  private skills = new Map<string, InstalledSkill>()
+  private skills: InstalledSkill[] = []
   /** Name → absolute skill directory path mapping, for Model tool lookup */
   private skillPathMap = new Map<string, string>()
   private skillsDirs: string[]
@@ -77,15 +77,19 @@ export class SkillRegistry {
     this.skillsDirs = Array.isArray(skillsDir) ? skillsDir : [skillsDir]
   }
 
+  setSkillDirs(skillsDir: string | string[]): void {
+    this.skillsDirs = Array.isArray(skillsDir) ? skillsDir : [skillsDir]
+  }
+
   /** Load all skills from all configured skill directories */
   async loadAll(): Promise<void> {
-    this.skills.clear()
+    this.skills = []
     this.skillPathMap.clear()
     for (const dir of this.skillsDirs) {
       await this.loadDir(dir)
     }
     logger.info(
-      `Loaded ${this.skills.size} skills total from ${this.skillsDirs.length} dir(s)`
+      `Loaded ${this.skills.length} skills total from ${this.skillsDirs.length} dir(s)`
     )
   }
 
@@ -102,8 +106,16 @@ export class SkillRegistry {
       const failed: string[] = []
 
       for (const entry of entries) {
-        if (!entry.isDirectory()) continue
         const skillDir = path.join(dir, entry.name)
+        if (!entry.isDirectory()) {
+          if (!entry.isSymbolicLink()) continue
+          try {
+            const stat = await fs.stat(skillDir)
+            if (!stat.isDirectory()) continue
+          } catch {
+            continue
+          }
+        }
         const ok = await this.loadSkill(skillDir)
         if (ok) loaded.push(entry.name)
         else failed.push(entry.name)
@@ -129,12 +141,14 @@ export class SkillRegistry {
     try {
       const content = await fs.readFile(skillMdPath, 'utf8')
       const manifest = parseSkillMd(content, skillDir)
-      this.skills.set(manifest.name, {
+      this.skills.push({
         manifest,
         skillDir,
         loadedAt: new Date(),
       })
-      this.skillPathMap.set(manifest.name, skillDir)
+      if (!this.skillPathMap.has(manifest.name)) {
+        this.skillPathMap.set(manifest.name, skillDir)
+      }
       return true
     } catch (err) {
       logger.warn(`Failed to load skill from ${skillDir}: ${String(err)}`)
@@ -143,13 +157,27 @@ export class SkillRegistry {
   }
 
   /** Get a skill by name */
-  get(name: string): InstalledSkill | undefined {
-    return this.skills.get(name)
+  get(name: string, skillDir?: string): InstalledSkill | undefined {
+    return this.skills.find(
+      (skill) =>
+        skill.manifest.name === name &&
+        (!skillDir || skill.skillDir === skillDir)
+    )
+  }
+
+  /** Get all loaded skills */
+  listAll(): InstalledSkill[] {
+    return [...this.skills]
+  }
+
+  /** Get all loaded skills matching a name */
+  findByName(name: string): InstalledSkill[] {
+    return this.skills.filter((skill) => skill.manifest.name === name)
   }
 
   /** List all loaded skill names */
   list(): string[] {
-    return Array.from(this.skills.keys())
+    return Array.from(new Set(this.skills.map((skill) => skill.manifest.name)))
   }
 
   /** Return all skill directories being scanned */
@@ -191,17 +219,67 @@ export class SkillRegistry {
     return Object.fromEntries(this.skillPathMap)
   }
 
+  /**
+   * Pick a small set of skills that are relevant to the current user message.
+   * This avoids injecting every skill when a role is allowed to use "*" skills.
+   */
+  selectPromptSkills(skillNames: string[], query: string, limit = 1): string[] {
+    const uniqueNames = Array.from(
+      new Set(skillNames.flatMap((name) => (name === '*' ? this.list() : name)))
+    )
+    if (uniqueNames.length <= limit) return uniqueNames
+
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    const queryTokens = q
+      .split(/[^a-z0-9\u4e00-\u9fa5]+/i)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2)
+
+    const scored = uniqueNames
+      .map((name) => {
+        const skill = this.get(name)
+        if (!skill) return { name, score: 0 }
+        const { description, tags } = skill.manifest
+        const haystack = [name, description, ...(tags ?? [])]
+          .join(' ')
+          .toLowerCase()
+        let score = 0
+        if (haystack.includes(q)) score += 100
+        for (const token of queryTokens) {
+          if (haystack.includes(token)) score += token.length
+        }
+        return { name, score }
+      })
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score)
+
+    return scored.slice(0, limit).map((item) => item.name)
+  }
+
   /** Remove a skill from the in-memory registry without touching the filesystem */
-  unload(name: string): boolean {
-    this.skillPathMap.delete(name)
-    return this.skills.delete(name)
+  unload(name: string, skillDir?: string): boolean {
+    const matches = this.findByName(name)
+    if (!skillDir && matches.length !== 1) return false
+    const before = this.skills.length
+    this.skills = this.skills.filter(
+      (skill) =>
+        skill.manifest.name !== name ||
+        (skillDir ? skill.skillDir !== skillDir : false)
+    )
+    if (this.skillPathMap.get(name) === skillDir || !skillDir) {
+      this.skillPathMap.delete(name)
+      const next = this.get(name)
+      if (next) this.skillPathMap.set(name, next.skillDir)
+    }
+    return this.skills.length < before
   }
 
   /** Build the skill prompt context string for a list of skill names */
   buildPromptContext(skillNames: string[]): string {
     const parts: string[] = []
     for (const name of skillNames) {
-      const skill = this.skills.get(name)
+      const skill = this.get(name)
       if (skill?.manifest.promptContext) {
         // Prepend the absolute skillDir so the Model can resolve all relative
         // file/script references correctly without path guessing.
@@ -216,9 +294,9 @@ export class SkillRegistry {
   }
 }
 
-import { config, configFileExists } from '../../../backend/src/config/index.js'
+import { getCurrentClawSetting } from '../utils/setting.js'
 
-/** Default skill registry — loads from data/skills/ plus any extra skillDirs from config */
+/** Default skill registry — loads user-installed skills from configured skill directories */
 export const skillRegistry = new SkillRegistry(
-  configFileExists() ? config.claw.skillDirs : []
+  getCurrentClawSetting().skillDirs
 )

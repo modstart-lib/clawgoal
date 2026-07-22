@@ -1,77 +1,13 @@
 <template>
   <div class="h-full flex flex-col">
-    <!-- 页面标题 -->
-    <div
-      class="flex flex-wrap justify-between items-center gap-2 pb-2 shrink-0"
-    >
-      <div class="flex items-center gap-2">
-        <a-button
-          type="text"
-          size="small"
-          @click="router.push('/claw/project')"
-        >
-          <ArrowLeft
-            class="w-5 h-5 text-gray-600 dark:text-gray-400"
-            aria-hidden="true"
-          />
-        </a-button>
-        <a-dropdown :trigger="['click']">
-          <div
-            class="flex items-center gap-1 cursor-pointer hover:opacity-75 transition-opacity"
-          >
-            <div
-              class="text-xl md:text-2xl font-bold flex items-center gap-2"
-              :style="{ color: project?.color || '#6366f1' }"
-            >
-              <img
-                v-if="project"
-                :src="project.logo || mockCoverPrefix + project.id"
-                class="w-6 h-6 shrink-0 rounded object-cover"
-                alt="logo"
-              />
-              {{ project?.title || t('common.loading') }}
-            </div>
-            <span
-              v-if="project"
-              class="text-xs font-mono text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded"
-              >#{{ project.id }}</span
-            >
-            <ChevronDown
-              class="w-4 h-4 text-gray-400 shrink-0"
-              aria-hidden="true"
-            />
-          </div>
-          <template #overlay>
-            <a-menu class="!min-w-[200px]">
-              <a-menu-item
-                v-for="p in allProjects"
-                :key="p.id"
-                :class="
-                  p.id === projectId
-                    ? '!font-semibold !bg-gray-50 dark:!bg-gray-700'
-                    : ''
-                "
-                @click="
-                  router.push({
-                    path: `/claw/project/${p.id}`,
-                    query: { tab: activeTab },
-                  })
-                "
-              >
-                <div class="flex items-center gap-2 py-0.5">
-                  <img
-                    :src="p.logo || mockCoverPrefix + p.id"
-                    class="w-5 h-5 rounded object-cover shrink-0 border border-gray-100 dark:border-gray-700"
-                    alt=""
-                  />
-                  <span class="truncate">{{ p.title }}</span>
-                </div>
-              </a-menu-item>
-            </a-menu>
-          </template>
-        </a-dropdown>
-      </div>
-    </div>
+    <PageHeader back="/claw/project">
+      <template #title>
+        <ProjectDropdown
+          :project-id="projectId"
+          @select="handleProjectSwitch"
+        />
+      </template>
+    </PageHeader>
 
     <!-- 主内容 -->
     <div class="flex-1 min-h-0 flex flex-col">
@@ -209,17 +145,17 @@
 <script setup lang="ts">
 import type { ProjectItem } from '@/claw/api/project'
 import { getProject } from '@/claw/api/project'
-import { useProjectStore } from '@/claw/stores/project'
-import { resolveApiPath } from '@/api/base'
 import LoadingState from '@/components/LoadingState.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import ProjectDropdown from '@/claw/components/ProjectDropdown.vue'
 import { message } from 'ant-design-vue'
+import { systemWs } from '@/utils/system'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import ArrowLeft from '~icons/lucide/arrow-left'
 import BarChart2 from '~icons/lucide/bar-chart-2'
 import BookOpen from '~icons/lucide/book-open'
-import ChevronDown from '~icons/lucide/chevron-down'
+
 import FileText from '~icons/lucide/file-text'
 import Flag from '~icons/lucide/flag'
 import Layers from '~icons/lucide/layers'
@@ -241,8 +177,6 @@ import WikiPanel from '../Wiki/WikiPanel.vue'
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const mockCoverPrefix = resolveApiPath('/mock/randomCover?seed=')
-const { projects: allProjects } = useProjectStore()
 
 const projectId = ref(parseInt(route.params.id as string))
 const project = ref<ProjectItem | null>(null)
@@ -253,6 +187,13 @@ const summaryKey = ref(0)
 watch(activeTab, (tab) => {
   router.replace({ query: { ...route.query, tab } })
 })
+
+const handleProjectSwitch = (id: number) => {
+  router.push({
+    path: `/claw/project/${id}`,
+    query: { tab: activeTab.value },
+  })
+}
 
 const loadProject = async () => {
   loading.value = true
@@ -269,8 +210,15 @@ const loadProject = async () => {
   }
 }
 
+const handleProjectUpdated = (data: Record<string, unknown>) => {
+  if (data.projectId === projectId.value) {
+    loadProject()
+  }
+}
+
 onMounted(() => {
   loadProject()
+  systemWs.on('claw:project:updated', handleProjectUpdated)
   testActionSet('page.ready', () => {})
   testActionSet('tab.switch', (tab: string) => {
     activeTab.value = tab
@@ -278,6 +226,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  systemWs.off('claw:project:updated', handleProjectUpdated)
   testActionUnset('page.ready')
   testActionUnset('tab.switch')
 })
@@ -299,10 +248,21 @@ const handleDelete = () => {
 </script>
 
 <style scoped>
+:deep(.ant-tabs) {
+  overflow: hidden;
+}
 :deep(.ant-tabs-nav) {
   margin-bottom: 0;
 }
+:deep(.ant-tabs-content-holder) {
+  flex: 1;
+  min-height: 0;
+}
 :deep(.ant-tabs-content) {
   height: 100%;
+}
+:deep(.ant-tabs-tabpane) {
+  height: 100%;
+  overflow-y: auto;
 }
 </style>

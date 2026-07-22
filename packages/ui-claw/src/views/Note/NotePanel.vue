@@ -44,7 +44,8 @@
       <div
         v-for="item in notes"
         :key="item.id"
-        class="group relative bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl transition-all hover:shadow-sm hover:border-gray-200 dark:hover:border-gray-600 overflow-hidden flex flex-col"
+        class="group relative bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl transition-all hover:shadow-sm hover:border-gray-200 dark:hover:border-gray-600 overflow-hidden flex flex-col cursor-pointer"
+        @click="openViewModal(item)"
       >
         <!-- type 角标 -->
         <span
@@ -71,17 +72,22 @@
             </p>
           </div>
 
-          <!-- 底部：biz + 时间 + 查看 -->
+          <!-- 底部：#ID + biz + 时间 + 查看 -->
           <div class="flex items-center justify-between mt-3 pr-8">
-            <div
-              class="flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500"
-            >
+            <div class="flex items-center gap-2 overflow-hidden flex-1 mr-2">
+              <span
+                class="text-xs text-gray-400 dark:text-gray-500 font-mono cursor-pointer hover:text-gray-600 dark:hover:text-gray-300 shrink-0"
+                :title="t('claw.note.copyIdHint')"
+                @click.stop="copyText(String(item.id))"
+                >#{{ item.id }}</span
+              >
               <span
                 v-if="item.biz"
-                class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-mono bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
+                class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-mono bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 shrink-0"
+                @click.stop
                 >{{ item.biz }}</span
               >
-              <div class="flex items-center gap-1">
+              <div class="flex items-center gap-1 shrink-0">
                 <Clock class="w-3 h-3" aria-hidden="true" />
                 <span><DatetimeViewer :value="item.createdAt" /></span>
               </div>
@@ -318,12 +324,38 @@ const loadNotes = async () => {
 onMounted(() => {
   loadNotes()
   testActionSet('list.refresh', () => loadNotes())
+  testActionSet('claw.note.refresh', () => loadNotes())
+  testActionSet('list.search', (kw: string) => {
+    searchKeyword.value = kw ?? ''
+    currentPage.value = 1
+    loadNotes()
+  })
+  testActionSet('claw.note.search', (kw: string) => {
+    searchKeyword.value = kw ?? ''
+    currentPage.value = 1
+    loadNotes()
+  })
   testActionSet('list.add', () => openAddModal())
+  testActionSet('claw.note.add', () => openAddModal())
+  testActionSet('note.view', (id: string) => {
+    const item = notes.value.find((n) => String(n.id) === id)
+    if (item) openViewModal(item)
+  })
+  testActionSet('claw.note.view', (id: string) => {
+    const item = notes.value.find((n) => String(n.id) === id)
+    if (item) openViewModal(item)
+  })
 })
 
 onUnmounted(() => {
   testActionUnset('list.refresh')
+  testActionUnset('claw.note.refresh')
+  testActionUnset('list.search')
+  testActionUnset('claw.note.search')
   testActionUnset('list.add')
+  testActionUnset('claw.note.add')
+  testActionUnset('note.view')
+  testActionUnset('claw.note.view')
 })
 
 watch(

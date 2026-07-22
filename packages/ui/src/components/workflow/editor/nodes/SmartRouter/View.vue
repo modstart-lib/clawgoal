@@ -17,23 +17,28 @@ const branches = computed(() => {
   }
   return []
 })
+
+const branchAreaStyle = computed(() => ({
+  minHeight: `${Math.max(56, (branches.value.length + 1) * 24)}px`,
+}))
 </script>
 
 <template>
-  <div class="bg-white rounded-lg shadow-sm border border-gray-200 w-[220px]">
+  <div
+    class="relative bg-white rounded-lg shadow-sm border border-gray-200 w-[220px]"
+  >
     <NodeViewHeader :node="node" :properties="properties" />
-    <div class="flex flex-col justify-evenly py-1 min-h-[40px]">
+    <div :style="branchAreaStyle" />
+    <div class="pointer-events-none absolute bottom-0 right-4 top-[37px]">
       <div
-        v-for="branch in branches"
+        v-for="(branch, index) in branches"
         :key="branch.id"
-        class="relative flex items-center justify-end pl-2 pr-4 py-0.5"
+        class="absolute right-0 flex -translate-y-1/2 items-center justify-end"
+        :style="{ top: `${((index + 1) * 100) / (branches.length + 1)}%` }"
       >
         <span class="text-xs text-gray-500 truncate max-w-[140px]">{{
           branch.label
         }}</span>
-        <span
-          class="absolute -right-3 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-indigo-400 bg-white shrink-0 z-10"
-        ></span>
       </div>
     </div>
     <div v-if="properties?.nodeInfo" class="px-2 pb-2">

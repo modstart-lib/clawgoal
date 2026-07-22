@@ -11,8 +11,7 @@
  *   wiki_batch_delete  — 批量删除知识库条目
  */
 
-import { HumanMessage } from '@langchain/core/messages'
-import { getModelConfigList } from '../../../backend/src/config/index.js'
+import { getModelConfigList } from '../../../backend/src/utils/setting.js'
 import { getEmbeddingProvider } from '../../../backend/src/model/embedding/sqliteVecProvider.js'
 import { modelCall } from '../../../backend/src/model/model/index.js'
 import { createLogger } from '../kernel/logger.js'
@@ -164,10 +163,14 @@ async function wikiSearch(
     }
 
     // 多取一些结果，避免同一 wiki 多个 chunk 占满 topK 后漏掉其他 wiki
-    const hits = await getEmbeddingProvider().search('Wiki', effectiveQuery, {
-      scope: String(projectId),
-      topK: topK * 3,
-    })
+    const hits = await getEmbeddingProvider().search(
+      'Wiki' as any,
+      effectiveQuery,
+      {
+        scope: String(projectId),
+        topK: topK * 3,
+      }
+    )
 
     if (hits.length > 0) {
       // 按 wiki id 聚合，保留最高分的 chunk 及其行号
@@ -321,7 +324,7 @@ async function wikiBatchAdd(
       ;(async (id: number, text: string) => {
         try {
           await getEmbeddingProvider().upsert(
-            'Wiki',
+            'Wiki' as any,
             `${projectId}:${id}`,
             text
           )
@@ -385,11 +388,11 @@ async function wikiBatchEdit(args: {
           try {
             // 删除旧向量
             await getEmbeddingProvider().delete(
-              'Wiki',
+              'Wiki' as any,
               `${fresh.project_id}:${id}`
             )
             await getEmbeddingProvider().upsert(
-              'Wiki',
+              'Wiki' as any,
               `${fresh.project_id}:${id}`,
               t
             )
@@ -426,7 +429,9 @@ async function wikiBatchDelete(args: { ids: number[] }): Promise<ToolResult> {
     for (const id of args.ids) {
       const row = clawDb.findWikiById(Number(id))
       if (row && clawDb.deleteWiki(Number(id))) {
-        provider.delete('Wiki', `${row.project_id}:${id}`).catch(() => {})
+        provider
+          .delete('Wiki' as any, `${row.project_id}:${id}`)
+          .catch(() => {})
         deleted++
       }
     }

@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS "user_param" (
   "value"      TEXT    NOT NULL,
   "scope"      TEXT    NOT NULL DEFAULT '',
   "remark"     TEXT    NOT NULL DEFAULT '',
-  "created_at" TEXT    NOT NULL DEFAULT (datetime('now')),
-  "updated_at" TEXT    NOT NULL DEFAULT (datetime('now'))
+  "created_at" TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updated_at" TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "user_param_user_id_name_key" ON "user_param"("tenant_id", "user_id", "name");
 CREATE INDEX IF NOT EXISTS "user_param_tenant_id_idx" ON "user_param"("tenant_id");

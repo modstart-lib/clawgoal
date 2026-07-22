@@ -2,14 +2,14 @@
   <a-modal
     :open="open"
     :title="t('claw.compAuditViewModal.title')"
-    width="95vw"
-    :footer="null"
+    width="var(--modal-width-large)"
     :body-style="{
       padding: 0,
       height: 'calc(90vh - 110px)',
       display: 'flex',
       flexDirection: 'column',
     }"
+    :footer="null"
     @cancel="$emit('close')"
   >
     <div class="flex flex-col h-full overflow-hidden">
@@ -35,26 +35,47 @@
       <!-- 底部操作（仅 pending 状态显示） -->
       <div
         v-if="status === 'pending'"
-        class="flex flex-col gap-2 px-4 py-3 border-t border-gray-100 shrink-0 bg-gray-50"
+        class="flex items-center justify-between gap-3 px-4 py-3 border-t border-gray-100 shrink-0 bg-gray-50"
       >
-        <a-textarea
-          v-model:value="rejectMessage"
-          :placeholder="t('claw.compAuditViewModal.rejectPlaceholder')"
-          :rows="2"
-          class="text-sm"
-        />
-        <div class="flex items-center gap-2">
-          <a-button @click="handleCancel">{{
+        <div class="min-w-0 text-xs text-gray-500">
+          {{ t('claw.compAuditViewModal.actionHint') }}
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <a-button danger @click="handleCancel">{{
             t('claw.compAuditViewModal.cancelMerge')
           }}</a-button>
-          <a-button danger @click="handleReject">{{
-            t('claw.compAuditViewModal.reject')
+          <a-button @click="openContinueModal">{{
+            t('claw.compAuditViewModal.continueModify')
           }}</a-button>
           <a-button type="primary" @click="handleApprove">{{
             t('claw.compAuditViewModal.approve')
           }}</a-button>
         </div>
       </div>
+    </div>
+  </a-modal>
+  <a-modal
+    :open="continueModalOpen"
+    :title="t('claw.compAuditViewModal.continueTitle')"
+    width="var(--modal-width-default)"
+    :ok-text="t('claw.compAuditViewModal.continueSubmit')"
+    :cancel-text="t('claw.compAuditViewModal.continueCancel')"
+    :ok-button-props="{ disabled: !continueMessage.trim() }"
+    @ok="handleContinue"
+    @cancel="closeContinueModal"
+  >
+    <div class="flex flex-col gap-3">
+      <a-alert
+        type="info"
+        show-icon
+        :message="t('claw.compAuditViewModal.continueInfo')"
+      />
+      <a-textarea
+        v-model:value="continueMessage"
+        :placeholder="t('claw.compAuditViewModal.continuePlaceholder')"
+        :rows="8"
+        class="text-sm"
+      />
     </div>
   </a-modal>
 </template>
@@ -70,7 +91,7 @@ import { testActionSet, testActionUnset } from '@/utils/test'
 interface AuditContent {
   diffs: Record<string, string>
   summary: string
-  review?: { rejectMessage: string }
+  review?: { continueMessage: string }
 }
 
 const props = withDefaults(
@@ -88,7 +109,7 @@ const emit = defineEmits<{
   (e: 'update:open', val: boolean): void
   (
     e: 'action',
-    payload: { type: 'approve' | 'cancel' | 'reject'; message?: string }
+    payload: { type: 'approve' | 'cancel' | 'continue'; message?: string }
   ): void
 }>()
 
@@ -96,7 +117,8 @@ const loading = ref(false)
 const status = ref<'pending' | 'approved' | 'rejected' | 'cancelled'>('pending')
 const content = ref<AuditContent | null>(null)
 const { t } = useI18n()
-const rejectMessage = ref('')
+const continueModalOpen = ref(false)
+const continueMessage = ref('')
 
 const summary = computed(() => content.value?.summary ?? '')
 
@@ -125,7 +147,7 @@ watch(
     } else {
       content.value = null
       status.value = 'pending'
-      rejectMessage.value = ''
+      closeContinueModal()
     }
   }
 )
@@ -159,19 +181,37 @@ function handleApprove() {
   emit('close')
 }
 
-function handleReject() {
-  emit('action', { type: 'reject', message: rejectMessage.value || undefined })
+function openContinueModal() {
+  continueModalOpen.value = true
+}
+
+function closeContinueModal() {
+  continueModalOpen.value = false
+  continueMessage.value = ''
+}
+
+function handleContinue() {
+  const messageText = continueMessage.value.trim()
+  if (!messageText) return
+  emit('action', { type: 'continue', message: messageText })
+  closeContinueModal()
   emit('close')
 }
 
 onMounted(() => {
   testActionSet('audit.approve', () => handleApprove())
-  testActionSet('audit.reject', () => handleReject())
+  testActionSet('audit.continue', () => openContinueModal())
+  testActionSet('audit.fillContinue', (text: string) => {
+    continueMessage.value = String(text ?? '')
+  })
+  testActionSet('audit.submitContinue', () => handleContinue())
   testActionSet('audit.cancel', () => handleCancel())
 })
 onUnmounted(() => {
   testActionUnset('audit.approve')
-  testActionUnset('audit.reject')
+  testActionUnset('audit.continue')
+  testActionUnset('audit.fillContinue')
+  testActionUnset('audit.submitContinue')
   testActionUnset('audit.cancel')
 })
 </script>

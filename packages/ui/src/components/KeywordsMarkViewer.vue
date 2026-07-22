@@ -2,9 +2,9 @@
   <span v-if="!keywords" v-bind="$attrs">{{ text }}</span>
   <span v-else v-bind="$attrs">
     <template v-for="(part, index) in parts" :key="index">
-      <mark v-if="part.highlight" class="bg-red-50 text-red-600">{{
+      <span v-if="part.highlight" class="bg-red-50 text-red-600">{{
         part.text
-      }}</mark>
+      }}</span>
       <template v-else>{{ part.text }}</template>
     </template>
   </span>

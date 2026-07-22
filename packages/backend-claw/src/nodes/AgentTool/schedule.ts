@@ -1,4 +1,4 @@
-import { ToolMessage } from '@langchain/core/messages'
+import { AIMessage } from '@langchain/core/messages'
 import type {
   NodeRunController,
   NodeRunParam,
@@ -6,9 +6,28 @@ import type {
   WorkflowExecuteContext,
   WorkflowSchedule,
 } from '../../../../backend/src/workflow/type.js'
-import { toolRegistry } from '../../tools/index.js'
-import { clawEventBus } from '../../kernel/eventBus.js'
-import type { AgentGraphSharedContext } from '../types.js'
+import { eventBus } from '../../event/eventBus.js'
+import { clawDb } from '../../storage/store/index.js'
+import { formatToolResultForModel } from '../../../../backend/src/agent/tools/index.js'
+import type { WorkflowSharedContext } from '../types.js'
+
+function storeRawAgentToolMessage(
+  tenantId: number,
+  userId: number,
+  sessionId: number,
+  msg: AIMessage
+): void {
+  try {
+    clawDb.insertAgentMessageRaw({
+      tenantId,
+      userId,
+      sessionId,
+      message: JSON.stringify({ type: msg._getType(), content: msg.content }),
+    })
+  } catch {
+    // non-blocking
+  }
+}
 
 /**
  * AgentTool node — executes a registered tool directly without an LLM.
@@ -27,7 +46,7 @@ export default {
     param: NodeRunParam,
     _ctx: WorkflowExecuteContext
   ): Promise<NodeRunResult> {
-    const shared = param.sharedContext as AgentGraphSharedContext
+    const shared = param.sharedContext as WorkflowSharedContext
     const { agent, agentContext, chatId, channelId } = shared
     const state = shared.state
 
@@ -58,15 +77,18 @@ export default {
           .filter((s) => s.startsWith('http'))
     }
 
+    const { toolRegistry } = await import('../../tools/index.js')
     const allowedTools = toolRegistry.getEffectiveAllowedTools(
       agent.config.capabilities.tools,
       agent.config.permissions
     )
+    const allowedMcps = agent.config.capabilities.mcps ?? []
     const toolCallId = `${param.node.id}_direct`
 
-    clawEventBus.emit('tool:start', {
+    eventBus.emit('claw:tool:start', {
       agentId: agent.id,
       chatId,
+      sessionId: agentContext.sessionId,
       toolName,
       toolCallId,
       params: args,
@@ -81,16 +103,17 @@ export default {
       {
         agentContext,
         toolCallId,
-      }
+        abortSignal: shared.abortSignal,
+      },
+      allowedMcps
     )
     const durationMs = Date.now() - ts
-    const output = toolResult.success
-      ? toolResult.output
-      : `Error: ${toolResult.error}`
+    const output = formatToolResultForModel(toolName, toolResult)
 
-    clawEventBus.emit('tool:end', {
+    eventBus.emit('claw:tool:end', {
       agentId: agent.id,
       chatId,
+      sessionId: agentContext.sessionId,
       toolName,
       toolCallId,
       success: toolResult.success,
@@ -101,8 +124,15 @@ export default {
 
     state.lastOutput = output
     state.context[toolName] = output
-    state.messages.push(
-      new ToolMessage({ content: output, tool_call_id: toolCallId })
+    const msg = new AIMessage(
+      `Tool ${toolName} result:\n${output || '(empty result)'}`
+    )
+    state.messages.push(msg)
+    storeRawAgentToolMessage(
+      agent.tenantId,
+      agent.userId,
+      agentContext.sessionId ?? 0,
+      msg
     )
 
     return {

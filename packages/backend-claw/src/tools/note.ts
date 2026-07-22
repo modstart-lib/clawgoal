@@ -12,7 +12,7 @@
  */
 
 import { clawDb } from '../storage/store/index.js'
-import type { ToolContext, ToolDefinition, ToolResult } from '../types/index.js'
+import type { ToolDefinition, ToolResult } from '../types/index.js'
 
 // ─── note_list ────────────────────────────────────────────────────────
 

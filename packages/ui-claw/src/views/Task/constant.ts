@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import Ban from '~icons/lucide/ban'
 import CheckCircle2 from '~icons/lucide/check-circle-2'
 import Clock from '~icons/lucide/clock'
+import ClipboardCheck from '~icons/lucide/clipboard-check'
 import Loader2 from '~icons/lucide/loader-2'
 import MessageCircle from '~icons/lucide/message-circle'
 import XCircle from '~icons/lucide/x-circle'
@@ -20,13 +21,6 @@ export function useTaskStatusOptions(): LabelOption[] {
       icon: Clock,
     },
     {
-      value: 'queue',
-      label: t('claw.task.statusQueue'),
-      class:
-        'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400',
-      icon: Clock,
-    },
-    {
       value: 'ready',
       label: t('claw.task.statusReady'),
       class: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
@@ -34,11 +28,12 @@ export function useTaskStatusOptions(): LabelOption[] {
       spin: true,
     },
     {
-      value: 'pending',
-      label: t('claw.task.statusPending'),
+      value: 'running',
+      label: t('claw.task.statusRunning'),
       class:
-        'bg-orange-100 text-orange-600 dark:bg-orange-900/30 dark:text-orange-400',
-      icon: Clock,
+        'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-400',
+      icon: Loader2,
+      spin: true,
     },
     {
       value: 'asking',
@@ -48,12 +43,11 @@ export function useTaskStatusOptions(): LabelOption[] {
       icon: MessageCircle,
     },
     {
-      value: 'running',
-      label: t('claw.task.statusRunning'),
+      value: 'completed',
+      label: t('claw.task.statusCompleted'),
       class:
-        'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-400',
-      icon: Loader2,
-      spin: true,
+        'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
+      icon: ClipboardCheck,
     },
     {
       value: 'success',
@@ -86,13 +80,6 @@ export const TASK_STATUS_OPTIONS: LabelOption[] = [
     icon: Clock,
   },
   {
-    value: 'queue',
-    label: '队列',
-    class:
-      'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400',
-    icon: Clock,
-  },
-  {
     value: 'ready',
     label: '就绪',
     class: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
@@ -100,11 +87,12 @@ export const TASK_STATUS_OPTIONS: LabelOption[] = [
     spin: true,
   },
   {
-    value: 'pending',
-    label: '等待',
+    value: 'running',
+    label: '进行中',
     class:
-      'bg-orange-100 text-orange-600 dark:bg-orange-900/30 dark:text-orange-400',
-    icon: Clock,
+      'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-400',
+    icon: Loader2,
+    spin: true,
   },
   {
     value: 'asking',
@@ -114,12 +102,11 @@ export const TASK_STATUS_OPTIONS: LabelOption[] = [
     icon: MessageCircle,
   },
   {
-    value: 'running',
-    label: '进行中',
+    value: 'completed',
+    label: '已完成',
     class:
-      'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-400',
-    icon: Loader2,
-    spin: true,
+      'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
+    icon: ClipboardCheck,
   },
   {
     value: 'success',
@@ -139,6 +126,20 @@ export const TASK_STATUS_OPTIONS: LabelOption[] = [
     label: '已取消',
     class: 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400',
     icon: Ban,
+  },
+  {
+    value: 'queue',
+    label: '队列',
+    class:
+      'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400',
+    icon: Clock,
+  },
+  {
+    value: 'pending',
+    label: '等待',
+    class:
+      'bg-orange-100 text-orange-600 dark:bg-orange-900/30 dark:text-orange-400',
+    icon: Clock,
   },
 ]
 
@@ -182,6 +183,12 @@ export const TASK_STATUS_STYLE: Record<string, TaskStatusStyle> = {
     dot: 'bg-yellow-400',
     pulse: false,
   },
+  completed: {
+    icon: 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-500',
+    label: 'text-emerald-500',
+    dot: 'bg-emerald-500',
+    pulse: false,
+  },
   running: {
     icon: 'bg-primary-100 dark:bg-primary-900/30 text-primary-500',
     label: 'text-primary-500',
@@ -214,6 +221,8 @@ export const canStopTask = (status: string) =>
   ['draft', 'queue', 'ready', 'asking', 'running'].includes(status)
 export const canRetryTask = (status: string) =>
   ['failed', 'canceled'].includes(status)
+export const canEditTask = (status: string) =>
+  ['draft', 'queue'].includes(status)
 export const canDeleteTask = (status: string) => status !== 'running'
 
 // ─── Task 状态筛选图标（用于 LabelSelector 筛选面板） ─────────────────────────

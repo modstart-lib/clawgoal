@@ -142,7 +142,7 @@ export const webComponentDisabledMiddleware = (
 
 /**
  * Middleware that restricts the route to the supervisor account only.
- * Condition: auth.type === 'user' AND req.user.userId === supervisorUserId AND req.user.tenantId === supervisorTenantId
+ * Condition: req.user.userId === supervisorUserId AND req.user.tenantId === supervisorTenantId
  */
 export const supervisorMiddleware = (
   req: Request,

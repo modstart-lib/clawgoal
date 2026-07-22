@@ -66,6 +66,9 @@ const FRONTEND_BUILD_ID: string = process.env.BUILD_ID || generateBuildId()
 
 const DEV_BACKEND_ORIGIN =
   process.env.VITE_DEV_BACKEND_ORIGIN ?? 'http://127.0.0.1:53001'
+const DEV_FRONTEND_PORT = process.env.VITE_DEV_PORT
+  ? Number(process.env.VITE_DEV_PORT)
+  : 53000
 
 async function waitForBackendPingReady(): Promise<void> {
   if (process.env.VITE_SKIP_BACKEND_WAIT === '1') return
@@ -97,8 +100,29 @@ async function waitForBackendPingReady(): Promise<void> {
 function waitBackendPingPlugin(): Plugin {
   return {
     name: 'wait-backend-ping',
-    async configureServer() {
+    async configureServer(server) {
       await waitForBackendPingReady()
+      if (process.env.OPEN_BROWSER === '1') {
+        server.httpServer?.once('listening', () => {
+          const port = server.config.server.port ?? DEV_FRONTEND_PORT
+          const url = `http://localhost:${port}`
+          process.stdout.write(`🌐 自动打开浏览器: ${url}\n`)
+          import('node:child_process').then(({ execSync }) => {
+            try {
+              const platform = process.platform
+              if (platform === 'darwin') {
+                execSync(`open ${url}`, { stdio: 'ignore' })
+              } else if (platform === 'win32') {
+                execSync(`start ${url}`, { stdio: 'ignore' })
+              } else {
+                execSync(`xdg-open ${url}`, { stdio: 'ignore' })
+              }
+            } catch (e) {
+              process.stderr.write(`打开浏览器失败: ${e}\n`)
+            }
+          })
+        })
+      }
     },
   }
 }
@@ -197,7 +221,7 @@ export default defineConfig(({ mode }) => {
       __HIDE_PRO__: process.env.BUILD_HIDE_PRO === 'true',
     },
     server: {
-      port: 53000,
+      port: DEV_FRONTEND_PORT,
       strictPort: false,
       allowedHosts: true,
       ...(mode.startsWith('pub')

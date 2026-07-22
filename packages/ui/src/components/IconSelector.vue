@@ -4,9 +4,9 @@
     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600 cursor-pointer hover:border-primary/50 hover:bg-primary/5 dark:hover:bg-primary/20 transition-all select-none"
     @click="open = true"
   >
-    <component
-      :is="currentIcon"
-      v-if="currentIcon"
+    <IconViewer
+      v-if="modelValue"
+      :name="modelValue"
       class="w-4 h-4 text-gray-600 dark:text-gray-300 shrink-0"
     />
     <span class="text-sm text-gray-600 dark:text-gray-300">{{
@@ -21,7 +21,7 @@
     :keyboard="false"
     :mask-closable="false"
     :title="t('iconSelector.title')"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :footer="null"
     @cancel="open = false"
   >
@@ -79,7 +79,7 @@
       class="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between"
     >
       <div class="flex items-center gap-2 text-sm text-gray-500">
-        <component :is="currentIcon" class="w-4 h-4 text-primary" />
+        <IconViewer :name="modelValue" class="w-4 h-4 text-primary" />
         <span
           >{{ t('iconSelector.selectedPrefix')
           }}<span class="text-gray-700 dark:text-gray-200 font-medium">{{
@@ -98,12 +98,13 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChevronDown from '~icons/lucide/chevron-down'
+import IconViewer from './IconViewer.vue'
 
-import { getIconComponent, ICON_LIST } from './icons/icons'
+import { ICON_LIST } from './icons/icons'
 
 const { t } = useI18n()
 
-const props = defineProps<{
+defineProps<{
   modelValue?: string | null
 }>()
 
@@ -113,11 +114,6 @@ const emit = defineEmits<{
 
 const open = ref(false)
 const query = ref('')
-
-const currentIcon = computed(() => {
-  if (!props.modelValue) return null
-  return getIconComponent(props.modelValue)
-})
 
 const filteredIcons = computed(() => {
   const q = query.value.trim().toLowerCase()

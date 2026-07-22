@@ -34,13 +34,14 @@
           <div
             v-for="(option, index) in currentAsk.options"
             :key="index"
+            data-testid="agent-chat-ask-option"
             class="w-full flex items-start gap-3 p-2 rounded-lg border transition-all text-left cursor-pointer"
             :class="
               currentAsk.optionActive === index + 1
                 ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30'
                 : 'border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 hover:border-gray-300'
             "
-            @click="selectOption(index + 1)"
+            @click="handleOptionClick(index + 1)"
           >
             <div
               class="shrink-0 w-5 h-5 rounded-full border flex items-center justify-center text-xs font-medium"
@@ -63,12 +64,13 @@
           </div>
 
           <div
-            class="w-full flex items-start gap-3 p-2 rounded-lg border transition-all"
+            class="w-full flex items-start gap-3 p-2 rounded-lg border transition-all cursor-text"
             :class="
               currentAsk.optionActive === -1
                 ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30'
                 : 'border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700'
             "
+            @click="focusCustomTextarea"
           >
             <div
               class="shrink-0 w-5 h-5 rounded-full border flex items-center justify-center text-xs font-medium"
@@ -81,6 +83,7 @@
               <Edit3 class="w-3 h-3" />
             </div>
             <a-textarea
+              ref="textareaRef"
               v-model:value="currentAsk.optionInput"
               :placeholder="$t('agentChat.otherOption')"
               class="flex-1"
@@ -127,7 +130,7 @@
         <a-button
           type="primary"
           block
-          :disabled="isSubmitting"
+          :disabled="isSubmitting || !canSubmit"
           :loading="isSubmitting"
           @click="submitAnswers"
         >
@@ -149,7 +152,7 @@ import Check from '~icons/lucide/check'
 import ChevronLeft from '~icons/lucide/chevron-left'
 import ChevronRight from '~icons/lucide/chevron-right'
 import Edit3 from '~icons/lucide/edit-3'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { MessageAsk } from '../types'
 
 const props = defineProps<{
@@ -162,14 +165,32 @@ const emit = defineEmits<{
 
 const currentIndex = ref(0)
 
-const localAsks = ref<MessageAsk[]>([])
+type LocalMessageAsk = Omit<MessageAsk, 'options'> & { options: string[] }
+
+const localAsks = ref<LocalMessageAsk[]>([])
 
 const isSubmitting = ref(false)
+
+const textareaRef = ref<any>(null)
+
+onMounted(() => {
+  // Auto-focus textarea if custom input is the default option
+  nextTick(() => tryFocusTextarea())
+})
 
 watch(
   () => props.asks,
   (newAsks) => {
-    localAsks.value = JSON.parse(JSON.stringify(newAsks))
+    localAsks.value = newAsks.map((ask) => ({
+      ...ask,
+      options: (ask.options ?? []).map((option: any) =>
+        typeof option === 'string' ? option : (option?.label ?? '')
+      ),
+      optionActive:
+        ask.optionActive ??
+        (ask.optionSelected || (ask as any).answered ? 0 : -1),
+      optionSelected: ask.optionSelected ?? (ask as any).answered,
+    }))
   },
   { immediate: true, deep: true }
 )
@@ -180,8 +201,21 @@ const isCompleted = computed(() => {
   return localAsks.value.every((ask) => ask.optionSelected)
 })
 
+const canSubmit = computed(() => {
+  return localAsks.value.every(
+    (ask) =>
+      ask.optionSelected ||
+      ask.optionActive > 0 ||
+      (ask.optionActive === -1 && ask.optionInput?.trim())
+  )
+})
+
 const selectOption = (optionIndex: number) => {
   currentAsk.value.optionActive = optionIndex
+}
+
+const handleOptionClick = (optionIndex: number) => {
+  selectOption(optionIndex)
 }
 
 const handleCustomInput = () => {
@@ -191,20 +225,35 @@ const handleCustomInput = () => {
 }
 
 const handleCustomInputFocus = () => {
-  if (currentAsk.value.optionInput && currentAsk.value.optionInput.trim()) {
-    currentAsk.value.optionActive = -1
-  }
+  // Always switch to custom input mode when textarea is focused
+  currentAsk.value.optionActive = -1
+}
+
+const focusCustomTextarea = () => {
+  currentAsk.value.optionActive = -1
+  nextTick(() => {
+    textareaRef.value?.focus()
+  })
 }
 
 const prevQuestion = () => {
   if (currentIndex.value > 0) {
     currentIndex.value--
+    nextTick(() => tryFocusTextarea())
   }
 }
 
 const nextQuestion = () => {
   if (currentIndex.value < localAsks.value.length - 1) {
     currentIndex.value++
+    nextTick(() => tryFocusTextarea())
+  }
+}
+
+/** Auto-focus the textarea when the current question has no predefined option selected */
+function tryFocusTextarea() {
+  if (currentAsk.value.optionActive === -1 || !currentAsk.value.optionActive) {
+    textareaRef.value?.focus()
   }
 }
 
@@ -218,7 +267,7 @@ const submitAnswers = () => {
   localAsks.value.forEach((ask) => {
     if (ask.optionActive === -1) {
       ask.optionSelected = ask.optionInput || ''
-    } else {
+    } else if (ask.optionActive > 0) {
       ask.optionSelected = ask.options[ask.optionActive - 1]
     }
   })

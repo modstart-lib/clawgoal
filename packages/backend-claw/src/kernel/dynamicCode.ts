@@ -12,9 +12,8 @@ import path from 'node:path'
 import type { BaseMessage } from '@langchain/core/messages'
 import type { Agent, AgentContext, ToolResult } from '../types/index.js'
 import { toolRegistry } from '../tools/index.js'
-import { ASKS_SENTINEL } from './model.js'
 import { getBuiltinWorkflow } from '../agent/roles/workflowRegistry.js'
-import { clawEventBus } from './eventBus.js'
+import { eventBus } from '../event/eventBus.js'
 import { getUserLang } from '../../../backend/src/locale/index.js'
 
 // ─── ClawgoalAPI ─────────────────────────────────────────────────────────────
@@ -42,8 +41,8 @@ export interface ClawgoalAPI {
   setOutput(text: string): void
   /**
    * Execute a registered tool and return its result.
-   * Automatically intercepts asks pause (result.pause === true) to trigger workflow pause.
-   * @param toolName  The tool's registered name (e.g. 'asks', 'audit_codespace_accept')
+   * Automatically intercepts asks pause (result.control.type === 'pause') to trigger workflow pause.
+   * @param toolName  The tool's registered name (e.g. 'asks', 'workspace_host_execute')
    * @param args      Tool arguments object
    */
   executeTool(toolName: string, args: Record<string, any>): Promise<ToolResult>
@@ -74,6 +73,13 @@ export interface ClawgoalAPI {
    * Only call with proper LangChain BaseMessage instances (HumanMessage, AIMessage, etc.).
    */
   pushMessage(msg: BaseMessage): void
+  /**
+   * Set runtime metadata on the current node.
+   * This data (e.g. AI executor prompt, sessionId) is persisted in the node's `meta` property
+   * and shown when clicking the node in the workflow editor.
+   * Calling multiple times merges with previous meta values.
+   */
+  setNodeMeta(meta: Record<string, any>): void
 }
 
 // Internal mutable state passed by reference into createClawgoal
@@ -81,11 +87,12 @@ export interface ClawgoalInternalState {
   _next: string | null
   _asks: string | null
   _stop: boolean
+  _nodeMeta: Record<string, any>
 }
 
 /**
  * Create a ClawgoalAPI bound to the given shared context.
- * @param context   Shared agent graph context
+ * @param context   Shared role workflow context
  * @param state     Mutable internal state modified by routeTo/askUser/stopWorkflow
  */
 export function createClawgoal(
@@ -107,11 +114,6 @@ export function createClawgoal(
 ): ClawgoalAPI {
   const { agent, agentContext } = context
   const agentState = context.state
-
-  const allowedTools = toolRegistry.getEffectiveAllowedTools(
-    agent.config.capabilities.tools,
-    agent.config.permissions
-  )
 
   return {
     get context() {
@@ -143,23 +145,34 @@ export function createClawgoal(
     async executeTool(toolName, args) {
       const toolCallId = `cg_${Date.now()}`
       const ts = Date.now()
-      clawEventBus.emit('tool:start', {
+      const workflowMeta = (agentContext as any).workflowLogId
+        ? {
+            source: 'workflow',
+            workflowLogId: (agentContext as any).workflowLogId,
+          }
+        : undefined
+      eventBus.emit('claw:tool:start', {
         agentId: agent.id,
-        chatId: context.chatId,
+        chatId: context.chatId!,
+        sessionId: agentContext.sessionId,
         toolName,
+        internal: true,
         toolCallId,
         params: args,
         channelId: context.channelId,
       })
-      const result = await toolRegistry.execute(toolName, args, allowedTools, {
+      const result = await toolRegistry.executeInternal(toolName, args, {
         agentContext,
         toolCallId,
+        meta: workflowMeta,
       })
       const durationMs = Date.now() - ts
-      clawEventBus.emit('tool:end', {
+      eventBus.emit('claw:tool:end', {
         agentId: agent.id,
-        chatId: context.chatId,
+        chatId: context.chatId!,
+        sessionId: agentContext.sessionId,
         toolName,
+        internal: true,
         toolCallId,
         success: result.success,
         durationMs,
@@ -179,10 +192,10 @@ export function createClawgoal(
         error: result.success ? undefined : (result.error ?? undefined),
         meta: result.meta ?? undefined,
       })
-      // Intercept asks pause: asks tool sets pause:true to trigger workflow pause
-      if (result.pause) {
+      // Intercept asks pause: asks tool sets control to trigger workflow pause
+      if (result.control?.type === 'pause') {
         state._asks = ''
-        agentState.lastOutput = ASKS_SENTINEL
+        ;(agentState as any).control = { type: 'paused', reason: 'asks' }
         context.cancelWorkflow?.()
       }
       return result
@@ -211,6 +224,10 @@ export function createClawgoal(
 
     pushMessage(msg) {
       agentState.messages.push(msg)
+    },
+
+    setNodeMeta(meta) {
+      Object.assign(state._nodeMeta, meta)
     },
   }
 }
@@ -273,10 +290,11 @@ export async function loadWorkflowModule(
   agent: Agent
 ): Promise<Record<string, (...args: any[]) => any>> {
   // 1. Built-in roles — static registry (bundled into binary)
-  if (agent._builtinRoleName) {
-    const cacheKey = `builtin:${agent._builtinRoleName}`
+  const builtinRoleName = agent._builtinRoleName ?? agent.roleName
+  if (builtinRoleName) {
+    const cacheKey = `builtin:${builtinRoleName}`
     if (moduleCache.has(cacheKey)) return moduleCache.get(cacheKey)!
-    const mod = getBuiltinWorkflow(agent._builtinRoleName)
+    const mod = await getBuiltinWorkflow(builtinRoleName)
     if (mod) {
       moduleCache.set(cacheKey, mod)
       return mod

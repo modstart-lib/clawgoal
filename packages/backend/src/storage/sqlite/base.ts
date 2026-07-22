@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS "setting" (
   "id"         INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
   "name"       TEXT    NOT NULL,
   "value"      TEXT    NOT NULL,
-  "created_at" TEXT    NOT NULL DEFAULT (datetime('now')),
-  "updated_at" TEXT    NOT NULL DEFAULT (datetime('now'))
+  "created_at" TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updated_at" TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "setting_name_key" ON "setting"("name");
 `
@@ -24,8 +24,8 @@ CREATE TABLE IF NOT EXISTS "param" (
   "user_id"    INTEGER NOT NULL,
   "name"       TEXT    NOT NULL,
   "value"      TEXT    NOT NULL,
-  "created_at" TEXT    NOT NULL DEFAULT (datetime('now')),
-  "updated_at" TEXT    NOT NULL DEFAULT (datetime('now'))
+  "created_at" TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updated_at" TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "param_user_id_name_key" ON "param"("user_id", "name");
 `
@@ -63,8 +63,8 @@ CREATE TABLE IF NOT EXISTS "api_token" (
   "permissions" TEXT    NOT NULL DEFAULT '',
   "expire"      TEXT    NOT NULL,
   "title"       TEXT,
-  "created_at"  TEXT    NOT NULL DEFAULT (datetime('now')),
-  "updated_at"  TEXT    NOT NULL DEFAULT (datetime('now'))
+  "created_at"  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updated_at"  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "api_token_token_key" ON "api_token"("token");
 CREATE INDEX IF NOT EXISTS "api_token_user_id_idx" ON "api_token"("user_id");
@@ -83,8 +83,8 @@ CREATE TABLE IF NOT EXISTS "agent_task" (
   "initial_state" TEXT,
   "checkpoint"    TEXT,
   "status"        TEXT    NOT NULL DEFAULT 'pending',
-  "created_at"    TEXT    NOT NULL DEFAULT (datetime('now')),
-  "updated_at"    TEXT    NOT NULL DEFAULT (datetime('now'))
+  "created_at"    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updated_at"    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS "agent_task_user_id_idx" ON "agent_task"("user_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "agent_task_biz_biz_id_key" ON "agent_task"("biz","biz_id");
@@ -95,8 +95,8 @@ CREATE TABLE IF NOT EXISTS "agent_task_file" (
   "agent_task_id" INTEGER NOT NULL,
   "path"          TEXT    NOT NULL,
   "content"       TEXT    NOT NULL DEFAULT '',
-  "created_at"    TEXT    NOT NULL DEFAULT (datetime('now')),
-  "updated_at"    TEXT    NOT NULL DEFAULT (datetime('now'))
+  "created_at"    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updated_at"    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS "agent_task_file_user_id_idx" ON "agent_task_file"("user_id");
 CREATE INDEX IF NOT EXISTS "agent_task_file_task_id_idx" ON "agent_task_file"("agent_task_id");
@@ -107,8 +107,8 @@ CREATE TABLE IF NOT EXISTS "agent_task_msg" (
   "agent_task_id" INTEGER NOT NULL,
   "role"          TEXT    NOT NULL,
   "content"       TEXT    NOT NULL DEFAULT '',
-  "created_at"    TEXT    NOT NULL DEFAULT (datetime('now')),
-  "updated_at"    TEXT    NOT NULL DEFAULT (datetime('now'))
+  "created_at"    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updated_at"    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS "agent_task_msg_user_id_idx" ON "agent_task_msg"("user_id");
 CREATE INDEX IF NOT EXISTS "agent_task_msg_task_id_idx" ON "agent_task_msg"("agent_task_id","id");
@@ -119,8 +119,8 @@ CREATE TABLE IF NOT EXISTS "agent_task_log" (
   "agent_task_id" INTEGER NOT NULL,
   "title"         TEXT    NOT NULL,
   "content"       TEXT    NOT NULL DEFAULT '',
-  "created_at"    TEXT    NOT NULL DEFAULT (datetime('now')),
-  "updated_at"    TEXT    NOT NULL DEFAULT (datetime('now'))
+  "created_at"    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updated_at"    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS "agent_task_log_user_id_idx" ON "agent_task_log"("user_id");
 CREATE INDEX IF NOT EXISTS "agent_task_log_task_id_idx" ON "agent_task_log"("agent_task_id");

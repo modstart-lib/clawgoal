@@ -6,7 +6,7 @@
  * Supports Markdown message formatting, typing indicators, and error recovery.
  *
  * Event-driven design:
- *   Incoming messages  → emits  message:incoming  on clawEventBus
+ *   Incoming messages  → emits  message:incoming  on eventBus
  *   message:typing     → listens and sends typing action to Telegram
  *   message:outgoing   → listens and sends the reply to Telegram
  */
@@ -14,7 +14,7 @@
 import { type Context, Telegraf } from 'telegraf'
 import { splitMarkdown } from '../../../../backend/src/utils/utils.js'
 import { cronManager } from '../../cron'
-import { clawEventBus } from '../../kernel/eventBus.js'
+import { eventBus } from '../../event/eventBus.js'
 import { createLogger } from '../../kernel/logger.js'
 import type { AdapterStatus, Agent, ModelRef } from '../../types'
 import { clawMessage } from '../../types'
@@ -419,7 +419,7 @@ Send /session <id> to switch`
         agentId: agentIdNum,
         channelId: 0,
       })
-      clawEventBus.emit('message:incoming', {
+      eventBus.emit('claw:message:incoming', {
         agentId: this.agent.id,
         chatId,
         content: clawMessage.image({ url: imageUrl, caption }),
@@ -530,7 +530,7 @@ Send /session <id> to switch`
       text: mergedText,
     })
 
-    clawEventBus.emit('message:incoming', {
+    eventBus.emit('claw:message:incoming', {
       agentId: this.agent.id,
       chatId,
       content: clawMessage.text(mergedText),
@@ -618,7 +618,7 @@ Send /session <id> to switch`
 
   /**
    * Send a message proactively to a specific chat.
-   * For reactive replies triggered by the Model loop use clawEventBus 'message:outgoing' instead.
+   * For reactive replies triggered by the Model loop use eventBus 'claw:message:outgoing' instead.
    */
   async sendMessage(chatId: number, text: string): Promise<void> {
     await this._sendMarkdown(chatId, text)

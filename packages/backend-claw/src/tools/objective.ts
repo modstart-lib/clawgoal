@@ -162,6 +162,7 @@ async function objectiveBatchAdd(
         const row = clawDb.insertObjective({
           tenantId: context.agentContext.tenantId,
           userId: context.agentContext.userId,
+          projectId: 0,
           title: obj.title.trim(),
           description: obj.description || undefined,
           status: (obj.status as any) || 'active',

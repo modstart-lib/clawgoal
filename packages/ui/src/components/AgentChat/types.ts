@@ -18,6 +18,31 @@ export interface MessageStage {
 }
 
 /**
+ * Workflow execution card
+ */
+export interface MessageWorkflow {
+  name: string
+  title: string
+  status: 'running' | 'paused' | 'success' | 'failed' | 'cancelled'
+  logId?: number
+  inputs?: Record<string, unknown>
+  summary?: string
+}
+
+/**
+ * Review/audit card
+ */
+export interface MessageReview {
+  id: number
+  type: 'code' | 'document' | 'plan' | 'media'
+  title: string
+  summary: string
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
+  /** Diff statistics like "+5 -3" */
+  diffStat?: string
+}
+
+/**
  * Message Q&A interaction
  */
 export interface MessageAsk {
@@ -26,7 +51,7 @@ export interface MessageAsk {
   /** Question text */
   question: string
   /** Option list */
-  options: string[]
+  options: Array<string | { label: string; value: string }>
   /** Currently selected (1-based index, -1 means custom input) */
   optionActive: number
   /** Custom input content */
@@ -118,6 +143,10 @@ export interface AgentMessage {
   files?: FileAttachment[]
   /** Stage — covers node lifecycle, tool calls, workflow status, AI thinking */
   stage?: MessageStage
+  /** Workflow execution card */
+  workflow?: MessageWorkflow
+  /** Review/audit card */
+  review?: MessageReview
   /** Q&A interaction */
   asks?: MessageAsk[]
   /** File preview */

@@ -4,12 +4,32 @@
     :mask-closable="false"
     :open="open"
     :title="t('claw.objective.editKeyResult')"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :confirm-loading="saving"
     @cancel="$emit('update:open', false)"
-    @ok="handleSave"
   >
+    <template #footer>
+      <a-button @click="$emit('update:open', false)">{{
+        t('common.cancel')
+      }}</a-button>
+      <a-button type="primary" :loading="saving" @click="handleSave">
+        <div class="inline-flex items-center gap-1">
+          <Check class="w-4 h-4" aria-hidden="true" />
+          {{ t('common.confirm') }}
+        </div>
+      </a-button>
+    </template>
     <div class="py-2 space-y-4">
+      <div>
+        <label
+          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
+          >{{ t('claw.objective.krDetailLabel') }}</label
+        >
+        <MarkdownEditor
+          v-model="form.detail"
+          :placeholder="t('claw.objective.krDetailFullPlaceholder')"
+        />
+      </div>
       <div>
         <label
           class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
@@ -20,18 +40,7 @@
           v-model:value="form.title"
           :placeholder="t('claw.objective.krTitlePlaceholder')"
           class="!rounded-xl"
-        />
-      </div>
-      <div>
-        <label
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
-          >{{ t('claw.objective.krDetailLabel') }}</label
-        >
-        <a-textarea
-          v-model:value="form.detail"
-          :placeholder="t('claw.objective.krDetailFullPlaceholder')"
-          :auto-size="{ minRows: 3, maxRows: 6 }"
-          class="!rounded-xl"
+          @focus="handleTitleFocus"
         />
       </div>
       <div>
@@ -83,11 +92,17 @@
 </template>
 
 <script setup lang="ts">
-import { editKeyResult, type KeyResult } from '@/claw/api/objective'
+import MarkdownEditor from '@/components/MarkdownEditor.vue'
+import {
+  editKeyResult,
+  generateKeyResultTitle,
+  type KeyResult,
+} from '@/claw/api/objective'
 import { message } from 'ant-design-vue'
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { testActionSet, testActionUnset } from '@/utils/test'
+import Check from '~icons/lucide/check'
 
 const { t } = useI18n()
 
@@ -102,6 +117,7 @@ const emit = defineEmits<{
 }>()
 
 const saving = ref(false)
+const generatingTitle = ref(false)
 const form = reactive({
   title: '',
   detail: '',
@@ -109,6 +125,19 @@ const form = reactive({
   dueAt: null as string | null,
   estimatedHours: null as number | null,
 })
+
+async function handleTitleFocus() {
+  if (form.title.trim() || !form.detail.trim() || generatingTitle.value) return
+  generatingTitle.value = true
+  try {
+    const title = await generateKeyResultTitle(form.detail)
+    if (title) form.title = title
+  } catch {
+    // silent fail
+  } finally {
+    generatingTitle.value = false
+  }
+}
 
 onMounted(() => {
   testActionSet('modal.fillTitle', (val: string) => {

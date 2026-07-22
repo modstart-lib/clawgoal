@@ -4,11 +4,30 @@
     :mask-closable="false"
     :open="open"
     :title="$t('claw.objective.addTitle')"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :confirm-loading="saving"
     @cancel="$emit('update:open', false)"
-    @ok="handleSave"
   >
+    <template #footer>
+      <a-button @click="$emit('update:open', false)">{{
+        t('common.cancel')
+      }}</a-button>
+      <a-button
+        type="primary"
+        :loading="saving || autoGen.generatingTitle.value"
+        @click="handleSave"
+      >
+        <template v-if="autoGen.generatingTitle.value">
+          {{ $t('claw.objective.titlePlaceholderGenerating') }}
+        </template>
+        <template v-else>
+          <div class="inline-flex items-center gap-1">
+            <Check class="w-4 h-4" aria-hidden="true" />
+            {{ t('common.confirm') }}
+          </div>
+        </template>
+      </a-button>
+    </template>
     <div class="py-2 space-y-4">
       <!-- 创建方式 TAB -->
       <a-tabs v-model:active-key="createMode" class="!-mt-1">
@@ -45,21 +64,35 @@
                 <div>
                   <label
                     class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
-                    >{{ $t('claw.objective.nameLabel') }}
+                    >{{ $t('claw.objective.descriptionLabel') }}
                     <span class="text-red-500">*</span></label
                   >
-                  <a-input v-model:value="form.title" class="!rounded-xl" />
+                  <MarkdownEditor
+                    v-model="form.description"
+                    :placeholder="$t('claw.objective.descriptionPlaceholder')"
+                  />
                 </div>
                 <div>
                   <label
                     class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
-                    >{{ $t('claw.objective.descriptionLabel') }}</label
+                    >{{ $t('claw.objective.titleLabel') }}</label
                   >
-                  <a-textarea
-                    v-model:value="form.description"
-                    :auto-size="{ minRows: 3, maxRows: 6 }"
-                    class="!rounded-xl"
-                  />
+                  <div class="flex items-center gap-2">
+                    <a-input
+                      v-model:value="form.title"
+                      :placeholder="
+                        autoGen.generatingTitle.value
+                          ? $t('claw.objective.titlePlaceholderGenerating')
+                          : $t('claw.objective.titlePlaceholder')
+                      "
+                      class="!rounded-xl flex-1"
+                      @focus="autoGen.handleTitleFocus"
+                    />
+                    <AiRegenerateButton
+                      :loading="autoGen.generatingTitle.value"
+                      @click="autoGen.regenerateTitle()"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label
@@ -124,26 +157,35 @@
             <div>
               <label
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
-                >{{ $t('claw.objective.nameLabel') }}
+                >{{ $t('claw.objective.descriptionLabel') }}
                 <span class="text-red-500">*</span></label
               >
-              <a-input
-                v-model:value="form.title"
-                :placeholder="$t('claw.objective.namePlaceholder')"
-                class="!rounded-xl"
+              <MarkdownEditor
+                v-model="form.description"
+                :placeholder="$t('claw.objective.descriptionPlaceholder')"
               />
             </div>
             <div>
               <label
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
-                >{{ $t('claw.objective.descriptionLabel') }}</label
+                >{{ $t('claw.objective.titleLabel') }}</label
               >
-              <a-textarea
-                v-model:value="form.description"
-                :placeholder="$t('claw.objective.descriptionPlaceholder')"
-                :auto-size="{ minRows: 3, maxRows: 6 }"
-                class="!rounded-xl"
-              />
+              <div class="flex items-center gap-2">
+                <a-input
+                  v-model:value="form.title"
+                  :placeholder="
+                    autoGen.generatingTitle.value
+                      ? $t('claw.objective.titlePlaceholderGenerating')
+                      : $t('claw.objective.titlePlaceholder')
+                  "
+                  class="!rounded-xl flex-1"
+                  @focus="autoGen.handleTitleFocus"
+                />
+                <AiRegenerateButton
+                  :loading="autoGen.generatingTitle.value"
+                  @click="autoGen.regenerateTitle()"
+                />
+              </div>
             </div>
             <div>
               <label
@@ -196,14 +238,22 @@
 
 <script setup lang="ts">
 import AiGenerating from '@/components/AiGenerating.vue'
-import { addObjective, generateObjective } from '@/claw/api/objective'
+import MarkdownEditor from '@/components/MarkdownEditor.vue'
+import {
+  addObjective,
+  generateObjective,
+  generateObjectiveTitle,
+} from '@/claw/api/objective'
 import IconSelector from '@/components/IconSelector.vue'
 import { getRandomIconName } from '@/components/icons/icons'
 import { message } from 'ant-design-vue'
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { testActionSet, testActionUnset } from '@/utils/test'
+import { useAutoGenerate } from '@/composables/useAutoGenerate'
+import Check from '~icons/lucide/check'
 import PenLine from '~icons/lucide/pen-line'
+import AiRegenerateButton from '@/components/AiRegenerateButton.vue'
 import Sparkles from '~icons/lucide/sparkles'
 import Wand2 from '~icons/lucide/wand-2'
 
@@ -237,14 +287,32 @@ const saving = ref(false)
 onMounted(() => {
   testActionSet('modal.fillTitle', (val: string) => {
     form.title = val
+    createMode.value = 'manual'
+  })
+  testActionSet('claw.objective.modal.fillTitle', (val: string) => {
+    form.title = val
+    createMode.value = 'manual'
   })
   testActionSet('modal.submit', () => handleSave())
+  testActionSet('claw.objective.modal.submit', () => handleSave())
+  testActionSet('modal.fillDescription', (val: string) => {
+    form.description = val
+  })
+  testActionSet('claw.objective.modal.fillDescription', (val: string) => {
+    form.description = val
+  })
   testActionSet('modal.close', () => emit('update:open', false))
+  testActionSet('claw.objective.modal.close', () => emit('update:open', false))
 })
 onUnmounted(() => {
   testActionUnset('modal.fillTitle')
+  testActionUnset('claw.objective.modal.fillTitle')
+  testActionUnset('modal.fillDescription')
+  testActionUnset('claw.objective.modal.fillDescription')
   testActionUnset('modal.submit')
+  testActionUnset('claw.objective.modal.submit')
   testActionUnset('modal.close')
+  testActionUnset('claw.objective.modal.close')
 })
 
 watch(
@@ -279,13 +347,26 @@ async function handleGenerate() {
   }
 }
 
+const autoGen = useAutoGenerate({
+  sourceField: () => form.description,
+  titleField: () => form.title,
+  setTitle: (v: string) => {
+    form.title = v
+  },
+  generateTitle: async (desc: string) => {
+    const title = await generateObjectiveTitle(desc)
+    return title || ''
+  },
+})
+
 const handleSave = async () => {
   if (createMode.value === 'smart' && !generated.value) {
     message.warning(t('claw.objective.noGeneratedHint'))
     return
   }
-  if (!form.title.trim()) {
-    message.warning(t('claw.objective.namePlaceholder'))
+  await autoGen.generateBeforeSubmit()
+  if (!form.description.trim()) {
+    message.warning(t('claw.objective.descriptionRequired'))
     return
   }
   saving.value = true

@@ -9,24 +9,30 @@
  *   POST /agentSession/delete     — delete a session
  *   POST /agentSession/getData    — get session data
  *   POST /agentSession/updateData — update session data
+ *   POST /agentSession/edit       — update session title
  *   POST /agentSession/logUrl     — get tempFile URL for session log
  */
 
-import path from 'path'
-import fs from 'node:fs'
 import { Router } from 'express'
 import type { AuthRequest } from '../../../../backend/src/api/middlewares/auth.js'
 import { apiHandler } from '../../../../backend/src/utils/api.js'
 import { ResponseCodes } from '../../../../backend/src/api/types/constants.js'
 import { error, success } from '../../../../backend/src/utils/response.js'
-import { config } from '../../../../backend/src/config/index.js'
-import { userTempFileFromFile } from '../../../../backend/src/utils/userTempFile.js'
+import { userTempFileFromContent } from '../../../../backend/src/utils/userTempFile.js'
+import { safeJsonParse } from '../../../../backend/src/utils/json.js'
+import type { AgentMessageContent } from '../../storage/store/agentMessage.js'
 import { clawDb } from '../../storage/store/index.js'
 import {
   createNewSession,
   switchSession,
 } from '../../storage/sessionManager.js'
+import { runningSessions } from '../../kernel/model.js'
 import { useI18n } from '../../locale/index.js'
+import {
+  readSessionLog,
+  deleteSessionLogFile,
+  writeSessionLogEvent,
+} from '../../storage/store/sessionLogWriter.js'
 
 const router: Router = Router()
 
@@ -52,7 +58,12 @@ router.post(
       Math.min(Number(limit), 200),
       Number(offset)
     )
-    return success(res, sessions)
+    // Annotate each session with isRunning from the in-memory processing tracker
+    const annotated = (sessions ?? []).map((s: any) => ({
+      ...s,
+      isRunning: runningSessions.has(s.id),
+    }))
+    return success(res, annotated)
   })
 )
 
@@ -168,6 +179,8 @@ router.post(
     // 同步删除 claw_agent_message 和 claw_agent_message_raw
     clawDb.deleteAgentMessagesBySession(sessionId)
     clawDb.deleteAgentMessageRawBySession(sessionId)
+    // 同步删除会话 JSON Lines 日志文件
+    deleteSessionLogFile(sessionId)
     return success(res, null)
   })
 )
@@ -243,12 +256,57 @@ router.post(
     return success(res, null)
   })
 )
+/**
+ * @Api /api/claw/agentSession/edit
+ * @Summary Edit agent session
+ * @BodyParam id number Session ID
+ * @BodyParam title string Session title
+ * @ReturnDataExample {"id":1}
+ */
+router.post(
+  '/claw/agentSession/edit',
+  apiHandler(async (req, res) => {
+    const tenantId = (req as unknown as AuthRequest).user.tenantId
+    const userId = (req as unknown as AuthRequest).user.userId
+    const { id, title } = req.body ?? {}
+    const sessionId = parseInt(String(id ?? 0), 10)
+    if (!sessionId)
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        useI18n(req).t('paramRequired')
+      )
+    if (!title || typeof title !== 'string' || !title.trim())
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        useI18n(req).t('paramRequired')
+      )
+    const row = clawDb.findChatSessionById(sessionId)
+    if (!row || row.tenant_id !== tenantId || row.user_id !== userId) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        useI18n(req).t('claw.sessionNotFound')
+      )
+    }
+    clawDb.updateChatSession(sessionId, { title: title.trim() })
+    // Write session_title event to session JSON Lines file
+    writeSessionLogEvent(sessionId, {
+      type: 'session_title',
+      ts: new Date().toISOString(),
+      title: title.trim(),
+    })
+    return success(res, { id: sessionId })
+  })
+)
 
 /**
  * @Api /api/claw/agentSession/logUrl
- * @Summary Get log URL agent session
+ * @Summary Get session log as JSON Lines (one JSON object per line)
  * @BodyParam agentId number Agent ID
  * @BodyParam sessionId number Session ID
+ * @BodyParam format? string Output format: "jsonl" (default) or "text"
  * @ReturnDataExample {"logUrl":"/api/user_temp_file/abc123.log"}
  */
 router.post(
@@ -256,7 +314,7 @@ router.post(
   apiHandler(async (req, res) => {
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const userId = (req as unknown as AuthRequest).user.userId
-    const { agentId, sessionId } = req.body ?? {}
+    const { agentId, sessionId, format } = req.body ?? {}
     const agentIdNum = parseInt(String(agentId ?? 0), 10)
     const sessionIdNum = parseInt(String(sessionId ?? 0), 10)
     if (!agentIdNum || !sessionIdNum)
@@ -276,16 +334,278 @@ router.post(
         ResponseCodes.DEFAULT_ERROR,
         useI18n(req).t('claw.sessionNotFound')
       )
-    const logFile = path.join(
-      config.logPath,
-      'agent',
-      String(agentIdNum),
-      `${sessionIdNum}.log`
-    )
-    if (!fs.existsSync(logFile)) return success(res, { logUrl: null })
+
+    const isText = format === 'text'
+
+    // ── Read events from JSON Lines file ──
+    const jsonlEvents = readSessionLog(sessionIdNum)
+
+    let logContent: string
+
+    if (isText) {
+      // ── Text format (human-readable) ──
+      const lines: string[] = []
+      const sep = '='.repeat(64)
+      const subSep = '\u2500'.repeat(64)
+
+      lines.push(sep)
+      lines.push(
+        `  Session Log: Agent #${agentIdNum} / Session #${sessionIdNum}`
+      )
+      lines.push(sep)
+      lines.push(`  Title:       ${session.title || '(untitled)'}`)
+      lines.push(`  Created:     ${session.created_at}`)
+      lines.push(`  Updated:     ${session.updated_at}`)
+      lines.push(`  Messages:    ${session.message_count}`)
+      lines.push(sep)
+      lines.push('')
+
+      if (jsonlEvents.length > 0) {
+        for (const event of jsonlEvents) {
+          switch (event.type) {
+            case 'session_start':
+              lines.push(subSep)
+              lines.push(`  [Session Start]  ${event.ts}`)
+              if (event.title) lines.push(`  Title: ${event.title}`)
+              lines.push('')
+              break
+
+            case 'message': {
+              const roleLabel = event.role === 'user' ? '[User]' : '[Assistant]'
+              lines.push(subSep)
+              lines.push(`  ${roleLabel}  ${event.ts}`)
+              lines.push(subSep)
+              if (event.text) {
+                for (const tl of event.text.split('\n')) {
+                  lines.push(`  ${tl}`)
+                }
+              }
+              const c = event.content
+              if (c) {
+                const meta = c as Record<string, unknown>
+                if (Array.isArray(meta.images) && meta.images.length > 0) {
+                  lines.push(`  [Images: ${meta.images.length}]`)
+                  for (const img of meta.images)
+                    lines.push(`    ${String(img)}`)
+                }
+                if (Array.isArray(meta.files) && meta.files.length > 0) {
+                  lines.push(`  [Files: ${meta.files.length}]`)
+                  for (const f of meta.files) lines.push(`    ${String(f)}`)
+                }
+                if (meta.stage) {
+                  const s = meta.stage as Record<string, unknown>
+                  const icon =
+                    s.status === 'success'
+                      ? '\u2713'
+                      : s.status === 'error'
+                        ? '\u2717'
+                        : '\u25E6'
+                  lines.push(
+                    `  [Stage] ${icon} ${String(s.title)} (${String(s.status)})`
+                  )
+                  if (s.success) lines.push(`    \u2192 ${String(s.success)}`)
+                  if (s.error) lines.push(`    \u2717 ${String(s.error)}`)
+                }
+                if (meta.workflow) {
+                  const w = meta.workflow as Record<string, unknown>
+                  lines.push(
+                    `  [Workflow] ${String(w.title)} (${String(w.status)})`
+                  )
+                  if (w.summary) lines.push(`    Summary: ${String(w.summary)}`)
+                }
+                if (meta.review) {
+                  const r = meta.review as Record<string, unknown>
+                  lines.push(
+                    `  [Review] ${String(r.title)} (${String(r.status)})`
+                  )
+                  lines.push(
+                    `    Type: ${String(r.type)}  Summary: ${String(r.summary)}`
+                  )
+                }
+                if (Array.isArray(meta.asks) && meta.asks.length > 0) {
+                  for (const ask of meta.asks as Record<string, unknown>[]) {
+                    lines.push(`  [Ask] ${String(ask.question)}`)
+                    if (ask.answered)
+                      lines.push(`    Answered: ${String(ask.answered)}`)
+                  }
+                }
+                if (meta.source) lines.push(`  [Source] ${String(meta.source)}`)
+                if (meta.meta && typeof meta.meta === 'object') {
+                  const metaStr = JSON.stringify(meta.meta, null, 2).replace(
+                    /\n/g,
+                    '\n    '
+                  )
+                  lines.push(`  [Meta] ${metaStr}`)
+                }
+              }
+              lines.push('')
+              break
+            }
+
+            case 'tool_start':
+              lines.push(`  [Tool Start] ${event.ts}`)
+              lines.push(`    Tool: ${event.toolName} (${event.title})`)
+              if (event.params && Object.keys(event.params).length > 0) {
+                lines.push(
+                  `    Params: ${JSON.stringify(event.params).slice(0, 500)}`
+                )
+              }
+              lines.push('')
+              break
+
+            case 'tool_end':
+              lines.push(
+                `  [Tool End] ${event.ts} ${event.success ? '\u2713' : '\u2717'} ${event.toolName} (${event.durationMs}ms)`
+              )
+              if (event.result)
+                lines.push(`    Result: ${event.result.slice(0, 500)}`)
+              lines.push('')
+              break
+
+            case 'tool_progress':
+              lines.push(
+                `  [Tool Progress] ${event.ts} [${event.stepStatus}] ${event.stepTitle}`
+              )
+              if (event.stepContent)
+                lines.push(`    ${event.stepContent.slice(0, 300)}`)
+              lines.push('')
+              break
+
+            case 'log': {
+              const lvl =
+                event.level === 'error'
+                  ? 'ERR'
+                  : event.level === 'warn'
+                    ? 'WRN'
+                    : event.level === 'info'
+                      ? 'INF'
+                      : event.level === 'debug'
+                        ? 'DBG'
+                        : '?'
+              const dataStr = event.data
+                ? `  ${JSON.stringify(event.data).slice(0, 300)}`
+                : ''
+              lines.push(`  [${event.ts}] ${lvl} ${event.msg}${dataStr}`)
+              break
+            }
+
+            case 'workflow':
+              lines.push(
+                `  [Workflow] ${event.ts} ${event.workflowName} (${event.status})`
+              )
+              if (event.logId) lines.push(`    LogId: ${event.logId}`)
+              lines.push('')
+              break
+
+            case 'session_title':
+              lines.push(
+                `  [Session Title] ${event.ts} \u2192 "${event.title}"`
+              )
+              lines.push('')
+              break
+
+            case 'session_end':
+              lines.push(`  [Session End] ${event.ts}`)
+              if (event.reason) lines.push(`    Reason: ${event.reason}`)
+              lines.push('')
+              break
+          }
+        }
+      } else {
+        // Fallback: text format from DB (legacy)
+        const messages = clawDb.listRecentAgentMessages(
+          tenantId,
+          userId,
+          agentIdNum,
+          99999,
+          sessionIdNum
+        )
+        if (messages.length === 0) {
+          lines.push('  (no messages in this session)')
+        } else {
+          for (const msg of messages) {
+            const content = safeJsonParse(
+              msg.content,
+              null
+            ) as AgentMessageContent | null
+            if (!content) continue
+            const roleLabel = msg.role === 'user' ? '[User]' : '[Assistant]'
+            lines.push(subSep)
+            lines.push(`  ${roleLabel}  ${msg.created_at || ''}`)
+            lines.push(subSep)
+            if (content.text) {
+              for (const tl of content.text.split('\n')) lines.push(`  ${tl}`)
+            }
+            if (content.stage) {
+              const s = content.stage
+              const icon =
+                s.status === 'success'
+                  ? '\u2713'
+                  : s.status === 'error'
+                    ? '\u2717'
+                    : '\u25E6'
+              lines.push(`  [Stage] ${icon} ${s.title} (${s.status})`)
+              if (s.success) lines.push(`    \u2192 ${s.success}`)
+              if (s.error) lines.push(`    \u2717 ${s.error}`)
+            }
+            lines.push('')
+          }
+        }
+      }
+      logContent = lines.join('\n')
+    } else {
+      // ── JSON Lines format (raw, one JSON per line) ──
+      if (jsonlEvents.length > 0) {
+        logContent = jsonlEvents.map((e) => JSON.stringify(e)).join('\n') + '\n'
+      } else {
+        // Fallback: build JSON Lines from DB
+        const jsonLines: string[] = []
+        // Session start header
+        jsonLines.push(
+          JSON.stringify({
+            type: 'session_start',
+            ts: session.created_at,
+            agentId: agentIdNum,
+            userId,
+            tenantId,
+            title: session.title || undefined,
+          })
+        )
+        const messages = clawDb.listRecentAgentMessages(
+          tenantId,
+          userId,
+          agentIdNum,
+          99999,
+          sessionIdNum
+        )
+        for (const msg of messages) {
+          const content = safeJsonParse(
+            msg.content,
+            null
+          ) as AgentMessageContent | null
+          jsonLines.push(
+            JSON.stringify({
+              type: 'message',
+              ts: msg.created_at || new Date().toISOString(),
+              role: msg.role,
+              msgId: msg.id,
+              text: content?.text || undefined,
+              content: content || undefined,
+            })
+          )
+        }
+        logContent = jsonLines.join('\n') + '\n'
+      }
+    }
+
     const pathKey = `alog${agentIdNum}s${sessionIdNum}`
-    const logUrl = await userTempFileFromFile(logFile, 7 * 24 * 3600, pathKey)
-    return success(res, { logUrl })
+    const logUrl = await userTempFileFromContent(
+      logContent,
+      7 * 24 * 3600,
+      pathKey,
+      'log'
+    )
+    return success(res, { logUrl, isDebug: true })
   })
 )
 

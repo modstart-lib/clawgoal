@@ -1,5 +1,4 @@
 import Play from '~icons/lucide/play'
-import Flag from '~icons/lucide/flag'
 import Bot from '~icons/lucide/bot'
 import GitBranch from '~icons/lucide/git-branch'
 import Zap from '~icons/lucide/zap'
@@ -11,15 +10,15 @@ import Package from '~icons/lucide/package'
 import FolderOpen from '~icons/lucide/folder-open'
 import Wrench from '~icons/lucide/wrench'
 import Globe from '~icons/lucide/globe'
+import RefreshCw from '~icons/lucide/refresh-cw'
 import Timer from '~icons/lucide/timer'
 import Navigation from '~icons/lucide/navigation'
 import Box from '~icons/lucide/box'
 
 export const nodeIconMap: Record<string, any> = {
   Start: Play,
-  End: Flag,
   LLM: Bot,
-  IfElse: GitBranch,
+  Condition: GitBranch,
   JsRunner: Zap,
   Variable: Variable,
   RandomValue: Shuffle,
@@ -28,9 +27,16 @@ export const nodeIconMap: Record<string, any> = {
   FileMove: Package,
   FileList: FolderOpen,
   McpToolsCall: Wrench,
-  HttpRequest: Globe,
+  Http: Globe,
+  HttpPolling: RefreshCw,
   Delay: Timer,
   SmartRouter: Navigation,
+  AgentModel: Bot,
+  Router: Navigation,
+  ContextRouter: GitBranch,
+  AgentTool: Wrench,
+  AgentSubgraph: Box,
+  AgentCode: Zap,
 }
 
 /** 由宿主包（如 ui-flow）注入的扩展节点图标 */

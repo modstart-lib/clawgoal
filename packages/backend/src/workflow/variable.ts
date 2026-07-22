@@ -1,3 +1,5 @@
+import type { NodeFieldDataType } from './type.js'
+
 function getNestedValue(obj: any, path: string): any {
   const keys = path.split('.')
   let current = obj
@@ -11,63 +13,73 @@ function getNestedValue(obj: any, path: string): any {
   return current
 }
 
+function readVariable(path: string, variables: Record<string, any>): any {
+  const parts = path.split('.')
+  if (parts.length === 1) return variables[parts[0]]
+  const sourceNodeTitle = parts[0]
+  const fieldPath = parts.slice(1).join('.')
+  if (!sourceNodeTitle || !fieldPath || !variables[sourceNodeTitle])
+    return undefined
+  return getNestedValue(variables[sourceNodeTitle], fieldPath)
+}
+
+function stringifyTemplateValue(value: any): string {
+  return value && typeof value === 'object'
+    ? JSON.stringify(value)
+    : String(value)
+}
+
+function normalizeByDataType(value: any, dataType: NodeFieldDataType): any {
+  if (dataType === 'string') {
+    return value && typeof value === 'object'
+      ? JSON.stringify(value)
+      : String(value ?? '')
+  }
+  if (dataType === 'number') {
+    const n = typeof value === 'number' ? value : Number(value)
+    if (Number.isFinite(n)) return n
+    throw new Error('workflow field value must be number')
+  }
+  if (dataType === 'boolean') {
+    if (typeof value === 'boolean') return value
+    if (typeof value === 'number') return value !== 0
+    if (typeof value === 'string') {
+      const v = value.trim().toLowerCase()
+      if (['true', '1', 'yes', 'on'].includes(v)) return true
+      if (['false', '0', 'no', 'off', ''].includes(v)) return false
+    }
+    throw new Error('workflow field value must be boolean')
+  }
+  if (dataType === 'array') {
+    if (Array.isArray(value)) return value
+    throw new Error('workflow field value must be array')
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  throw new Error('workflow field value must be object')
+}
+
 function resolveVariables(
   value: string | object,
   variables: Record<string, any>,
-  _defaultValue: string = ''
+  _defaultValue: string = '',
+  dataType: NodeFieldDataType = 'string'
 ): any {
   const replaceVariable = (v: string): string => {
     return v.replace(/\$\{([^}]+)\}/g, (_, varPath) => {
-      const parts = varPath.split('.')
-      if (parts.length === 1) {
-        const varName = parts[0]
-        if (variables[varName] !== undefined) {
-          return typeof variables[varName] === 'object'
-            ? JSON.stringify(variables[varName])
-            : String(variables[varName])
-        }
-        return ''
-      }
-      const sourceNodeTitle = parts[0]
-      const fieldPath = parts.slice(1).join('.')
-      if (sourceNodeTitle && fieldPath && variables[sourceNodeTitle]) {
-        const resolved = getNestedValue(variables[sourceNodeTitle], fieldPath)
-        if (resolved !== undefined) {
-          return typeof resolved === 'object'
-            ? JSON.stringify(resolved)
-            : String(resolved)
-        }
-      }
-      return ''
+      const resolved = readVariable(varPath, variables)
+      return resolved === undefined ? '' : stringifyTemplateValue(resolved)
     })
   }
 
-  const toResultRaw = (input: string | object): any => {
-    if (typeof input === 'string') {
-      const match = input.match(/^@RAW\(([\s\S]*)\)$/)
-      if (match) {
-        try {
-          return JSON.parse(match[1])
-        } catch {
-          return match[1]
-        }
-      }
-      return input
-    } else if (Array.isArray(input)) {
-      return (input as any[]).map((item) => toResultRaw(item))
-    } else if (input && typeof input === 'object') {
-      const res: any = {}
-      for (const k in input as object) {
-        res[k] = toResultRaw((input as any)[k])
-      }
-      return res
-    }
-    return input
-  }
-
   const replaceVariableAll = (input: any): any => {
-    if (typeof input === 'string') return replaceVariable(input)
-    else if (Array.isArray(input))
+    if (typeof input === 'string') {
+      const exact = input.match(/^\$\{([^}]+)\}$/)
+      if (exact) {
+        const resolved = readVariable(exact[1], variables)
+        return resolved === undefined ? '' : resolved
+      }
+      return replaceVariable(input)
+    } else if (Array.isArray(input))
       return input.map((item) => replaceVariableAll(item))
     else if (input && typeof input === 'object') {
       const res: any = {}
@@ -79,7 +91,7 @@ function resolveVariables(
     return input
   }
 
-  return toResultRaw(replaceVariableAll(value))
+  return normalizeByDataType(replaceVariableAll(value), dataType)
 }
 
-export { getNestedValue, resolveVariables }
+export { getNestedValue, normalizeByDataType, resolveVariables }

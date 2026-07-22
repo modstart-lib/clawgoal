@@ -21,17 +21,17 @@ export class SqliteClawCronStore {
   ): CronRow[] {
     if (onlyEnabled) {
       return this.sql(
-        `SELECT * FROM claw_cron WHERE tenant_id = ? AND user_id = ? AND enable = 1 AND should_run = 1`
+        `SELECT * FROM claw_cron WHERE tenant_id = ? AND user_id = ? AND enable = 1 AND should_run = 1 ORDER BY id DESC`
       ).all(tenantId, userId) as CronRow[]
     }
     return this.sql(
-      'SELECT * FROM claw_cron WHERE tenant_id = ? AND user_id = ?'
+      'SELECT * FROM claw_cron WHERE tenant_id = ? AND user_id = ? ORDER BY id DESC'
     ).all(tenantId, userId) as CronRow[]
   }
 
   findAllEnabledCrons(): CronRow[] {
     return this.sql(
-      'SELECT * FROM claw_cron WHERE enable = 1 AND should_run = 1'
+      'SELECT * FROM claw_cron WHERE enable = 1 AND should_run = 1 ORDER BY id DESC'
     ).all() as CronRow[]
   }
 
@@ -41,7 +41,7 @@ export class SqliteClawCronStore {
     agentId: number
   ): CronRow[] {
     return this.sql(
-      'SELECT * FROM claw_cron WHERE tenant_id = ? AND user_id = ? AND agent_id = ?'
+      'SELECT * FROM claw_cron WHERE tenant_id = ? AND user_id = ? AND agent_id = ? ORDER BY id DESC'
     ).all(tenantId, userId, agentId) as CronRow[]
   }
 
@@ -109,7 +109,7 @@ export class SqliteClawCronStore {
       fields.push('last_run_at = $lastRunAt')
       params.lastRunAt = input.lastRunAt
     }
-    if (input.nextRunAt != null) {
+    if (input.nextRunAt !== undefined) {
       fields.push('next_run_at = $nextRunAt')
       params.nextRunAt = input.nextRunAt
     }

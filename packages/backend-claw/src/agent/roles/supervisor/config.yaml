@@ -19,9 +19,8 @@ capabilities:
   tools:
   - agent_list
   - agent_call
-  - skills_search
   - task_job_dispatch
-  - runtime_execute
+  - workspace_host_execute
   skills:
   - '*'
   mcps:

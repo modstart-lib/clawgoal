@@ -3,7 +3,7 @@
     <PageHeader :title="t('claw.project.title')" />
 
     <!-- 统计卡片 -->
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+    <div class="grid grid-cols-3 md:grid-cols-6 gap-4 mb-6">
       <div
         class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4"
       >
@@ -101,6 +101,27 @@
           </div>
         </div>
       </div>
+      <div
+        class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4"
+      >
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm text-gray-500 dark:text-gray-400 mb-1">
+              {{ t('claw.project.statsMetrics') }}
+            </div>
+            <div
+              class="text-2xl font-bold text-indigo-600 dark:text-indigo-500"
+            >
+              {{ totalMetricCount }}
+            </div>
+          </div>
+          <div
+            class="w-10 h-10 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg flex items-center justify-center"
+          >
+            <BarChart3 class="w-5 h-5 text-indigo-500" />
+          </div>
+        </div>
+      </div>
     </div>
     <ListerTop
       :loading="loading"
@@ -188,6 +209,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { testActionSet, testActionUnset } from '@/utils/test'
 import Activity from '~icons/lucide/activity'
+import BarChart3 from '~icons/lucide/bar-chart-3'
 import BookOpen from '~icons/lucide/book-open'
 import CheckCircle2 from '~icons/lucide/check-circle-2'
 import FileText from '~icons/lucide/file-text'
@@ -203,7 +225,6 @@ import ProjectAddModal from './Project/ProjectAddModal.vue'
 import ProjectCard from './Project/ProjectCard.vue'
 
 const { t } = useI18n()
-const router = useRouter()
 const projects = ref<ProjectItem[]>([])
 const loading = ref(false)
 
@@ -226,23 +247,35 @@ onMounted(() => {
   testActionSet('list.search', (kw: string) => {
     searchKeyword.value = kw
   })
+  testActionSet(
+    'project.openByTitle',
+    async (data: string | { title: string; tab?: string }) => {
+      const title = typeof data === 'string' ? data : data.title
+      const tab = typeof data === 'string' ? undefined : data.tab
+      await loadProjects()
+      const project = projects.value.find((item) => item.title === title)
+      if (!project) throw new Error(`project not found: ${title}`)
+      openProject(project, tab)
+      return project
+    }
+  )
 })
 onUnmounted(() => {
   testActionUnset('list.refresh')
   testActionUnset('list.add')
   testActionUnset('list.search')
+  testActionUnset('project.openByTitle')
 })
 
+const router = useRouter()
 const showAddModal = ref(false)
 const editingProject = ref<ProjectItem | null>(null)
 const activeFilter = ref('all')
 const searchKeyword = ref('')
 
 const openProject = (p: ProjectItem, tab?: string) => {
-  router.push({
-    path: `/claw/project/${p.id}`,
-    query: tab ? { tab } : undefined,
-  })
+  const query = tab ? { tab } : undefined
+  router.push({ path: `/claw/project/${p.id}`, query })
 }
 
 watch(showAddModal, (v) => {
@@ -315,5 +348,8 @@ const totalEventCount = computed(() =>
 )
 const totalWikiCount = computed(() =>
   projects.value.reduce((sum, p) => sum + (p.wikiCount ?? 0), 0)
+)
+const totalMetricCount = computed(() =>
+  projects.value.reduce((sum, p) => sum + (p.metricCount ?? 0), 0)
 )
 </script>

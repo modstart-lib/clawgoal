@@ -11,6 +11,7 @@ export interface FunctionCallNodeDef {
   icon?: string | any
   inputFields?: any[]
   outputFields?: any[]
+  defaultData?: Record<string, unknown>
   /** 画布节点视图的 Vue 组件（透传显示，外观与普通节点一致） */
   viewComp?: any
   /** 配置/视图的 Vue 组件 */

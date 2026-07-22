@@ -5,6 +5,7 @@
  */
 
 import { runMigrations } from '../../../../backend/src/storage/migrate.js'
+import { promises as fs } from 'fs'
 import {
   getSharedDb,
   makeSqlHelper,
@@ -20,13 +21,19 @@ import { tasks as clawTasks } from './data/clawTask.js'
 import { cronLogs, cronTasks } from './data/cron.js'
 import { mcps } from './data/mcp.js'
 import { dailyStats } from './data/model.js'
-import { runtimes } from './data/runtime.js'
+import { workspaceHosts } from './data/workspaceHost.js'
 import { objectiveActions, objectives } from './data/objective.js'
 import { metricDefs, metricItems } from './data/metric.js'
 import { notes } from './data/note.js'
 import { projects } from './data/project.js'
 import { projectTodos } from './data/projectTodo.js'
 import { wikis } from './data/wiki.js'
+import {
+  workflows,
+  WORKFLOW_DEMO_DIR,
+  WORKFLOW_DEMO_SOURCE,
+  WORKFLOW_DEMO_SRT,
+} from './data/workflow.js'
 
 /** 将 agent mock id ('agent-001') 映射为数字 id (从 2 开始，跳过 supervisor id=1) */
 function agentMockIdToNumeric(
@@ -69,7 +76,7 @@ export interface ClawSeedCounts {
   agents: number
   channels: number
   mcps: number
-  runtimes: number
+  workspaceHosts: number
   cronTasks: number
   cronLogs: number
   clawTasks: number
@@ -84,6 +91,7 @@ export interface ClawSeedCounts {
   modelLogs: number
   metric: number
   metricItems: number
+  workflows: number
 }
 
 /**
@@ -98,6 +106,19 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
   let objItemCount = 0
   let eventCount = 0
   let modelLogCount = 0
+  let workflowCount = 0
+
+  await fs.mkdir(WORKFLOW_DEMO_DIR, { recursive: true })
+  await fs.writeFile(
+    WORKFLOW_DEMO_SOURCE,
+    'hello-123\nClaw demo workflow seed file\n',
+    'utf8'
+  )
+  await fs.writeFile(
+    WORKFLOW_DEMO_SRT,
+    '1\n00:00:01,000 --> 00:00:03,000\n测试字幕内容\n\n2\n00:00:04,000 --> 00:00:06,000\n字幕第二行\n',
+    'utf8'
+  )
 
   // ── MCPs ──────────────────────────────────────────────────────────────────
   const insertMcp = prep(`
@@ -143,9 +164,9 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
   // ── Agents ───────────────────────────────────────────────────────────────
   const insertAgent = prep(`
       INSERT OR REPLACE INTO claw_agent
-        (id, created_at, updated_at, title, role_name, is_system, enable, status, description, avatar, config, project_id)
+        (id, created_at, updated_at, title, role_name, is_system, enable, status, description, avatar, config, param, project_id)
       VALUES
-        ($id, $createdAt, $createdAt, $title, $roleName, 0, 1, $status, $description, $avatar, $config, $projectId)
+        ($id, $createdAt, $createdAt, $title, $roleName, 0, 1, $status, $description, $avatar, $config, $param, $projectId)
     `)
   for (const w of agents) {
     insertAgent.run({
@@ -157,19 +178,61 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
       description: w.description ?? null,
       avatar: w.avatar ?? null,
       config: w.config ? JSON.stringify(w.config) : null,
+      param: (w as any).param ? JSON.stringify((w as any).param) : null,
       projectId: (w as any).projectId ?? null,
     })
   }
 
-  // ── Runtimes ─────────────────────────────────────────────
-  const insertRuntime = prep(`
-      INSERT OR REPLACE INTO claw_runtime
+  // ── Workflows ───────────────────────────────────────────────────────────
+  const insertWorkflow = prep(`
+      INSERT OR REPLACE INTO claw_workflow
+        (id, created_at, updated_at, tenant_id, user_id, name, title, description,
+         source, kind, readonly, callable, continuation_only, input_schema,
+         output_schema, agent_ids, enable, data)
+      VALUES
+        ($id, $createdAt, $createdAt, 1, 1, $name, $title, $description,
+         'user', 'userWorkflow', 0, 1, 0, $inputSchema,
+         '[]', $agentIds, $enable, $data)
+    `)
+  const insertWorkflowSetting = prep(`
+      INSERT OR REPLACE INTO claw_agent_workflow_setting
+        (tenant_id, user_id, agent_id, workflow_name, enable, preset_inputs, locked_inputs)
+      VALUES
+        (1, 1, $agentId, $workflowName, $enable, '{}', '[]')
+    `)
+  for (const workflow of workflows) {
+    const enable = 1
+    const workflowName = 'name' in workflow ? workflow.name : workflow.title
+    insertWorkflow.run({
+      id: workflow.id,
+      createdAt: new Date().toISOString(),
+      name: workflowName,
+      title: workflow.title,
+      description: workflow.description,
+      inputSchema: '[]',
+      agentIds: JSON.stringify(workflow.agentIds),
+      enable,
+      data: JSON.stringify(workflow.data),
+    })
+    for (const agentId of workflow.agentIds) {
+      insertWorkflowSetting.run({
+        agentId,
+        workflowName,
+        enable,
+      })
+    }
+    workflowCount++
+  }
+
+  // ── WorkspaceHosts ─────────────────────────────────────────────
+  const insertWorkspaceHost = prep(`
+      INSERT OR REPLACE INTO claw_workspace_host
         (id, created_at, updated_at, name, title, token, status, active_at)
       VALUES
         ($id, $createdAt, $updatedAt, $name, $title, $token, $status, $activeAt)
     `)
-  for (const c of runtimes) {
-    insertRuntime.run({
+  for (const c of workspaceHosts) {
+    insertWorkspaceHost.run({
       id: c.id,
       createdAt: c.created_at,
       updatedAt: c.updated_at,
@@ -569,7 +632,7 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
     agents: agents.length,
     channels: channels.length,
     mcps: mcps.length,
-    runtimes: runtimes.length,
+    workspaceHosts: workspaceHosts.length,
     cronTasks: cronCount,
     cronLogs: cronLogCount,
     clawTasks: clawTasks.length,
@@ -584,6 +647,7 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
     modelLogs: modelLogCount,
     metric: metricDefs.length,
     metricItems: metricItems.length,
+    workflows: workflowCount,
   }
 }
 

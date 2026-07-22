@@ -12,10 +12,15 @@ defineProps<{
     <div
       v-for="item in items"
       :key="item.label"
-      class="text-xs flex items-center gap-1"
+      class="text-xs flex items-center gap-1 min-w-0 leading-5"
+      :title="`${item.label}: ${item.value}`"
     >
-      <span class="text-gray-400 shrink-0">{{ item.label }}:</span>
-      <span class="text-gray-600 truncate">{{ item.value }}</span>
+      <span class="text-gray-400 shrink-0 max-w-[72px] truncate"
+        >{{ item.label }}:</span
+      >
+      <span class="text-gray-600 truncate min-w-0 flex-1">{{
+        item.value
+      }}</span>
     </div>
   </div>
 </template>

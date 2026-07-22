@@ -102,3 +102,8 @@ export const getSharedEvent = async (
   const res = await apiClient.get(`/claw/event/share/${id}_${hash}`)
   return res.data.data?.record || null
 }
+
+export const generateEventTitle = async (content: string): Promise<string> => {
+  const res = await apiClient.post('/claw/event/generateTitle', { content })
+  return res.data.data?.title || ''
+}

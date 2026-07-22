@@ -27,6 +27,23 @@ export interface AgentMessageContent {
   asks?: AgentMessageAsk[]
   /** 快捷回复建议按钮 */
   suggests?: Array<{ text: string; icon?: string }>
+  /** 工作流执行卡片数据 */
+  workflow?: {
+    name: string
+    title: string
+    status: 'running' | 'paused' | 'success' | 'failed' | 'cancelled'
+    logId?: number
+    inputs?: Record<string, unknown>
+    summary?: string
+  }
+  /** 审核卡片数据 */
+  review?: {
+    id: number
+    type: 'code' | 'document' | 'plan' | 'media'
+    title: string
+    summary: string
+    status: 'pending' | 'approved' | 'rejected' | 'cancelled'
+  }
   /** 操作视图（点击弹窗查看详情），data 为业务参数 */
   actionView?: { label: string; data?: Record<string, any> }
   /** 消息来源渠道，如 telegram / web / cron */

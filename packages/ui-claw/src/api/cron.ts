@@ -141,10 +141,18 @@ export const paginateCronHistory = async (params: {
 export interface CronLiveLog {
   isRunning: boolean
   content: string | null
+  totalLength: number
+  done: boolean
   type: 'shell' | 'agent' | null
 }
 
-export const getCronLiveLog = async (id: number): Promise<CronLiveLog> => {
-  const res = await apiClient.post('/claw/cron/log/live', { id })
+export const getCronLiveLog = async (
+  id: number,
+  startOffset = 0
+): Promise<CronLiveLog> => {
+  const res = await apiClient.post('/claw/cron/log/live', {
+    id,
+    startOffset,
+  })
   return res.data.data
 }

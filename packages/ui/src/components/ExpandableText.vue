@@ -71,7 +71,7 @@ const handleToggle = () => {
       v-model:open="dialogVisible"
       :keyboard="false"
       :footer="null"
-      width="min(600px, 90vw)"
+      width="var(--modal-width-default)"
     >
       <div
         class="whitespace-pre-wrap wrap-break-word text-sm text-gray-700 dark:text-gray-300 leading-relaxed pt-2"

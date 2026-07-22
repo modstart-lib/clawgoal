@@ -1,0 +1,274 @@
+import type pino from 'pino'
+import { config } from '../../../backend/src/config/index.js'
+import { useLocale } from '../locale/index.js'
+import { clawDb } from '../storage/store/index.js'
+import type { WorkspaceHostRow } from '../storage/store/index.js'
+import type { RunAiExecutorEvent } from '../websocket/workspaceHost.js'
+
+export const LOCAL_WORKSPACE_HOST_ID = -1
+export const LOCAL_WORKSPACE_HOST_NAME = 'local'
+export const WORKSPACE_HOST_FILE_DIRECT_MAX_BYTES = 10 * 1024 * 1024
+export const WORKSPACE_HOST_FILE_CHUNK_BYTES = 1024 * 1024
+
+export type WorkspaceHostPlatform = NodeJS.Platform | string
+
+export interface WorkspaceHostSystemInfo {
+  hostname?: string
+  platform?: WorkspaceHostPlatform
+  type?: string
+  release?: string
+  arch?: string
+}
+
+export interface SendRunAiExecutorOpts {
+  /** aiExecutor name */
+  name: string
+  prompt: string
+  cwd?: string
+  model?: string
+  sessionContinueId?: string
+  timeoutMs?: number
+  tenantId?: number
+  userId?: number
+  /** agent 专属日志记录器，用于将 ACP-STDIO 通信记录同步写入 logs/session/ */
+  agentLogger?: pino.Logger
+}
+
+export interface WorkspaceHostShellResult {
+  output?: string
+  exitCode?: number
+  error?: string
+}
+
+export interface WorkspaceHostFileWriteStartResult {
+  uploadId?: string
+  success?: boolean
+  error?: string
+}
+
+export interface WorkspaceHostFileWriteChunkResult {
+  success?: boolean
+  bytes?: number
+  error?: string
+}
+
+export interface WorkspaceHostFileWriteFinishResult {
+  success?: boolean
+  size?: number
+  sha256?: string
+  error?: string
+}
+
+export interface WorkspaceHostFileStatResult {
+  exists: boolean
+  path: string
+  type?: 'file' | 'directory' | 'other'
+  size?: number
+  mtimeMs?: number
+  error?: string
+}
+
+export interface WorkspaceHostDirEntry {
+  name: string
+  path: string
+  type: 'file' | 'directory' | 'other'
+  size: number
+  mtimeMs: number
+}
+
+export interface WorkspaceHostDirListResult {
+  path: string
+  entries?: WorkspaceHostDirEntry[]
+  truncated?: boolean
+  error?: string
+}
+
+export abstract class AbstractWorkspaceHostController {
+  /** 返回当前工作主机的 WorkspaceHostRow（含已序列化的 AI 执行器 JSON 字符串） */
+  abstract getWorkspaceHostRow(
+    tenantId: number,
+    userId: number
+  ): WorkspaceHostRow | Promise<WorkspaceHostRow>
+  /**
+   * 下发 runAiExecutor 任务。
+   * 本机工作主机：直接异步调用 runAiExecutor()，通过 workspaceHostWs.emitSessionEvent() 注入事件流。
+   * WS 工作主机：通过 socket.io 向远端 workspaceHost 发送 runAiExecutor 事件。
+   * @returns true=任务已下发，false=无法下发（工作主机不在线）
+   */
+  abstract sendExecute(
+    sessionId: string,
+    opts: SendRunAiExecutorOpts
+  ): boolean | Promise<boolean>
+  /** 请求重新同步 aiExecutor 列表 */
+  abstract requestSync(
+    tenantId: number,
+    userId: number
+  ): boolean | Promise<boolean>
+  abstract getSystemInfo(): Promise<{ info?: string; error?: string }>
+  abstract executeShell(
+    command: string,
+    cwd?: string,
+    timeoutMs?: number
+  ): Promise<WorkspaceHostShellResult>
+  /** 判断文件是否存在 */
+  abstract exists(filePath: string): Promise<boolean>
+  abstract readFile(
+    filePath: string,
+    opts?: { startLine?: number; endLine?: number; maxLimits?: number }
+  ): Promise<{ content?: string; error?: string }>
+  abstract stat(filePath: string): Promise<WorkspaceHostFileStatResult>
+  abstract listDir(
+    dirPath: string,
+    opts?: {
+      recursive?: boolean
+      maxDepth?: number
+      include?: string
+      limit?: number
+    }
+  ): Promise<WorkspaceHostDirListResult>
+  abstract writeFile(
+    filePath: string,
+    content: string,
+    append: boolean
+  ): Promise<{ error?: string }>
+  abstract writeFileStart(
+    filePath: string,
+    size: number,
+    sha256: string,
+    chunkSize: number
+  ): Promise<WorkspaceHostFileWriteStartResult>
+  abstract writeFileChunk(
+    filePath: string,
+    uploadId: string | undefined,
+    offset: number,
+    contentBase64: string,
+    bytes: number
+  ): Promise<WorkspaceHostFileWriteChunkResult>
+  abstract writeFileFinish(
+    filePath: string,
+    uploadId: string | undefined,
+    size: number,
+    sha256: string
+  ): Promise<WorkspaceHostFileWriteFinishResult>
+  abstract grep(
+    pattern: string,
+    searchPath: string,
+    opts?: { recursive?: boolean; ignoreCase?: boolean; include?: string }
+  ): Promise<{ output?: string; error?: string }>
+}
+
+export type IWorkspaceHostController = AbstractWorkspaceHostController
+
+export async function resolveWorkspaceHostController(
+  tenantId: number,
+  userId: number,
+  workspaceHostName: string
+): Promise<{
+  row: WorkspaceHostRow
+  controller: AbstractWorkspaceHostController
+  error?: string
+}> {
+  const maybeId = Number(workspaceHostName)
+  if (
+    workspaceHostName === LOCAL_WORKSPACE_HOST_NAME ||
+    maybeId === LOCAL_WORKSPACE_HOST_ID
+  ) {
+    return resolveWorkspaceHostControllerById(
+      tenantId,
+      userId,
+      LOCAL_WORKSPACE_HOST_ID
+    )
+  }
+
+  if (Number.isInteger(maybeId)) {
+    return resolveWorkspaceHostControllerById(tenantId, userId, maybeId)
+  }
+
+  const row = clawDb.findWorkspaceHostByName(
+    tenantId,
+    userId,
+    workspaceHostName
+  )
+  if (!row) {
+    const { t: tW } = useLocale(config.lang)
+    return {
+      row: undefined as never,
+      controller: undefined as never,
+      error: tW('claw.workspaceHostNameNotFound').replace(
+        '{name}',
+        workspaceHostName
+      ),
+    }
+  }
+  return resolveWorkspaceHostControllerByRow(row)
+}
+
+export async function resolveWorkspaceHostControllerById(
+  tenantId: number,
+  userId: number,
+  workspaceHostId: number
+): Promise<{
+  row: WorkspaceHostRow
+  controller: AbstractWorkspaceHostController
+  error?: string
+}> {
+  if (workspaceHostId === LOCAL_WORKSPACE_HOST_ID) {
+    const { localWorkspaceHostController } =
+      await import('./localController.js')
+    const row = await localWorkspaceHostController.getWorkspaceHostRow(
+      tenantId,
+      userId
+    )
+    return { row, controller: localWorkspaceHostController }
+  }
+
+  const row = clawDb.findWorkspaceHostById(workspaceHostId)
+  if (!row) {
+    const { t: tW } = useLocale(config.lang)
+    return {
+      row: undefined as never,
+      controller: undefined as never,
+      error: tW('claw.workspaceHostNotFound').replace(
+        '{id}',
+        String(workspaceHostId)
+      ),
+    }
+  }
+  const locale = config.lang
+  const { t: tW } = useLocale(locale)
+
+  if (row.tenant_id !== tenantId || row.user_id !== userId) {
+    return {
+      row,
+      controller: undefined as never,
+      error: tW('claw.workspaceHostAccessDenied').replace(
+        '{id}',
+        String(workspaceHostId)
+      ),
+    }
+  }
+  return resolveWorkspaceHostControllerByRow(row)
+}
+
+async function resolveWorkspaceHostControllerByRow(
+  row: WorkspaceHostRow
+): Promise<{
+  row: WorkspaceHostRow
+  controller: AbstractWorkspaceHostController
+  error?: string
+}> {
+  const { t: tW } = useLocale(config.lang)
+  if (row.status !== 'online') {
+    return {
+      row,
+      controller: undefined as never,
+      error: tW('claw.workspaceHostOffline')
+        .replace('{title}', row.title)
+        .replace('{id}', String(row.id)),
+    }
+  }
+  const { RemoteWorkspaceHostController } = await import('./wsController.js')
+  return { row, controller: new RemoteWorkspaceHostController(row.id) }
+}
+
+export type { RunAiExecutorEvent }

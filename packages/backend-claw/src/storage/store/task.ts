@@ -5,6 +5,7 @@ export type ClawTaskStatus =
   | 'ready'
   | 'asking'
   | 'running'
+  | 'completed'
   | 'success'
   | 'failed'
   | 'canceled'
@@ -21,7 +22,7 @@ export interface ClawTaskRow {
   start_at: string | null
   /** 任务结束时间 */
   end_at: string | null
-  /** draft草稿 | pending等待子任务 | ready就绪 | asking待反馈 | running正在执行 | success成功 | failed失败 */
+  /** draft草稿 | ready就绪 | running正在执行 | asking待反馈 | completed已完成 | success成功 | failed失败 | canceled已取消 */
   status: string
   /** 状态备注（错误信息等） */
   status_remark: string | null

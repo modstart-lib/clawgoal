@@ -5,7 +5,7 @@
     :open="visible"
     :title="action.title"
     :footer="null"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :get-container="getContainer"
     :mask-style="{ position: 'absolute' }"
     :wrap-style="{ position: 'absolute' }"

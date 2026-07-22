@@ -7,19 +7,20 @@ import type {
   WorkflowExecuteContext,
   WorkflowSchedule,
 } from '../../../../backend/src/workflow/type.js'
+import { modelCall } from '../../../../backend/src/model/model/index.js'
 import {
-  modelCall,
-  resolveAgentModelListByRef,
-} from '../../../../backend/src/model/model/index.js'
-import { jsonStringify } from '../../../../backend/src/utils/json.js'
+  jsonStringify,
+  safeJsonParse,
+} from '../../../../backend/src/utils/json.js'
 import { getUserLang } from '../../../../backend/src/locale/index.js'
 import { toolRegistry } from '../../tools/index.js'
-import { clawEventBus } from '../../kernel/eventBus.js'
-import { ASKS_SENTINEL, storeRawMessage } from '../../kernel/model.js'
-import { clawDb } from '../../storage/store/index.js'
+import { eventBus } from '../../event/eventBus.js'
+import { storeRawMessage } from '../../kernel/model.js'
 import { resolvePlaceholders } from '../../kernel/promptPlaceholders.js'
 import { CONTEXT_SET_PREFIX } from '../../tools/context.js'
-import type { AgentGraphSharedContext } from '../types.js'
+import { formatToolResultForModel } from '../../../../backend/src/agent/tools/index.js'
+import type { WorkflowSharedContext } from '../types.js'
+import { resolveWorkflowNodeModel } from '../../kernel/workflowModelResolver.js'
 
 /**
  * AgentModel node — calls a model slot with optional tool-call loop.
@@ -39,7 +40,7 @@ export default {
     param: NodeRunParam,
     _ctx: WorkflowExecuteContext
   ): Promise<NodeRunResult> {
-    const shared = param.sharedContext as AgentGraphSharedContext
+    const shared = param.sharedContext as WorkflowSharedContext
     const { agent, agentContext, chatId, channelId } = shared
     const state = shared.state
 
@@ -48,21 +49,24 @@ export default {
     const useTools: boolean = data.useTools !== false
     const systemPromptExtra: string | undefined = data.systemPromptExtra
 
-    const { modelRef, modelConfigs } = await resolveAgentModelListByRef(
+    const { modelRef, modelConfigs } = await resolveWorkflowNodeModel({
       agent,
-      slot
-    )
+      slot,
+      workflowModels: shared.workflowModels,
+      modelOverrides: shared.modelOverrides,
+    })
 
     const language = await getUserLang(
       Number(agent.tenantId),
       Number(agent.userId)
     )
 
-    const baseSystemPrompt =
-      agent.config.models[slot] && typeof agent.config.models[slot] === 'object'
-        ? ((agent.config.models[slot] as any).systemPrompt ?? '')
-        : ''
+    const baseSystemPrompt = modelRef.systemPrompt ?? ''
     const resolvedSystemPrompt = await resolvePlaceholders(baseSystemPrompt, {
+      agentRoleName: agent.roleName,
+      tenantId: agent.tenantId,
+      userId: agent.userId,
+      agentProjectId: agent.projectId,
       language,
       agentParam: agent.param,
       context: state.context,
@@ -75,6 +79,7 @@ export default {
       agent.config.capabilities.tools,
       agent.config.permissions
     )
+    const allowedMcps: string[] = agent.config.capabilities.mcps ?? []
     // Per-node tool restriction: if `allowTools` is set, intersect with agent-level allowed tools
     const nodeAllowTools: string[] | undefined = Array.isArray(data.allowTools)
       ? (data.allowTools as string[])
@@ -83,7 +88,9 @@ export default {
       ? allowedTools.filter((t) => nodeAllowTools.includes(t))
       : allowedTools
     const toolDefs = useTools
-      ? toolRegistry.getDefinitionsForRole(effectiveTools)
+      ? toolRegistry
+          .getDefinitionsWithMcp(effectiveTools, allowedMcps)
+          .filter((t) => !nodeAllowTools || nodeAllowTools.includes(t.name))
       : []
 
     const maxToolRounds = agent.config.model.maxToolRounds ?? 20
@@ -100,30 +107,8 @@ export default {
     // Store only NEW human messages not yet persisted to DB
     const storedCount = state.storedMessageCount ?? 0
 
-    // Route message storage: workflow-internal messages go to claw_agent_workflow_message,
-    // plain chat messages go to claw_chat_message_raw.
-    const wfId = shared.workflowId
     const storeMsg = (msg: BaseMessage) => {
-      if (wfId) {
-        const type = msg._getType()
-        const item: Record<string, unknown> = { type, content: msg.content }
-        if (type === 'ai') {
-          const ai = msg as AIMessage
-          if (ai.tool_calls?.length) item.tool_calls = ai.tool_calls
-        } else if (type === 'tool') {
-          const tool = msg as ToolMessage
-          item.tool_call_id = tool.tool_call_id
-        }
-        clawDb.insertWorkflowMessage({
-          tenantId: tid,
-          userId: uid,
-          workflowId: wfId,
-          sessionId: sid,
-          message: JSON.stringify(item),
-        })
-      } else {
-        storeRawMessage(tid, uid, sid, msg)
-      }
+      storeRawMessage(tid, uid, sid, msg)
     }
 
     for (const msg of state.messages.slice(storedCount)) {
@@ -224,9 +209,10 @@ export default {
             { tool: tc.name, args: jsonStringify(tc.args).slice(0, 300) },
             `[AgentModel node=${param.node.id}] → tool:start`
           )
-          clawEventBus.emit('tool:start', {
+          eventBus.emit('claw:tool:start', {
             agentId: agent.id,
             chatId,
+            sessionId: agentContext.sessionId,
             toolName: tc.name,
             toolCallId: tc.id,
             params: tc.args as Record<string, unknown>,
@@ -240,44 +226,49 @@ export default {
             {
               agentContext,
               toolCallId: tc.id,
-            }
+              abortSignal: shared.abortSignal,
+            },
+            allowedMcps
           )
           const durationMs = Date.now() - ts
           if (!usedTools.includes(tc.name)) usedTools.push(tc.name)
 
           // Check for asks pause — stop the workflow and yield to the user
-          if (toolResult.pause) {
-            clawEventBus.emit('tool:end', {
+          if (toolResult.control?.type === 'pause') {
+            const toolOutput = formatToolResultForModel(tc.name, toolResult)
+            eventBus.emit('claw:tool:end', {
               agentId: agent.id,
               chatId,
+              sessionId: agentContext.sessionId,
               toolName: tc.name,
               toolCallId: tc.id,
               success: true,
               durationMs,
-              result: toolResult.output,
+              result: toolOutput,
               channelId,
             })
             log.info(
               `[AgentModel node=${param.node.id}] asks pause detected — stopping workflow`
             )
-            state.lastOutput = ASKS_SENTINEL
+            state.control = { type: 'paused', reason: 'asks' }
             // Cancel the running workflow so execution stops after this node
             shared.cancelWorkflow?.()
             return {
               status: 'success',
               statusMsg: 'asks_pause',
-              runOutputs: { Text: ASKS_SENTINEL },
+              runOutputs: { Text: '' },
             }
           }
 
-          const toolOutput = toolResult.success
-            ? toolResult.output
-            : `Error: ${toolResult.error}`
+          const toolOutput = formatToolResultForModel(tc.name, toolResult)
 
           // Intercept context_set sentinel — update state.context in-memory
-          if (toolResult.success && toolOutput.startsWith(CONTEXT_SET_PREFIX)) {
+          if (
+            toolResult.success &&
+            toolResult.output.startsWith(CONTEXT_SET_PREFIX)
+          ) {
             const payload = safeJsonParse(
-              toolOutput.slice(CONTEXT_SET_PREFIX.length),
+              toolResult.output.slice(CONTEXT_SET_PREFIX.length),
               null,
               'agentModel.payload'
             ) as { key: string; value: string } | null
@@ -301,9 +292,10 @@ export default {
             }
           }
 
-          clawEventBus.emit('tool:end', {
+          eventBus.emit('claw:tool:end', {
             agentId: agent.id,
             chatId,
+            sessionId: agentContext.sessionId,
             toolName: tc.name,
             toolCallId: tc.id,
             success: toolResult.success,

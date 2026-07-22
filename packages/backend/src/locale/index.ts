@@ -120,6 +120,26 @@ export function useI18n(req: Request) {
 }
 
 /**
+ * Translate with an explicit locale (no HTTP req needed).
+ * Useful in background tasks where the locale has already been resolved via getUserLang().
+ */
+export function tFromLocale(locale: LocaleKey, key: MessageKey): string {
+  return messages[locale][key] ?? messages['en-US'][key] ?? key
+}
+
+/**
+ * Create a translator bound to a specific locale (no HTTP req needed).
+ * Usage: const { t } = useLocale(config.lang); t('authLoginSuccess')
+ */
+export function useLocale(locale: LocaleKey) {
+  return {
+    locale,
+    t: (key: MessageKey): string =>
+      messages[locale][key] ?? messages['en-US'][key] ?? key,
+  }
+}
+
+/**
  * Factory: create `t` and `useI18n` helpers bound to a custom merged messages object.
  * Sub-packages use this to avoid duplicating the same logic.
  *
@@ -135,15 +155,31 @@ export function createI18n<
 >(msgs: TMessages) {
   type MsgKey = keyof TMessages['zh-CN'] & string
   const fallback = msgs['en-US'] as Record<string, string>
+
+  /** Translate using a Request object (reads Accept-Language header). */
+  function t(req: Request, key: MsgKey): string {
+    const locale = getLocale(req)
+    return (msgs[locale] as Record<string, string>)[key] ?? fallback[key] ?? key
+  }
+
+  /** Translate with an explicit locale (no HTTP req needed). */
+  function tFromLocale(locale: LocaleKey, key: MsgKey): string {
+    return (msgs[locale] as Record<string, string>)[key] ?? fallback[key] ?? key
+  }
+
   return {
-    t(req: Request, key: MsgKey): string {
-      const locale = getLocale(req)
-      return (
-        (msgs[locale] as Record<string, string>)[key] ?? fallback[key] ?? key
-      )
-    },
+    t,
+    tFromLocale,
     useI18n(req: Request) {
       const locale = getLocale(req)
+      return {
+        locale,
+        t: (key: MsgKey): string =>
+          (msgs[locale] as Record<string, string>)[key] ?? fallback[key] ?? key,
+      }
+    },
+    /** Create a translator bound to a specific locale (no HTTP req needed). */
+    useLocale(locale: LocaleKey) {
       return {
         locale,
         t: (key: MsgKey): string =>

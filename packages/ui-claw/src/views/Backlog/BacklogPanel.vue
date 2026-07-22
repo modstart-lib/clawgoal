@@ -330,17 +330,27 @@ function openView(item: BacklogItem) {
 
 onMounted(() => {
   testActionSet('list.refresh', () => loadItems())
+  testActionSet('claw.backlog.refresh', () => loadItems())
   testActionSet('list.search', (kw: string) => {
     searchText.value = kw ?? ''
     currentPage.value = 1
     loadItems()
   })
+  testActionSet('claw.backlog.search', (kw: string) => {
+    searchText.value = kw ?? ''
+    currentPage.value = 1
+    loadItems()
+  })
   testActionSet('list.add', () => openAdd())
+  testActionSet('claw.backlog.add', () => openAdd())
 })
 
 onUnmounted(() => {
   testActionUnset('list.refresh')
+  testActionUnset('claw.backlog.refresh')
   testActionUnset('list.search')
+  testActionUnset('claw.backlog.search')
   testActionUnset('list.add')
+  testActionUnset('claw.backlog.add')
 })
 </script>

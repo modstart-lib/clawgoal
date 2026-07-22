@@ -169,6 +169,30 @@ export function crc32(str: string): number {
 }
 
 /**
+ * Generate a cryptographically secure random string.
+ * @param length - Number of output characters (default 32)
+ * @param charset - 'hex' (0-9a-f, default) or 'alphanumeric' (A-Za-z0-9)
+ */
+export function generateRandomString(
+  length = 32,
+  charset: 'hex' | 'alphanumeric' = 'hex'
+): string {
+  if (charset === 'alphanumeric') {
+    const chars =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+    const arr = new Uint32Array(length)
+    crypto.getRandomValues(arr)
+    return Array.from(arr, (v) => chars[v % chars.length]).join('')
+  }
+  const bytes = Math.ceil(length / 2)
+  const arr = new Uint8Array(bytes)
+  crypto.getRandomValues(arr)
+  return Array.from(arr, (b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, length)
+}
+
+/**
  * Set the browser tab title
  */
 export function setPageTitle(title: string): void {

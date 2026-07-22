@@ -16,11 +16,9 @@ const opt = computed(() => props.options.find((o) => o.value === props.value))
     :class="[
       opt?.class ??
         'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
-      size === 'small'
-        ? 'px-1.5 py-px rounded-full text-xs font-medium'
-        : 'px-2 py-0.5 rounded-full text-sm font-medium',
+      size === 'small' ? 'px-1.5 py-px' : 'px-2 py-0.5',
     ]"
-    class="inline-flex items-center gap-1"
+    class="inline-flex items-center gap-1 text-xs rounded-full font-medium"
   >
     <component
       :is="opt.icon"

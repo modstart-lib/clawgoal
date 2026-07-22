@@ -1,4 +1,4 @@
-import { Request, Response, Router } from 'express'
+import { Router } from 'express'
 import type { AuthRequest } from '../middlewares/auth.js'
 import { authMiddleware } from '../middlewares/auth.js'
 import { isSupervisor } from '../../utils/auth.js'
@@ -7,24 +7,8 @@ import { apiHandler } from '../../utils/api.js'
 import { error, success } from '../../utils/response.js'
 import { useI18n } from '../../locale/index.js'
 import { userDb } from '../../storage/sqlite/store/user.js'
-import { config } from '../../config/index.js'
 
 const router = Router()
-
-function requireDatabaseMode(
-  res: Response,
-  t: (key: string) => string
-): boolean {
-  if (config.auth.type !== 'database') {
-    error(
-      res,
-      ResponseCodes.PERMIT_DENIED,
-      t('featureRequiresDatabaseAuthMode')
-    )
-    return false
-  }
-  return true
-}
 
 // ── CRUD (supervisor only) —————————————————————————
 
@@ -42,7 +26,6 @@ router.post(
     const { userId, tenantId } = (req as unknown as AuthRequest).user
     const { t } = useI18n(req)
 
-    if (!requireDatabaseMode(res, t)) return
     if (!isSupervisor(userId, tenantId)) {
       return error(res, ResponseCodes.PERMIT_DENIED, t('authPermitDenied'))
     }
@@ -51,9 +34,11 @@ router.post(
     const pageSize = Number(req.body.pageSize) || 20
 
     const all = await userDb.findAll()
-    const total = all.length
+    // Filter users by the current authenticated user's tenant
+    const tenantUsers = all.filter((r) => r.tenantId === tenantId)
+    const total = tenantUsers.length
     const start = (page - 1) * pageSize
-    const records = all.slice(start, start + pageSize).map((r) => ({
+    const records = tenantUsers.slice(start, start + pageSize).map((r) => ({
       id: r.id,
       tenantId: r.tenantId,
       username: r.username,
@@ -69,11 +54,10 @@ router.post(
 
 /**
  * @Api /api/user/add
- * @Summary Create a user
+ * @Summary Create a user within the current tenant
  * @BodyParam username string
  * @BodyParam password string
  * @BodyParam isCreator? boolean
- * @BodyParam tenantId? number (default 1)
  * @ReturnDataExample {"record":{"id":2,"tenantId":1,"username":"user2","isCreator":false}}
  */
 router.post(
@@ -84,12 +68,11 @@ router.post(
       .user
     const { t } = useI18n(req)
 
-    if (!requireDatabaseMode(res, t)) return
     if (!isSupervisor(userId, authTenantId)) {
       return error(res, ResponseCodes.PERMIT_DENIED, t('authPermitDenied'))
     }
 
-    const { username, password, isCreator, tenantId } = req.body
+    const { username, password, isCreator } = req.body
     if (!username?.trim() || !password) {
       return error(
         res,
@@ -104,7 +87,7 @@ router.post(
     }
 
     const record = await userDb.insert({
-      tenantId: Number(tenantId),
+      tenantId: authTenantId,
       username: username.trim(),
       password,
       isCreator: Boolean(isCreator),
@@ -125,12 +108,11 @@ router.post(
 
 /**
  * @Api /api/user/edit
- * @Summary Update a user
+ * @Summary Update a user (tenant cannot be changed)
  * @BodyParam id number
  * @BodyParam username? string
  * @BodyParam password? string
  * @BodyParam isCreator? boolean
- * @BodyParam tenantId? number
  * @ReturnDataExample {"record":{"id":2,"tenantId":1,"username":"user2","isCreator":false}}
  */
 router.post(
@@ -141,12 +123,11 @@ router.post(
       .user
     const { t } = useI18n(req)
 
-    if (!requireDatabaseMode(res, t)) return
     if (!isSupervisor(userId, authTenantId)) {
       return error(res, ResponseCodes.PERMIT_DENIED, t('authPermitDenied'))
     }
 
-    const { id, username, password, isCreator, tenantId } = req.body
+    const { id, username, password, isCreator } = req.body
     if (!id) {
       return error(res, ResponseCodes.DEFAULT_ERROR, t('idRequired'))
     }
@@ -159,7 +140,6 @@ router.post(
     if (username !== undefined) updateData.username = username.trim()
     if (password !== undefined) updateData.password = password
     if (isCreator !== undefined) updateData.isCreator = Boolean(isCreator)
-    if (tenantId !== undefined) updateData.tenantId = Number(tenantId)
 
     if (Object.keys(updateData).length === 0) {
       return error(res, ResponseCodes.DEFAULT_ERROR, t('noFieldsToUpdate'))
@@ -198,7 +178,6 @@ router.post(
       .user
     const { t } = useI18n(req)
 
-    if (!requireDatabaseMode(res, t)) return
     if (!isSupervisor(userId, authTenantId)) {
       return error(res, ResponseCodes.PERMIT_DENIED, t('authPermitDenied'))
     }

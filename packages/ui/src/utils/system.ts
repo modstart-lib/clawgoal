@@ -9,6 +9,8 @@
  *   // 监听事件（命名格式：xxx:aaaBbb:cccDdd）
  *   systemWs.on('ops:machine:remoteStatusChanged', (data) => { ... })
  *   systemWs.off('ops:machine:remoteStatusChanged', handler)
+ *   // 支持通配符订阅
+ *   systemWs.on('ops:workflow:*', (data) => { ... })
  */
 
 import { io, type Socket } from 'socket.io-client'
@@ -20,11 +22,19 @@ type EventHandler = (data: Record<string, unknown>) => void
 
 export type WsStatus = 'connected' | 'connecting' | 'disconnected'
 
+interface WsSubscription {
+  channel: string
+  topic: string
+  params?: Record<string, unknown>
+}
+
 class SystemWebSocket {
   private socket: Socket | null = null
   private listeners = new Map<string, Set<EventHandler>>()
   private throttledHandlers = new Map<string, Map<EventHandler, EventHandler>>()
-  private _serverSessionId: string | null = null
+  private subscriptions = new Map<string, WsSubscription>()
+  private eventSubCount = new Map<string, number>()
+  private _startupTime: number | null = null
 
   readonly status = ref<WsStatus>('disconnected')
 
@@ -38,7 +48,7 @@ class SystemWebSocket {
   }
 
   connect(token: string): void {
-    if (this.socket?.connected) return
+    if (this.socket) return
 
     this.status.value = 'connecting'
     const baseUrl = window.location.origin
@@ -56,21 +66,22 @@ class SystemWebSocket {
         data: { token },
       })
       this.sendLocale()
-      // 重连后通知组件刷新数据，避免状态不一致
-      if (wasDisconnected) {
-        this._dispatch('system:reconnect', {})
-      }
+      if (wasDisconnected) this._dispatch('system:reconnect', {})
     })
 
     this.socket.on('message', (msg: { type: string; data?: any }) => {
+      if (msg?.type === 'authSuccess') {
+        this.restoreSubscriptions()
+        return
+      }
       if (msg?.type === 'event' && msg.data?.name === 'system:server_session') {
-        const sessionId = msg.data.sessionId as string
-        if (this._serverSessionId && this._serverSessionId !== sessionId) {
-          // 服务器已重启，刷新页面
-          window.location.reload()
+        const startupTime = msg.data.startupTime as number
+        if (this._startupTime && this._startupTime !== startupTime) {
+          // 服务器已重启，派发事件通知 UI 层弹窗提示用户
+          this._dispatch('system:serverRestarted', { startupTime })
           return
         }
-        this._serverSessionId = sessionId
+        this._startupTime = startupTime
         return
       }
       if (msg?.type === 'event' && msg.data?.name) {
@@ -93,15 +104,63 @@ class SystemWebSocket {
     this.socket = null
   }
 
+  subscribe(
+    channel: string,
+    params?: Record<string, unknown>,
+    topic = this.createTopic(params)
+  ): void {
+    if (!topic) return
+    const key = `${channel}:${topic}`
+    this.subscriptions.set(key, { channel, topic, params })
+    this.emitMessage('subscribe', { channel, topic, params })
+  }
+
+  subscribeEvent(event: string): void {
+    if (!event || event === 'system:reconnect') return
+    const count = this.eventSubCount.get(event) ?? 0
+    this.eventSubCount.set(event, count + 1)
+    if (count === 0) {
+      this.emitMessage('subscribe', { event })
+    }
+  }
+
+  unsubscribe(
+    channel: string,
+    params?: Record<string, unknown>,
+    topic = this.createTopic(params)
+  ): void {
+    if (!topic) return
+    const key = `${channel}:${topic}`
+    this.subscriptions.delete(key)
+    this.emitMessage('unsubscribe', { channel, topic, params })
+  }
+
+  unsubscribeEvent(event: string): void {
+    if (!event || event === 'system:reconnect') return
+    const count = this.eventSubCount.get(event) ?? 0
+    if (count <= 1) {
+      this.eventSubCount.delete(event)
+      this.emitMessage('unsubscribe', { event })
+      return
+    }
+    this.eventSubCount.set(event, count - 1)
+  }
+
   on(eventName: string, handler: EventHandler): void {
     if (!this.listeners.has(eventName)) {
       this.listeners.set(eventName, new Set())
     }
-    this.listeners.get(eventName)!.add(handler)
+    const handlers = this.listeners.get(eventName)!
+    if (handlers.has(handler)) return
+    handlers.add(handler)
+    this.subscribeEvent(eventName)
   }
 
   off(eventName: string, handler: EventHandler): void {
-    this.listeners.get(eventName)?.delete(handler)
+    const handlers = this.listeners.get(eventName)
+    if (!handlers?.delete(handler)) return
+    if (handlers.size === 0) this.listeners.delete(eventName)
+    this.unsubscribeEvent(eventName)
   }
 
   // 注册限流事件处理器，同一事件在 delay 毫秒内最多触发一次
@@ -133,15 +192,48 @@ class SystemWebSocket {
   }
 
   private _dispatch(eventName: string, data: Record<string, unknown>): void {
-    const handlers = this.listeners.get(eventName)
-    if (!handlers) return
-    for (const handler of handlers) {
-      try {
-        handler(data)
-      } catch {
-        /* ignore */
+    for (const [pattern, handlers] of this.listeners.entries()) {
+      if (!this.matchEventName(pattern, eventName)) continue
+      for (const handler of handlers) {
+        try {
+          handler(data)
+        } catch {
+          /* ignore */
+        }
       }
     }
+  }
+
+  private restoreSubscriptions(): void {
+    for (const sub of this.subscriptions.values()) {
+      this.emitMessage('subscribe', sub as unknown as Record<string, unknown>)
+    }
+    for (const event of this.eventSubCount.keys()) {
+      this.emitMessage('subscribe', { event })
+    }
+  }
+
+  private emitMessage(type: string, data: Record<string, unknown>): void {
+    if (!this.socket?.connected) return
+    this.socket?.emit('message', {
+      id: generateId(),
+      type,
+      data,
+    })
+  }
+
+  private createTopic(params?: Record<string, unknown>): string {
+    if (!params) return ''
+    if (params.logId) return `log:${Number(params.logId)}`
+    if (params.taskId) return `task:${Number(params.taskId)}`
+    if (params.sessionId) return `session:${String(params.sessionId)}`
+    return ''
+  }
+
+  private matchEventName(pattern: string, eventName: string): boolean {
+    if (pattern === eventName || pattern === '*') return true
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    return new RegExp(`^${escaped.replace(/\*/g, '.*')}$`).test(eventName)
   }
 }
 

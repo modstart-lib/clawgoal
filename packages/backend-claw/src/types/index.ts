@@ -55,6 +55,7 @@ export interface ModelRef {
   maxTokens?: number
   /** Per-slot system prompt. Overrides nothing globally — each slot is self-contained. */
   systemPrompt?: string
+  title?: string
 }
 
 /**
@@ -165,20 +166,23 @@ export interface ChatConfig {
   toolActions?: ToolAction[]
 }
 
-// ─── Agent Graph config types ────────────────────────────────────────────────
+// ─── Role workflow config types ──────────────────────────────────────────────
 
 /**
  * Condition branch in a conditional edge.
  * If `equals` matches the router output, the flow goes to `next`.
  * A branch with no `equals` acts as the default/fallback.
  */
-export interface AgentGraphEdgeBranch {
+export interface RoleWorkflowEdgeBranch {
   /** Value to match against the router node's return value */
   equals?: string
   /** Target node name to route to (use '__end__' to terminate the graph) */
   next: string
-  /** When true, this edge is a back-edge (loop). The workflow engine will reset the loop body. */
-  loop?: boolean
+}
+
+export interface AgentRouterBranch {
+  name: string
+  description?: string
 }
 
 /**
@@ -187,34 +191,32 @@ export interface AgentGraphEdgeBranch {
  * Simple edge:   `{ from: 'a', to: 'b' }`
  * Conditional:   `{ from: 'router', condition: 'routerNode', branches: [...] }`
  */
-export interface AgentGraphEdge {
+export interface RoleWorkflowEdge {
   /** Source node name */
   from: string
   /** Destination node name (for simple non-conditional edges) */
   to?: string
-  /** When true, this simple edge is a back-edge (loop). Excluded from blocking checks. */
-  loop?: boolean
   /**
    * Name of the node whose string return value is used as the routing key.
    * When set, `branches` must also be provided.
    */
   condition?: string
   /** Conditional branches evaluated against the condition node output */
-  branches?: AgentGraphEdgeBranch[]
+  branches?: RoleWorkflowEdgeBranch[]
 }
 
 /**
- * A single node in the agent graph.
+ * A single node in the role workflow.
  *
  * `type` determines execution behaviour:
  *   - `model`      — calls a model slot, optionally with tools
  *   - `tool`     — executes a named internal tool directly (no Model)
  *   - `router`   — lightweight Model call that returns a routing key string
  *   - `parallel` — fans out to multiple sub-nodes concurrently
- *   - `subgraph` — embeds another agent graph (referenced by roleName)
+ *   - `subgraph` — delegates to another role workflow (referenced by roleName)
  */
-export interface AgentGraphNode {
-  /** Unique node identifier within this graph */
+export interface RoleWorkflowNode {
+  /** Unique node identifier within this workflow */
   name: string
   /** Node execution type */
   type:
@@ -222,14 +224,22 @@ export interface AgentGraphNode {
     | 'tool'
     | 'router'
     | 'context_router'
+    | 'asks'
     | 'parallel'
     | 'subgraph'
     | 'code'
+    | 'promptText'
   /**
-   * Model slot name to use for this node (for 'model' and 'router' types).
-   * Resolved from RoleConfig.models; defaults to 'default' when absent.
+   * Model slot name to use for this node (for 'model' types).
+   * Resolved from workflow models; defaults to 'default' when absent.
    */
   modelSlot?: string
+  /** For 'router' nodes — candidate branches passed to the platform router. */
+  branches?: AgentRouterBranch[]
+  /** For 'asks' nodes — question text shown to the user. */
+  question?: string
+  /** For 'asks' nodes — selectable options. */
+  options?: Array<{ id: string; label: string }>
   /**
    * Whether this Model node may call tools.
    * Defaults to true for 'model' nodes, false for 'router' nodes.
@@ -247,7 +257,7 @@ export interface AgentGraphNode {
    */
   parallel?: string[]
   /**
-   * For 'subgraph' nodes — role name whose `agent.graph` is used as a sub-graph.
+   * For 'subgraph' nodes — role name whose workflow is delegated to.
    */
   subgraphRole?: string
   /**
@@ -280,6 +290,12 @@ export interface AgentGraphNode {
    */
   allowTools?: string[]
   /**
+   * For 'code' nodes — custom title shown on the node card in the UI,
+   * e.g. "内置逻辑实现" for built-in logic nodes.
+   * When set, displayed instead of the "未配置代码" fallback.
+   */
+  codeTitle?: string
+  /**
    * For 'code' nodes — name of the exported WorkflowFactory function in the role's
    * workflow module (e.g. 'work'). The factory receives ClawgoalAPI and returns a
    * WorkflowDefinition whose nodes map contains the actual handler functions.
@@ -302,10 +318,15 @@ export interface AgentGraphNode {
    * Defaults to 'workflow'. Resolved relative to the role's directory.
    */
   codeFile?: string
+  /**
+   * For 'promptText' nodes — the static prompt text to output.
+   * The node simply returns this text as its result when executed.
+   */
+  promptText?: string
 }
 
 /**
- * Top-level LangGraph agent graph definition embedded in a role config.
+ * Declarative role workflow definition embedded in a role config.
  *
  * The graph is a directed graph with:
  *   - `entryPoint`: name of the first node to execute
@@ -320,7 +341,11 @@ export interface AgentGraphNode {
  *     nodes:
  *       - name: router
  *         type: router
- *         modelSlot: router
+ *         branches:
+ *           - name: coder
+ *             description: write or modify code
+ *           - name: analyst
+ *             description: answer directly
  *       - name: coder
  *         type: model
  *         modelSlot: coder
@@ -341,24 +366,41 @@ export interface AgentGraphNode {
  *         to: __end__
  * ```
  */
-export interface AgentGraphDefinition {
+export interface RoleWorkflowDefinitionData {
   /** First node to execute */
   entryPoint: string
-  /** All nodes in the graph */
-  nodes: AgentGraphNode[]
+  /** All nodes in the workflow */
+  nodes: RoleWorkflowNode[]
   /** All edges (simple and conditional) */
-  edges: AgentGraphEdge[]
+  edges: RoleWorkflowEdge[]
+}
+
+export interface AgentWorkflowInputField {
+  name: string
+  title: string
+  dataType: 'string' | 'object' | 'array' | 'boolean'
+  widget: string
+  required?: boolean
+  description?: string
+  defaultValue?: unknown
+  defaultFromAgentParam?: string | string[]
+  options?: string[]
+  agentFill?: boolean
 }
 
 /**
- * A single named pipeline definition.
- * Each pipeline is an independent LangGraph that runs when the intent matches.
+ * A single named workflow definition.
+ * Each workflow is an independent workflow that runs when the intent matches.
  */
-export interface AgentPipelineDefinition {
-  /** Human-readable description of what this pipeline handles (used as intent hint) */
+export interface AgentWorkflowDefinition {
+  /** Human-readable description of what this workflow handles (used as intent hint) */
   description?: string
-  /** The LangGraph graph definition */
-  graph: AgentGraphDefinition
+  /** Workflow-scoped model slots used by model nodes. */
+  models?: ModelSlots
+  /** Start node input fields for this workflow. */
+  inputFields?: AgentWorkflowInputField[]
+  /** The declarative workflow definition loaded from role config */
+  graph: RoleWorkflowDefinitionData
 }
 
 /** Role configuration loaded from bundled YAML */
@@ -409,15 +451,8 @@ export interface RoleConfig {
   /** Chat UI configuration (toolbar actions, etc.) */
   chats?: ChatConfig
   /**
-   * Optional: model slot used for intent classification across named pipelines.
-   * Defaults to 'intent_router'. Omit when there is only one pipeline.
-   */
-  intentRouterSlot?: string
-  /**
-   * Named pipeline definitions.
-   * Each key becomes a valid routing label for the intent router.
-   * When only one pipeline is defined and `intentRouterSlot` is absent,
-   * the intent router step is skipped and that pipeline always runs.
+   * Named workflow definitions.
+   * Each key becomes a valid routing label for the platform router.
    *
    * YAML example:
    * ```yaml
@@ -430,12 +465,14 @@ export interface RoleConfig {
    *       edges: [...]
    * ```
    */
-  agents?: Record<string, AgentPipelineDefinition>
+  agents?: Record<string, AgentWorkflowDefinition>
   /**
    * 角色自定义参数字段定义。
    * 用户可在 Agent 设置页面填写，通过 {{agent.param.<name>}} 在 systemPrompt 中引用。
    */
   param?: RoleParamDef[]
+  /** Default agent workflow config (singular "agent" in YAML) */
+  agent?: AgentConfig
 }
 
 // ─── Agent (instance of a role) ────────────────────────────────────────────
@@ -475,7 +512,7 @@ export interface Agent {
    * 结构由角色 config.yaml 中的 param 字段定义，通过 {{agent.param.<name>}} 在 prompt 中引用。
    */
   param: Record<string, unknown>
-  /** 所属项目 ID（null 表示不属于任何项目，即全局 agent 或 supervisor） */
+  /** 所属项目 ID（null 仅用于 supervisor 或历史数据） */
   projectId: number | null
   createdAt: Date
   /**
@@ -608,74 +645,24 @@ export interface ConversationSession {
   updatedAt: Date
 }
 
-// ─── Tool system types ───────────────────────────────────────────────────────
-
-/** JSON Schema for a single tool parameter property (supports primitives, arrays and nested objects) */
-export interface ToolParameterProperty {
-  type: string
-  description: string
-  enum?: string[]
-  /** For type: 'array' — describes the array element schema */
-  items?:
-    | ToolParameterProperty
-    | {
-        type: string
-        description?: string
-        properties?: Record<string, ToolParameterProperty>
-        required?: string[]
-      }
-  /** For type: 'object' — nested object schema */
-  properties?: Record<string, ToolParameterProperty>
-  required?: string[]
-}
-
-/** JSON Schema for tool parameter definitions */
-export interface ToolParameterSchema {
-  type: 'object'
-  properties: Record<string, ToolParameterProperty>
-  required?: string[]
-}
-
-/** Per-action metadata enabling fine-grained `tool.action` permission control */
-export interface ToolActionDef {
-  /** One-sentence description of what this action does */
-  summary: string
-  /**
-   * Names of action-specific parameters to expose for this action.
-   * - For tools with a nested `params` object: keys within `params.properties`.
-   * - For flat-param tools (e.g. file): keys within top-level `parameters.properties`.
-   * When omitted, parameter-level filtering is skipped for this action.
-   */
-  params?: string[]
-}
-
-/** A registered tool that can be called by the Model */
-export interface ToolDefinition {
-  name: string
-  description: string
-  parameters: ToolParameterSchema
-}
-
-/** Result from executing a tool */
-export interface ToolResult {
-  success: boolean
-  output: string
-  error?: string
-  /** Optional extracted title (e.g. from web_to_markdown tool) */
-  title?: string
-  /** Structured metadata for programmatic consumption by code nodes */
-  meta?: Record<string, any>
-  /**
-   * When true, signals the caller to pause execution and wait for user input.
-   * Set by the asks tool instead of returning a magic sentinel string.
-   */
-  pause?: boolean
+export interface AgentConfig {
+  graph: {
+    entryPoint: string
+    nodes: RoleWorkflowNode[]
+    edges: RoleWorkflowEdge[]
+  }
 }
 
 export type {
   AgentContext,
+  ToolActionDef,
+  ToolControl,
+  ToolDefinition,
   ToolContext,
-} from '../../../backend/src/model/types.js'
+  ToolParameterProperty,
+  ToolParameterSchema,
+  ToolResult,
+} from '../../../backend/src/agent/tools/index.js'
 
 // ─── Skill system types ──────────────────────────────────────────────────────
 
@@ -734,7 +721,7 @@ export interface BotSystemConfig {
 }
 
 /**
- * Gateway events are now defined in kernel/eventBus.ts as typed bus events.
+ * Gateway events are now defined in the unified backend event bus.
  * Re-exported here for convenience.
  */
 export type {
@@ -747,7 +734,7 @@ export type {
   ToolEndEvent,
   ToolStartEvent,
   TypingEvent,
-} from '../kernel/eventBus.js'
+} from '../event/eventBus.js'
 
 export type {
   BaseChannelAdapter,

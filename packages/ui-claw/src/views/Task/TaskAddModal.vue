@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AiGenerating from '@/components/AiGenerating.vue'
+import MarkdownEditor from '@/components/MarkdownEditor.vue'
 import type { Task } from '@/claw/api/task'
 import {
   addTask,
@@ -7,23 +8,28 @@ import {
   batchAddTasks,
   batchGenerateTasks,
   changeTaskStatus,
+  generateEstimatedHours,
+  generateTaskTitle,
 } from '@/claw/api/task'
 import { useAgentStore } from '@/claw/stores/agent'
 import AgentSelector from '@/claw/views/Agent/AgentSelector.vue'
 import TaskSelector from '@/claw/views/Task/TaskSelector.vue'
 import { message } from 'ant-design-vue'
+import { useAutoGenerate } from '@/composables/useAutoGenerate'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { testActionSet, testActionUnset } from '@/utils/test'
+import Check from '~icons/lucide/check'
 import PenLine from '~icons/lucide/pen-line'
 import Plus from '~icons/lucide/plus'
+import AiRegenerateButton from '@/components/AiRegenerateButton.vue'
 import Sparkles from '~icons/lucide/sparkles'
 import Trash2 from '~icons/lucide/trash-2'
 import Wand2 from '~icons/lucide/wand-2'
 
 const { t } = useI18n()
 
-const props = defineProps<{
+type TaskAddModalProps = {
   open: boolean
   source?: 'task' | 'keyResult'
   keyResultId?: number
@@ -33,7 +39,12 @@ const props = defineProps<{
   parentId?: number
   parentTitle?: string
   projectId?: number
-}>()
+  agentId?: number
+  /** 复制来源任务原始数据 */
+  copyFrom?: Record<string, unknown>
+}
+
+const props = defineProps<TaskAddModalProps>()
 const emit = defineEmits<{
   'update:open': [value: boolean]
   created: [task: Task]
@@ -67,22 +78,57 @@ const form = ref({
 
 const agentStore = useAgentStore()
 
+const autoGen = useAutoGenerate({
+  sourceField: () => form.value.description,
+  titleField: () => form.value.title,
+  setTitle: (v: string) => {
+    form.value.title = v
+  },
+  generateTitle: async (desc: string) => {
+    const title = await generateTaskTitle(desc)
+    return title || ''
+  },
+  hoursField: () => form.value.estimatedHours,
+  setHours: (v: number) => {
+    form.value.estimatedHours = v
+  },
+  generateHours: async (title: string, desc: string) => {
+    const hours = await generateEstimatedHours(title, desc)
+    return hours || 0
+  },
+})
+
 watch(
   () => props.open,
   (val) => {
     if (val) {
       queueOnAdd.value = false
-      createMode.value = 'smart'
       batchGenerated.value = false
       batchList.value = []
       userPrompt.value = ''
-      form.value = {
-        title: '',
-        description: '',
-        agentId: undefined,
-        dueAt: null,
-        estimatedHours: null,
-        needs: [],
+
+      if (props.copyFrom) {
+        createMode.value = 'manual'
+        form.value = {
+          title: (props.copyFrom.title as string) || '',
+          description: (props.copyFrom.description as string) || '',
+          agentId: props.copyFrom.agentId
+            ? String(props.copyFrom.agentId)
+            : undefined,
+          dueAt: (props.copyFrom.dueAt as string) ?? null,
+          estimatedHours: (props.copyFrom.estimatedHours as number) ?? null,
+          needs: (props.copyFrom.needs as string[]) ?? [],
+        }
+      } else {
+        createMode.value = 'smart'
+        form.value = {
+          title: '',
+          description: '',
+          agentId: props.agentId ? String(props.agentId) : undefined,
+          dueAt: null,
+          estimatedHours: null,
+          needs: [],
+        }
       }
     }
   }
@@ -94,14 +140,48 @@ onMounted(() => {
     form.value.title = title
     createMode.value = 'manual'
   })
+  testActionSet('claw.task.modal.fillTitle', (title: string) => {
+    form.value.title = title
+    createMode.value = 'manual'
+  })
+  testActionSet(
+    'claw.task.modal.fill',
+    async (data?: {
+      title?: string
+      description?: string
+      agentTitle?: string
+      queueOnAdd?: boolean
+    }) => {
+      createMode.value = 'manual'
+      form.value.title = data?.title || `测试任务_${Date.now()}`
+      form.value.description = data?.description || ''
+      queueOnAdd.value = data?.queueOnAdd === true
+      if (data?.agentTitle) {
+        await agentStore.load()
+        const agent = agentStore.agents.value.find(
+          (item) =>
+            item.title === data.agentTitle ||
+            item.config.name === data.agentTitle
+        )
+        if (!agent) throw new Error(`agent not found: ${data.agentTitle}`)
+        form.value.agentId = String(agent.id)
+      }
+    }
+  )
   testActionSet('modal.submit', () => handleOk())
+  testActionSet('claw.task.modal.submit', () => handleOk())
   testActionSet('modal.close', () => emit('update:open', false))
+  testActionSet('claw.task.modal.close', () => emit('update:open', false))
 })
 
 onUnmounted(() => {
   testActionUnset('modal.fillTitle')
+  testActionUnset('claw.task.modal.fillTitle')
+  testActionUnset('claw.task.modal.fill')
   testActionUnset('modal.submit')
+  testActionUnset('claw.task.modal.submit')
   testActionUnset('modal.close')
+  testActionUnset('claw.task.modal.close')
 })
 
 async function handleBatchGenerate() {
@@ -186,12 +266,19 @@ async function handleBatchSave() {
 }
 
 const handleOk = async () => {
-  if (!form.value.title.trim()) {
+  if (!form.value.title.trim() && !form.value.description.trim()) {
     message.warning(t('claw.task.titleRequired'))
     return
   }
   submitting.value = true
   try {
+    await autoGen.generateBeforeSubmit()
+
+    if (!form.value.title.trim()) {
+      message.warning(t('claw.task.titleRequired'))
+      return
+    }
+
     let task: Task
     if (props.source === 'keyResult') {
       task = await addTaskToKeyResult({
@@ -221,8 +308,10 @@ const handleOk = async () => {
     message.success(t('claw.task.addSuccess'))
     emit('created', task)
     emit('update:open', false)
+    return task
   } catch (e: any) {
     message.error(e.message || t('claw.task.addFailed'))
+    return undefined
   } finally {
     submitting.value = false
   }
@@ -231,11 +320,18 @@ const handleOk = async () => {
 
 <template>
   <a-modal
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :keyboard="false"
     :mask-closable="false"
     :open="open"
-    :title="parentId ? t('claw.task.addSubtask') : t('claw.task.addTask')"
+    :title="
+      copyFrom
+        ? t('claw.task.copyTask')
+        : parentId
+          ? t('claw.task.addSubtask')
+          : t('claw.task.addTask')
+    "
     :footer="null"
     @cancel="emit('update:open', false)"
   >
@@ -394,20 +490,30 @@ const handleOk = async () => {
           </span>
         </template>
         <a-form layout="vertical" class="mt-2">
-          <a-form-item :label="$t('claw.task.title')" required>
-            <a-input
-              v-model:value="form.title"
-              :placeholder="$t('claw.task.addTitlePlaceholder')"
-              :maxlength="200"
+          <a-form-item :label="t('claw.task.descLabel')" required>
+            <MarkdownEditor
+              v-model="form.description"
+              :placeholder="$t('claw.task.addDescPlaceholder')"
             />
           </a-form-item>
-          <a-form-item :label="t('claw.task.descLabel')">
-            <a-textarea
-              v-model:value="form.description"
-              :placeholder="$t('claw.task.addDescPlaceholder')"
-              :rows="4"
-              :maxlength="2000"
-            />
+          <a-form-item :label="$t('claw.task.titleLabel')">
+            <div class="flex items-center gap-2">
+              <a-input
+                v-model:value="form.title"
+                :placeholder="
+                  autoGen.generatingTitle.value
+                    ? $t('claw.task.addTitlePlaceholderGenerating')
+                    : $t('claw.task.addTitlePlaceholder')
+                "
+                :maxlength="200"
+                class="flex-1"
+                @focus="autoGen.handleTitleFocus"
+              />
+              <AiRegenerateButton
+                :loading="autoGen.generatingTitle.value"
+                @click="autoGen.regenerateTitle()"
+              />
+            </div>
           </a-form-item>
           <a-form-item :label="t('claw.task.agentLabel')">
             <AgentSelector
@@ -427,13 +533,19 @@ const handleOk = async () => {
               />
             </a-form-item>
             <a-form-item :label="t('claw.task.estimatedHoursLabel')">
-              <a-input-number
-                v-model:value="form.estimatedHours"
-                class="!w-full"
-                :min="0.5"
-                :step="0.5"
-                :placeholder="t('claw.task.estimatedHoursPlaceholder')"
-              />
+              <div class="flex items-center gap-2">
+                <a-input-number
+                  v-model:value="form.estimatedHours"
+                  class="!flex-1"
+                  :min="0.5"
+                  :step="0.5"
+                  :placeholder="t('claw.task.estimatedHoursPlaceholder')"
+                />
+                <AiRegenerateButton
+                  :loading="autoGen.calculatingHours.value"
+                  @click="autoGen.regenerateHours()"
+                />
+              </div>
             </a-form-item>
           </div>
           <a-form-item
@@ -442,7 +554,7 @@ const handleOk = async () => {
           >
             <TaskSelector v-model="form.needs" :parent-id="parentId" />
           </a-form-item>
-          <a-form-item>
+          <a-form-item v-if="form.agentId">
             <a-checkbox v-model:checked="queueOnAdd">{{
               t('claw.task.queueOnAdd')
             }}</a-checkbox>
@@ -452,10 +564,18 @@ const handleOk = async () => {
           </a-form-item>
           <div class="flex justify-end -mt-2">
             <a-button type="primary" :loading="submitting" @click="handleOk">
-              <div class="inline-flex items-center gap-1">
-                <Plus class="w-4 h-4" aria-hidden="true" />
-                {{ $t('common.confirm') }}
-              </div>
+              <template v-if="autoGen.generatingTitle.value">
+                {{ $t('claw.task.generatingTitle') }}
+              </template>
+              <template v-else-if="autoGen.calculatingHours.value">
+                {{ $t('claw.task.calculatingEstimatedHours') }}
+              </template>
+              <template v-else>
+                <div class="inline-flex items-center gap-1">
+                  <Check class="w-4 h-4" aria-hidden="true" />
+                  {{ $t('common.confirm') }}
+                </div>
+              </template>
             </a-button>
           </div>
         </a-form>

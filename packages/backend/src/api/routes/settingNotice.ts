@@ -1,6 +1,5 @@
 import { Router } from 'express'
 import { AppConfig } from '../../config.js'
-import { config } from '../../config/index.js'
 import { useI18n } from '../../locale/index.js'
 import { noticeDb } from '../../storage/store/notice.js'
 import { apiHandler } from '../../utils/api.js'
@@ -11,6 +10,7 @@ import {
   type ProxyInfo,
 } from '../../utils/notice.js'
 import { error, success } from '../../utils/response.js'
+import { buildProxyUrl, getCurrentProxySetting } from '../../utils/setting.js'
 import {
   authMiddleware,
   AuthRequest,
@@ -342,11 +342,10 @@ async function pollTelegramForChatId(
   // 解析代理
   let proxy: ProxyInfo | undefined = undefined
   if (proxyName) {
-    const proxyEntry = (config as any).proxy?.find(
-      (x: any) => x.name === proxyName
+    const proxyEntry = getCurrentProxySetting().find(
+      (x) => x.name === proxyName
     )
     if (proxyEntry) {
-      const { buildProxyUrl } = await import('../../config/index.js')
       const proxyUrl = buildProxyUrl(proxyEntry)
       if (proxyUrl) {
         proxy = { url: proxyUrl, type: proxyEntry.type }

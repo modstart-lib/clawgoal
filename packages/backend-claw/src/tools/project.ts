@@ -277,7 +277,7 @@ async function projectBatchDelete(args: {
         const deleted = clawDb.deleteProject(Number(id))
         if (deleted) {
           getEmbeddingProvider()
-            .deleteAll('Wiki', String(id))
+            .deleteAll('Wiki' as any, String(id))
             .catch(() => {})
           results.push(`  - [id:${id}] "${p.title}" 已删除`)
         } else {

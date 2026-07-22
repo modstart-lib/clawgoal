@@ -8,7 +8,7 @@
  */
 
 import { z } from 'zod'
-import { getModelConfigList } from '../../config/index.js'
+import { getModelConfigList } from '../../utils/setting.js'
 import { modelCall } from '../../model/model/index.js'
 import { COMMON_INTENT_PATTERNS } from '../routing.js'
 

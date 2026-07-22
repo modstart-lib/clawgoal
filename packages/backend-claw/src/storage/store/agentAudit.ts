@@ -9,6 +9,20 @@ export interface AgentAuditDiffContent {
   summary: string
   /** 产生此 diff 的开发分支名，合并时使用 */
   devBranch?: string
+  /** Programer audit type marker */
+  type?: 'programer'
+  /** Workflow log ID that created this audit */
+  workflowLogId?: number
+  /** Per-repo review references (baseCommit, headCommit, lastReviewDiff) */
+  reviewRefs?: Array<{
+    repo: string
+    mainBranch: string
+    devBranch: string
+    baseCommit: string
+    headCommit: string
+    conflictBaseCommit?: string
+    lastReviewDiff: string
+  }>
   review?: {
     comments: Array<{ file: string; text: string }>
     rejectMessage: string

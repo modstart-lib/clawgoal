@@ -26,6 +26,14 @@ import {
   resolveModelConfigListByParamName,
 } from '../../../../backend/src/model/model/index.js'
 import { paramDb } from '../../../../backend/src/storage/store/userParam.js'
+import {
+  PROMPT_OBJECTIVE_TITLE,
+  PROMPT_KEYRESULT_TITLE,
+  promptI18n,
+  promptKeyResultGenerate,
+  promptKeyResultBatchGenerate,
+  promptObjectiveGenerate,
+} from '../prompts.js'
 import { apiHandler } from '../../../../backend/src/utils/api'
 import { error, success } from '../../../../backend/src/utils/response'
 import { getLocale, useI18n } from '../../locale/index.js'
@@ -448,6 +456,7 @@ router.post(
     const { objectiveId } = req.body
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
+    const { t } = useI18n(req)
 
     if (!objectiveId)
       return error(
@@ -493,14 +502,7 @@ router.post(
             .join('\n')
         : '  (none)'
 
-    const systemPrompt = `You are a professional OKR planning assistant. Based on the provided objective and context, generate one specific and measurable Key Result.
-The key result should be concrete, time-bound, and directly contribute to achieving the objective.
-${langInstruction}
-Respond with a JSON object containing these fields:
-- title: key result title (concise, measurable, e.g. "完成50篇SEO文章")
-- detail: key result details (background, completion criteria, expected outcome, max 150 words)
-- dueAt: due date in YYYY-MM-DD format
-- estimatedHours: estimated hours as a number (e.g. 40)`
+    const systemPrompt = promptKeyResultGenerate(langInstruction)
 
     const userPrompt = `Objective: ${objective.title}
 ${objective.description ? `Objective Description: ${objective.description}` : ''}
@@ -605,14 +607,7 @@ router.post(
             .join('\n')
         : '  (none)'
 
-    const systemPrompt = `You are a professional OKR planning assistant. Based on the provided objective and context, generate 3 to 5 specific and measurable Key Results.
-Each key result should be concrete, time-bound, and directly contribute to achieving the objective. Avoid duplicating existing key results.
-${langInstruction}
-Respond with a JSON object containing a "keyResults" array, each item with:
-- title: key result title (concise, measurable)
-- detail: key result details (background, completion criteria, expected outcome, max 150 words)
-- dueAt: due date in YYYY-MM-DD format
-- estimatedHours: estimated hours as a number`
+    const systemPrompt = promptKeyResultBatchGenerate(langInstruction)
 
     const userPromptText = `Objective: ${objective.title}
 ${objective.description ? `Objective Description: ${objective.description}` : ''}
@@ -779,6 +774,7 @@ router.post(
     const { goal, style } = req.body
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
+    const { t } = useI18n(req)
     if (goal !== undefined)
       await paramDb.setParam(
         tenantId,
@@ -794,6 +790,100 @@ router.post(
         String(style)
       )
     return success(res, null, t('claw.objectiveSettingSaved'))
+  })
+)
+
+/**
+ * @Api /api/claw/objective/generateTitle
+ * @Summary Generate a concise title from description using AI
+ * @BodyParam description string Objective description text
+ * @ReturnDataExample {"title":"Generated Title"}
+ */
+router.post(
+  '/claw/objective/generateTitle',
+  apiHandler(async (req, res) => {
+    const { description } = req.body
+    const authReq = req as unknown as AuthRequest
+    const userId = authReq.user.userId
+    const tenantId = authReq.user.tenantId
+    const { locale } = useI18n(req)
+
+    const desc = String(description ?? '').trim()
+    if (!desc) {
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'Description is required')
+    }
+
+    const modelConfigList = await resolveModelConfigListByParamName(
+      paramDb,
+      tenantId,
+      userId,
+      'ObjectiveTitleModel'
+    )
+
+    const systemPrompt = promptI18n(PROMPT_OBJECTIVE_TITLE, locale)
+
+    const result = await modelCall({
+      tenantId,
+      userId,
+      biz: 'ObjectiveTitleGenerate',
+      bizId: '0',
+      modelConfigList,
+      systemPrompt,
+      userPrompt: desc.slice(0, 500),
+      temperature: 0.3,
+      maxRetry: 1,
+    })
+
+    const title =
+      result.type === 'text' ? result.content.trim().slice(0, 50) : ''
+    return success(res, { title })
+  })
+)
+
+/**
+ * @Api /api/claw/objective/keyResult/generateTitle
+ * @Summary Generate a concise key result title from detail using AI
+ * @BodyParam detail string Key result detail/description text
+ * @ReturnDataExample {"title":"Generated Title"}
+ */
+router.post(
+  '/claw/objective/keyResult/generateTitle',
+  apiHandler(async (req, res) => {
+    const { detail } = req.body
+    const authReq = req as unknown as AuthRequest
+    const userId = authReq.user.userId
+    const tenantId = authReq.user.tenantId
+    const { locale } = useI18n(req)
+
+    const desc = String(detail ?? '').trim()
+    if (!desc) {
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'Description is required')
+    }
+
+    const modelConfigList = await resolveModelConfigListByParamName(
+      paramDb,
+      tenantId,
+      userId,
+      'KeyResultTitleModel'
+    )
+
+    const systemPrompt = promptI18n(PROMPT_KEYRESULT_TITLE, locale)
+
+    const result = await modelCall({
+      tenantId,
+      userId,
+      biz: 'KeyResultTitleGenerate',
+      bizId: '0',
+      modelConfigList,
+      systemPrompt,
+      userPrompt: desc.slice(0, 500),
+      temperature: 0.3,
+      maxRetry: 1,
+    })
+
+    const title =
+      result.type === 'text' ? result.content.trim().slice(0, 50) : ''
+    return success(res, { title })
   })
 )
 
@@ -842,15 +932,7 @@ router.post(
     // 使用 getProjectSummary 生成英文项目摘要
     const projectContext = projectId ? getProjectSummary(Number(projectId)) : ''
 
-    const systemPrompt = `You are a professional goal-planning assistant. Based on the provided project information, generate one meaningful and actionable Objective for the user.
-The objective should be clear, specific, measurable, and aligned with the current stage of the projects.
-${langInstruction}
-Respond with a JSON object containing these fields:
-- title: objective title (concise, action-oriented)
-- description: objective description (max 100 words)
-- icon: a lucide icon name (e.g. Target, TrendingUp, Users, Zap, Star, Rocket, Lightbulb)
-- status: objective status, usually "active"
-- dueAt: due date in YYYY-MM-DD format, typically 3–6 months from now`
+    const systemPrompt = promptObjectiveGenerate(langInstruction)
 
     const userPrompt = `Please generate a suitable objective based on the following project information:
 

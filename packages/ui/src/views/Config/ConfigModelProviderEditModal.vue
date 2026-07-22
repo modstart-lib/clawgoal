@@ -7,7 +7,8 @@
     :ok-text="$t('common.save')"
     :cancel-text="$t('common.cancel')"
     :confirm-loading="submitting"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     destroy-on-close
     @ok="handleOk"
     @cancel="emit('update:open', false)"
@@ -320,27 +321,6 @@
                 >{{ m.name }}</span
               >
               <div class="flex flex-wrap items-center gap-x-3 gap-y-1 flex-1">
-                <!-- imageInputs -->
-                <div class="flex items-center gap-1">
-                  <span class="text-xs text-gray-400 shrink-0">{{
-                    $t('config.modelImageInputs')
-                  }}</span>
-                  <a-select
-                    :value="m.imageInputs"
-                    mode="multiple"
-                    size="small"
-                    style="width: 12rem"
-                    allow-clear
-                    :placeholder="$t('config.modelImageInputsPlaceholder')"
-                    @change="
-                      (v: string[]) =>
-                        (m.imageInputs = v && v.length ? v : undefined)
-                    "
-                  >
-                    <a-select-option value="url">url</a-select-option>
-                    <a-select-option value="base64">base64</a-select-option>
-                  </a-select>
-                </div>
                 <!-- temperature -->
                 <div class="flex items-center gap-1">
                   <span class="text-xs text-gray-400 shrink-0"

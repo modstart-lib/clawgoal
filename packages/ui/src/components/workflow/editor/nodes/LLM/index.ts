@@ -10,9 +10,19 @@ export default {
   description: i18n.global.t('workflowNode.llmDesc'),
   component: ViewComponent,
   configComponent: ConfigComponent,
-  inputFields: [{ name: 'Prompt', type: 'textarea' as const }],
+  inputFields: [
+    {
+      name: 'Prompt',
+      dataType: 'string' as const,
+      widget: 'textarea' as const,
+    },
+  ],
   outputFields: [
-    { name: 'Text', type: 'text' as const },
-    { name: 'Json', type: 'json' as const },
+    { name: 'Text', dataType: 'string' as const, widget: 'textarea' as const },
+    {
+      name: 'Json',
+      dataType: 'object' as const,
+      widget: 'jsonEditor' as const,
+    },
   ],
 } satisfies WorkflowNodeDef

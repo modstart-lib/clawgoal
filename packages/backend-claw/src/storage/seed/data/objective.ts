@@ -39,7 +39,7 @@ export const objectiveActions = [
     { id: 2,  objectiveId: 1, title: '打造 3 篇 10 万+ 爆款文章',                detail: '',                                         status: 'done',       createdAt: daysAgo(18) },
     { id: 3,  objectiveId: 1, title: '完成外链建设',                              detail: '目标 50 条高质量 Backlink',                status: 'running',    createdAt: daysAgo(15) },
     { id: 4,  objectiveId: 1, title: '接入 Medium + Dev.to 英文渠道',             detail: '',                                         status: 'done',       createdAt: daysAgo(14) },
-    { id: 5,  objectiveId: 1, title: '搭建全自动化发布流水线',                    detail: '',                                         status: 'running',    createdAt: daysAgo(10) },
+    { id: 5,  objectiveId: 1, title: '搭建全自动化发布工作流',                    detail: '',                                         status: 'running',    createdAt: daysAgo(10) },
     { id: 6,  objectiveId: 1, title: '完成关键词矩阵规划',                        detail: '覆盖 200+ 长尾词，按竞争度分级',           status: 'done',       createdAt: daysAgo(19) },
     { id: 7,  objectiveId: 1, title: '接入 Google Search Console 监控',           detail: '',                                         status: 'done',       createdAt: daysAgo(17) },
     { id: 8,  objectiveId: 1, title: '优化首批文章的内链结构',                    detail: '目标每篇文章 3 条以上内链',                status: 'running',    createdAt: daysAgo(8)  },

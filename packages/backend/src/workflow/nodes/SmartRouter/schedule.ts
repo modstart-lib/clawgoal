@@ -6,15 +6,25 @@ import {
   WorkflowNode,
   WorkflowSchedule,
 } from '../../type.js'
-import { resolveVariables } from '../../variable.js'
 import { modelCall } from '../../../model/model/index.js'
-import { getModelConfigList } from '../../../config/index.js'
+import { getModelConfigList } from '../../../utils/setting.js'
 import { wt, wtl } from '../../i18n.js'
 
 interface SmartRouterBranch {
   id: string
   name: string
   description: string
+}
+
+function normalizeBranches(value: unknown): SmartRouterBranch[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map((item) => ({
+      id: String(item?.id ?? '').trim(),
+      name: String(item?.name ?? '').trim(),
+      description: String(item?.description ?? '').trim(),
+    }))
+    .filter((item) => item.id && item.name)
 }
 
 export default {
@@ -31,7 +41,7 @@ export default {
     }
 
     const data = param.node.properties.data || {}
-    const branches: SmartRouterBranch[] = data.branches || []
+    const branches: SmartRouterBranch[] = normalizeBranches(data.branches)
     const nameRef: string = data.model || ''
     const resolvedRef =
       !nameRef || nameRef === 'default' || !nameRef.includes('|')
@@ -43,14 +53,23 @@ export default {
       return result
     }
 
-    const inputField = param.node.properties.inputFields?.find(
-      (f: any) => f.name === 'Input'
-    )
-    const rawInput = inputField?.value || ''
-    const input = resolveVariables(rawInput, param.variables, rawInput)
+    const rawInput = param.runInputs['Input'] ?? ''
+    const input = String(rawInput)
 
     if (!input) {
       result.statusMsg = wt(ctx, 'WfInputEmpty')
+      return result
+    }
+
+    if (data.routeTo) {
+      const routeTo = String(data.routeTo)
+      const matched = branches.find(
+        (b) => b.id === routeTo || b.name === routeTo
+      )
+      result.runData!['Next'] = matched ? matched.id : 'default'
+      result.runOutputs['Branch'] = matched ? matched.name : 'default'
+      result.status = 'success'
+      result.statusMsg = `${wt(ctx, 'WfSmartRouterRoutedTo')}: ${matched ? matched.name : wt(ctx, 'WfSmartRouterDefault')}`
       return result
     }
 
@@ -87,12 +106,14 @@ export default {
       }
 
       const content = ret.type === 'text' ? ret.content.trim() : ''
-      const matched = branches.find(
-        (b) => b.name === content || content.includes(b.name)
-      )
+      const normalizedContent = content.toLowerCase()
+      const matched = branches.find((b) => {
+        const name = b.name.toLowerCase()
+        return normalizedContent === name || normalizedContent.includes(name)
+      })
 
       result.runData!['Next'] = matched ? matched.id : 'default'
-      result.runOutputs['branch'] = matched ? matched.name : 'default'
+      result.runOutputs['Branch'] = matched ? matched.name : 'default'
       result.status = 'success'
       result.statusMsg = `${wt(ctx, 'WfSmartRouterRoutedTo')}: ${matched ? matched.name : wt(ctx, 'WfSmartRouterDefault')}`
     } catch (err) {
@@ -105,7 +126,15 @@ export default {
   async check(node: WorkflowNode, lang?: 'zh-CN' | 'en-US') {
     const data = node.properties.data || {}
     if (!data.model) throw new Error(wtl(lang, 'WfModelNotConfiguredCheck'))
-    if (!data.branches || data.branches.length === 0)
+    const branches = normalizeBranches(data.branches)
+    if (branches.length === 0)
       throw new Error(wtl(lang, 'WfBranchNotConfiguredCheck'))
+    const ids = new Set<string>()
+    for (const branch of branches) {
+      if (ids.has(branch.id)) {
+        throw new Error(wtl(lang, 'wfBranchIdDuplicated', branch.id))
+      }
+      ids.add(branch.id)
+    }
   },
 } satisfies WorkflowSchedule

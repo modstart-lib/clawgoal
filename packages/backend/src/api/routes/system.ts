@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { config } from '../../config/index.js'
 import { AppConfig } from '../../config.js'
+import { isDevelopment } from '../../config/env.js'
 import { apiHandler } from '../../utils/api.js'
 import { success, error } from '../../utils/response.js'
 import { getUserAgent } from '../../utils/utils.js'
@@ -68,7 +69,7 @@ function getCpuUsage(): number {
 /**
  * @Api /api/system/stats
  * @Summary Get stats system
- * @ReturnDataExample {"cpu":{"usage":12.5,"count":8,"model":"Intel..."},"memory":{"total":17179869184,"used":8589934592,"free":8589934592,"usagePercent":50.0},"connections":{"manage":2,"extension":0,"connector":0,"agent":1},"disk":{"total":512000000000,"used":256000000000,"free":256000000000,"usagePercent":50.0},"uptime":3600}
+ * @ReturnDataExample {"cpu":{"usage":12.5,"count":8,"model":"Intel..."},"memory":{"total":17179869184,"used":8589934592,"free":8589934592,"usagePercent":50.0},"connections":{"manage":2,"connector":0,"agent":1},"disk":{"total":512000000000,"used":256000000000,"free":256000000000,"usagePercent":50.0},"uptime":3600}
  */
 router.post(
   '/system/stats',
@@ -110,7 +111,6 @@ router.post(
       },
       connections: {
         manage: wsStats.totalConnections ?? 0,
-        extension: wsStats.botConnections ?? 0,
         connector: wsStats.connectorConnections ?? 0,
         agent: wsStats.agentConnections ?? 0,
       },
@@ -204,33 +204,25 @@ router.post(
     const actualStart = new Date(startMs)
     const actualEnd = new Date(endMs)
 
-    const pad = (n: number) => String(n).padStart(2, '0')
-    const toDateStr = (d: Date) =>
-      `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`
-
     // 收集时间范围内所有日志文件
+    // 日志现为纯大小滚动，文件名不含日期，统一通过每行 JSON 的 time 字段过滤
     const logLines: string[] = []
     try {
-      const files = fs.readdirSync(logDir).filter((f) => f.endsWith('.log'))
-      const startDateStr = toDateStr(actualStart)
-      const endDateStr = toDateStr(actualEnd)
+      const files = fs
+        .readdirSync(logDir)
+        .filter((f) => f.endsWith('.log') && !f.endsWith('.gz'))
 
       for (const file of files.sort()) {
-        // 文件名格式：<name>-YYYYMMDD.log，提取日期部分
-        const match = file.match(/-(\d{8})\.log$/)
-        if (!match) continue
-        const fileDateStr = match[1]
-        if (fileDateStr < startDateStr || fileDateStr > endDateStr) continue
-
         const filePath = path.join(logDir, file)
         try {
           const content = fs.readFileSync(filePath, 'utf-8')
           const lines = content.split('\n').filter((l) => l.trim())
           for (const line of lines) {
-            // 尝试解析时间戳过滤
             try {
-              const parsed = safeJsonParse(line, null, 'system.logLine')
-              const lineTime = parsed.time ? new Date(parsed.time).getTime() : 0
+              const parsed = safeJsonParse<any>(line, null, 'system.logLine')
+              const lineTime = parsed?.time
+                ? new Date(parsed.time).getTime()
+                : 0
               if (lineTime && (lineTime < startMs || lineTime > endMs)) continue
             } catch {
               // 非 JSON 行直接保留
@@ -269,6 +261,19 @@ router.post(
     const { currentVersion } = req.body as {
       currentVersion?: string
     }
+    const version = currentVersion || AppConfig.version
+
+    if (isDevelopment()) {
+      return success(res, {
+        hasNew: false,
+        latestVersion: '',
+        summary: '',
+        feature: '',
+        releaseDate: '',
+        downloadUrl: AppConfig.website,
+        currentVersion: version,
+      })
+    }
 
     try {
       const versionCheckUrl = AppConfig.versionCheckUrl
@@ -290,7 +295,7 @@ router.post(
         },
         body: JSON.stringify({
           uuid,
-          version: currentVersion || AppConfig.version,
+          version,
           platform,
         }),
       })
@@ -310,7 +315,7 @@ router.post(
         feature,
         releaseDate,
         downloadUrl,
-        currentVersion: currentVersion || AppConfig.version,
+        currentVersion: version,
       })
     } catch (e: any) {
       return error(res, -1, `Version check failed: ${e.message}`)

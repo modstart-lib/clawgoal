@@ -1,0 +1,640 @@
+/**
+ * ACP Stdio 执行器
+ *
+ * 包含两层：
+ *   1. AcpStdioConnector — 底层 stdio 管道协议实现
+ *   2. AcpStdioExecutor  — 上层执行器封装
+ *
+ * 流程：connect() → newSession() → sendPrompt() → disconnect()
+ */
+
+import { spawn, type ChildProcess } from 'child_process'
+import { promises as fs } from 'fs'
+import path from 'path'
+import { Readable, Writable } from 'stream'
+import type pino from 'pino'
+import { config } from '../../../../../backend/src/config/index.js'
+import {
+  ClientSideConnection,
+  ndJsonStream,
+  PROTOCOL_VERSION,
+  type SessionNotification,
+  type RequestPermissionRequest,
+  type RequestPermissionResponse,
+  type ReadTextFileRequest,
+  type ReadTextFileResponse,
+  type WriteTextFileRequest,
+  type WriteTextFileResponse,
+  type CreateTerminalRequest,
+  type CreateTerminalResponse,
+  type TerminalOutputRequest,
+  type TerminalOutputResponse,
+  type WaitForTerminalExitRequest,
+  type WaitForTerminalExitResponse,
+  type KillTerminalRequest,
+  type KillTerminalResponse,
+  type ReleaseTerminalRequest,
+  type ReleaseTerminalResponse,
+  TerminalHandle,
+} from '@agentclientprotocol/sdk'
+import { createNamedLogger } from '../../../../../backend/src/utils/logger.js'
+import { AbstractWorkspaceHostExecutor } from '../executor.js'
+import { commandExists, detectLevel } from '../utils.js'
+import type { AcpJsonRpcPacket, RunExecutorOptions } from '../types.js'
+
+const logger = createNamedLogger('connect')
+
+// ─── ACP Stdio 后端配置 ───────────────────────────────────────────────────────
+
+export interface AcpBackendDef {
+  name: string
+  title: string
+  detectCmd: string
+  acpCmd: string
+  acpArgs: string[]
+}
+
+// ─── ACP Stdio 协议层 ─────────────────────────────────────────────────────────
+
+/** 剥离 ANSI/VT 转义序列 */
+function stripAnsi(str: string): string {
+  return str.replace(
+    // eslint-disable-next-line no-control-regex
+    /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g,
+    ''
+  )
+}
+
+function normalizeJsonRpcLogMessage(message: unknown): {
+  message: unknown
+  truncated?: boolean
+} {
+  return { message }
+}
+
+export type AcpUpdateCallback = (text: string) => void
+
+export interface AcpStageEvent {
+  type: 'start' | 'end'
+  kind?: 'read' | 'edit' | 'run' | string
+  title: string
+  path?: string
+  command?: string
+  success?: boolean
+}
+
+export type AcpStageEventCallback = (evt: AcpStageEvent) => void
+export type AcpThinkCallback = (text: string) => void
+export type AcpJsonRpcPacketCallback = (packet: AcpJsonRpcPacket) => void
+
+export interface AcpSpawnOptions {
+  cmd: string
+  args: string[]
+  cwd: string
+  env?: Record<string, string>
+}
+
+type ManagedTerminal = {
+  process: ChildProcess
+  outputChunks: Buffer[]
+  exitCode: number | null
+  signal: string | null
+  resolve: (resp: WaitForTerminalExitResponse) => void
+}
+
+export class AcpStdioConnector {
+  private child: ChildProcess | null = null
+  private connection: ClientSideConnection | null = null
+  private sessionId: string | null = null
+  private accumulatedText = ''
+  private onUpdate: AcpUpdateCallback | null = null
+  private terminals = new Map<string, ManagedTerminal>()
+  private _thinkCharTotal = 0
+  private _thinkTail = ''
+  private _jsonRpcPacketCount = 0
+  static MAX_THINK_CHARS = 20_000
+
+  onStageEvent: AcpStageEventCallback | null = null
+  onThink: AcpThinkCallback | null = null
+  onJsonRpcPacket: AcpJsonRpcPacketCallback | null = null
+  onModelDetected: ((modelId: string, modelName?: string) => void) | null = null
+  agentLogger: pino.Logger | null = null
+
+  async connect(opts: AcpSpawnOptions): Promise<void> {
+    const env = { ...process.env, ...(opts.env ?? {}) }
+
+    let finalCmd: string
+    let finalArgs: string[]
+
+    if (process.platform === 'win32') {
+      finalCmd = opts.cmd
+      finalArgs = opts.args
+    } else {
+      finalCmd = 'bash'
+      finalArgs = ['-l', '-c', `exec ${opts.cmd} "$@"`, '--', ...opts.args]
+    }
+
+    const child = spawn(finalCmd, finalArgs, {
+      cwd: opts.cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env,
+    })
+
+    await new Promise<void>((resolve, reject) => {
+      child.once('spawn', resolve)
+      child.once('error', (err) => {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          reject(
+            new Error(
+              `'${opts.cmd}' ${config.lang !== 'en-US' ? '命令未找到，请先安装该工具。' : 'command not found, please install the tool first.'}`
+            )
+          )
+        } else {
+          reject(err)
+        }
+      })
+    })
+
+    let stderrTail = ''
+    child.stderr?.on('data', (data: Buffer) => {
+      const text = data.toString()
+      stderrTail = (stderrTail + text).slice(-4000)
+      const msg = `[ACP ${opts.cmd}] ${text.trimEnd()}`
+      logger.warn(msg)
+      this.agentLogger?.warn(msg)
+    })
+
+    const input = Writable.toWeb(child.stdin!)
+    const output = Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>
+    const stream = this._tapJsonRpcStream(ndJsonStream(input, output))
+
+    const connection = new ClientSideConnection(
+      () => ({
+        sessionUpdate: async (params: SessionNotification) => {
+          this._handleSessionUpdate(params)
+        },
+        requestPermission: async (
+          params: RequestPermissionRequest
+        ): Promise<RequestPermissionResponse> => {
+          const allowOpt =
+            params.options.find((o) => o.kind === 'allow_once') ??
+            params.options[0]
+          return {
+            outcome: {
+              outcome: 'selected' as const,
+              optionId: allowOpt?.optionId ?? 'allow_once',
+            },
+          }
+        },
+        readTextFile: async (
+          params: ReadTextFileRequest
+        ): Promise<ReadTextFileResponse> => {
+          const readTitle = `${config.lang !== 'en-US' ? '读取文件' : 'Read file'} ${params.path}`
+          this.onStageEvent?.({
+            type: 'start',
+            kind: 'read',
+            title: readTitle,
+            path: params.path,
+          })
+          try {
+            let content = await fs.readFile(params.path, 'utf-8')
+            if (
+              typeof params.line === 'number' &&
+              typeof params.limit === 'number'
+            ) {
+              content = content
+                .split('\n')
+                .slice(params.line - 1, params.line - 1 + params.limit)
+                .join('\n')
+            }
+            this.onStageEvent?.({
+              type: 'end',
+              kind: 'read',
+              title: readTitle,
+              path: params.path,
+              success: true,
+            })
+            return { content }
+          } catch (err) {
+            this.onStageEvent?.({
+              type: 'end',
+              kind: 'read',
+              title: readTitle,
+              path: params.path,
+              success: false,
+            })
+            throw err
+          }
+        },
+        writeTextFile: async (
+          params: WriteTextFileRequest
+        ): Promise<WriteTextFileResponse> => {
+          const writeTitle = `${config.lang !== 'en-US' ? '写入文件' : 'Write file'} ${params.path}`
+          this.onStageEvent?.({
+            type: 'start',
+            kind: 'edit',
+            title: writeTitle,
+            path: params.path,
+          })
+          try {
+            await fs.mkdir(path.dirname(params.path), { recursive: true })
+            await fs.writeFile(params.path, params.content, 'utf-8')
+            this.onStageEvent?.({
+              type: 'end',
+              kind: 'edit',
+              title: writeTitle,
+              path: params.path,
+              success: true,
+            })
+            return {}
+          } catch (err) {
+            this.onStageEvent?.({
+              type: 'end',
+              kind: 'edit',
+              title: writeTitle,
+              path: params.path,
+              success: false,
+            })
+            throw err
+          }
+        },
+        createTerminal: async (
+          params: CreateTerminalRequest
+        ): Promise<CreateTerminalResponse> => {
+          return this._createTerminal(params)
+        },
+        terminalOutput: async (
+          params: TerminalOutputRequest
+        ): Promise<TerminalOutputResponse> => {
+          return this._terminalOutput(params)
+        },
+        waitForTerminalExit: async (
+          params: WaitForTerminalExitRequest
+        ): Promise<WaitForTerminalExitResponse> => {
+          return this._waitForTerminalExit(params)
+        },
+        killTerminal: async (
+          params: KillTerminalRequest
+        ): Promise<KillTerminalResponse> => {
+          return this._killTerminal(params)
+        },
+        releaseTerminal: async (
+          params: ReleaseTerminalRequest
+        ): Promise<ReleaseTerminalResponse> => {
+          return this._releaseTerminal(params)
+        },
+      }),
+      stream
+    )
+
+    let removeCloseListener = () => {}
+    const closeDuringInit = new Promise<never>((_, reject) => {
+      const onClose = (code: number | null, signal: NodeJS.Signals | null) => {
+        const reason =
+          stderrTail.trim() ||
+          `ACP process exited before initialization (code=${code ?? '-'} signal=${signal ?? '-'})`
+        reject(new Error(reason))
+      }
+      child.once('close', onClose)
+      removeCloseListener = () => child.removeListener('close', onClose)
+    })
+
+    try {
+      await Promise.race([
+        connection.initialize({
+          protocolVersion: PROTOCOL_VERSION,
+          clientCapabilities: {
+            fs: { readTextFile: true, writeTextFile: true },
+            terminal: true,
+          },
+        }),
+        closeDuringInit,
+      ])
+    } finally {
+      removeCloseListener()
+    }
+
+    this.child = child
+    this.connection = connection
+  }
+
+  private _tapJsonRpcStream(stream: {
+    readable: ReadableStream<any>
+    writable: WritableStream<any>
+  }): { readable: ReadableStream<any>; writable: WritableStream<any> } {
+    const readable = stream.readable.pipeThrough(
+      new TransformStream<any, any>({
+        transform: (message, controller) => {
+          this._emitJsonRpcPacket('agentToClient', message)
+          controller.enqueue(message)
+        },
+      })
+    )
+    const writer = stream.writable.getWriter()
+    const writable = new WritableStream<any>({
+      write: async (message) => {
+        this._emitJsonRpcPacket('clientToAgent', message)
+        await writer.write(message)
+      },
+      close: async () => {
+        await writer.close()
+      },
+      abort: async (reason) => {
+        await writer.abort(reason)
+      },
+    })
+    return { readable, writable }
+  }
+
+  private _emitJsonRpcPacket(
+    direction: AcpJsonRpcPacket['direction'],
+    message: unknown
+  ): void {
+    if (!this.onJsonRpcPacket) return
+    this._jsonRpcPacketCount += 1
+    const normalized = normalizeJsonRpcLogMessage(message)
+    this.onJsonRpcPacket({
+      direction,
+      message: normalized.message,
+      truncated: normalized.truncated,
+    })
+  }
+
+  private _handleSessionUpdate(params: SessionNotification): void {
+    const update = params.update
+    if (!('sessionUpdate' in update)) return
+
+    switch (update.sessionUpdate) {
+      case 'agent_message_chunk': {
+        if (update.content?.type === 'text') {
+          const text = stripAnsi(update.content.text)
+          this.accumulatedText += text
+          this.onUpdate?.(text)
+        }
+        break
+      }
+      case 'agent_thought_chunk': {
+        if (update.content?.type === 'text') {
+          const text = stripAnsi(update.content.text)
+          this._thinkCharTotal += text.length
+          this._thinkTail = (this._thinkTail + text).slice(-200)
+          if (this._thinkCharTotal >= AcpStdioConnector.MAX_THINK_CHARS) {
+            logger.warn(
+              `[ACP think-watchdog] think output exceeded ${AcpStdioConnector.MAX_THINK_CHARS} chars — killing stuck process`
+            )
+            this.agentLogger?.warn(
+              `[ACP think-watchdog] think output exceeded ${AcpStdioConnector.MAX_THINK_CHARS} chars — killing stuck process`
+            )
+            void this.disconnect()
+            return
+          }
+          this.onThink?.(text)
+        }
+        break
+      }
+      case 'tool_call':
+      case 'tool_call_update': {
+        // ACP tool_call/sessionUpdate is forwarded as raw JSON-RPC 2.0.
+        // Client/server derive operation summaries from the standard packet,
+        // avoiding locale-dependent title parsing.
+        break
+      }
+    }
+  }
+
+  private async _createTerminal(
+    params: CreateTerminalRequest
+  ): Promise<CreateTerminalResponse> {
+    const terminalId = (TerminalHandle as any).generate()
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    for (const e of params.env ?? []) env[e.name] = e.value
+    const proc = spawn(params.command, params.args ?? [], {
+      cwd: this.child ? (this.child as any).spawnargs?.[0] : process.cwd(),
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const terminal: ManagedTerminal = {
+      process: proc,
+      outputChunks: [],
+      exitCode: null,
+      signal: null,
+      resolve: () => {},
+    }
+    const exitPromise = new Promise<WaitForTerminalExitResponse>((resolve) => {
+      terminal.resolve = resolve
+    })
+    const onData = (chunk: Buffer) => terminal.outputChunks.push(chunk)
+    proc.stdout?.on('data', onData)
+    proc.stderr?.on('data', onData)
+    proc.once('close', (code, signal) => {
+      terminal.exitCode = code
+      terminal.signal = signal
+      terminal.resolve({ exitCode: code ?? -1, signal: signal ?? undefined })
+    })
+    ;(terminal as any)['_exitPromise'] = exitPromise
+    this.terminals.set(terminalId, terminal)
+    await new Promise<void>((r) => setImmediate(r))
+    return { terminalId }
+  }
+
+  private async _terminalOutput(
+    params: TerminalOutputRequest
+  ): Promise<TerminalOutputResponse> {
+    const terminal = this.terminals.get(params.terminalId)
+    if (!terminal) return { output: '', truncated: false }
+    const output = Buffer.concat(terminal.outputChunks).toString('utf-8')
+    terminal.outputChunks = []
+    return { output: output.slice(-65536), truncated: false }
+  }
+
+  private async _waitForTerminalExit(
+    params: WaitForTerminalExitRequest
+  ): Promise<WaitForTerminalExitResponse> {
+    const terminal = this.terminals.get(params.terminalId)
+    if (!terminal) return { exitCode: -1 }
+    return (terminal as any)[
+      '_exitPromise'
+    ] as Promise<WaitForTerminalExitResponse>
+  }
+
+  private async _killTerminal(
+    params: KillTerminalRequest
+  ): Promise<KillTerminalResponse> {
+    const terminal = this.terminals.get(params.terminalId)
+    if (terminal && !terminal.process.killed) terminal.process.kill('SIGTERM')
+    return {}
+  }
+
+  private async _releaseTerminal(
+    params: ReleaseTerminalRequest
+  ): Promise<ReleaseTerminalResponse> {
+    const terminal = this.terminals.get(params.terminalId)
+    if (terminal) {
+      if (!terminal.process.killed) terminal.process.kill('SIGTERM')
+      this.terminals.delete(params.terminalId)
+    }
+    return {}
+  }
+
+  async newSession(cwd: string, resumeSessionId?: string): Promise<void> {
+    if (!this.connection)
+      throw new Error(
+        config.lang !== 'en-US'
+          ? 'ACP 连接未建立，请先调用 connect()'
+          : 'ACP connection not established, call connect() first'
+      )
+    const params: Record<string, unknown> = { cwd, mcpServers: [] }
+    if (resumeSessionId) params.resumeSessionId = resumeSessionId
+    const resp = await this.connection.newSession(params as any)
+    this.sessionId = resp.sessionId
+    const models = resp.models
+    if (models?.currentModelId) {
+      const modelInfo = models.availableModels?.find(
+        (m: any) => m.modelId === models.currentModelId
+      )
+      this.onModelDetected?.(models.currentModelId, modelInfo?.name)
+    }
+  }
+
+  async sendPrompt(
+    prompt: string,
+    onUpdate?: AcpUpdateCallback
+  ): Promise<string> {
+    if (!this.connection || !this.sessionId)
+      throw new Error(
+        config.lang !== 'en-US'
+          ? '没有活跃的 ACP 会话'
+          : 'No active ACP session'
+      )
+    this.onUpdate = onUpdate ?? null
+    this.accumulatedText = ''
+    this._thinkCharTotal = 0
+    this._thinkTail = ''
+    try {
+      await this.connection.prompt({
+        sessionId: this.sessionId,
+        prompt: [{ type: 'text', text: prompt }],
+      })
+    } finally {
+      this.onUpdate = null
+    }
+    return this.accumulatedText
+  }
+
+  async disconnect(): Promise<void> {
+    for (const terminal of this.terminals.values()) {
+      if (!terminal.process.killed) terminal.process.kill('SIGTERM')
+    }
+    this.terminals.clear()
+    if (this.child && !this.child.killed) this.child.kill('SIGTERM')
+    this.child = null
+    this.connection = null
+    this.sessionId = null
+    this.accumulatedText = ''
+  }
+
+  get isConnected(): boolean {
+    return this.child !== null && !this.child.killed
+  }
+}
+
+// ─── ACP Stdio 执行器层 ───────────────────────────────────────────────────────
+
+export class AcpStdioExecutor extends AbstractWorkspaceHostExecutor {
+  readonly name: string
+  readonly title: string
+  private backend: AcpBackendDef
+
+  constructor(backend: AcpBackendDef) {
+    super()
+    this.backend = backend
+    this.name = backend.name
+    this.title = backend.title
+  }
+
+  async isAvailable(): Promise<boolean> {
+    return commandExists(this.backend.detectCmd)
+  }
+
+  override async run(opts: RunExecutorOptions): Promise<string> {
+    const {
+      prompt,
+      cwd = process.cwd(),
+      sessionContinueId,
+      model,
+      onProgress,
+      agentLogger,
+    } = opts
+    const conn = new AcpStdioConnector()
+    if (agentLogger) conn.agentLogger = agentLogger
+
+    conn.onStageEvent = (evt) => {
+      onProgress?.({
+        level: evt.type === 'end' && evt.success === false ? 'error' : 'info',
+        source: 'stdout',
+        content: evt.title,
+        stageEvent: evt,
+      })
+    }
+    conn.onThink = (text) => {
+      onProgress?.({
+        level: 'info',
+        source: 'stdout',
+        content: text,
+        contentType: 'think',
+      })
+    }
+    conn.onJsonRpcPacket = (packet) => {
+      onProgress?.({
+        level: 'info',
+        source: 'stdout',
+        content: JSON.stringify(packet),
+        contentType: 'acpJsonRpc',
+        acpJsonRpc: packet,
+      })
+    }
+    conn.onModelDetected = (modelId, modelName) => {
+      onProgress?.({
+        level: 'info',
+        source: 'stdout',
+        content: modelName ?? modelId,
+        contentType: 'model',
+      })
+    }
+
+    try {
+      await conn.connect({
+        cmd: this.backend.acpCmd,
+        args: this.backend.acpArgs,
+        cwd,
+      })
+
+      await conn.newSession(cwd, sessionContinueId)
+
+      if (model)
+        onProgress?.({
+          level: 'info',
+          source: 'stdout',
+          content: model,
+          contentType: 'model',
+        })
+      onProgress?.({
+        level: 'info',
+        source: 'stdout',
+        content: prompt,
+        contentType: 'prompt',
+      })
+
+      const result = await conn.sendPrompt(prompt, (text) => {
+        onProgress?.({
+          level: detectLevel(text),
+          source: 'stdout',
+          content: text,
+        })
+      })
+      return result
+    } finally {
+      await conn.disconnect()
+    }
+  }
+}

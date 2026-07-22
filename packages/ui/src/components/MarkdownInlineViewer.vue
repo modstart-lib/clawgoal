@@ -50,7 +50,7 @@
       :mask-closable="false"
       :title="$t('markdownInlineViewer.detail')"
       :footer="null"
-      width="min(600px, 90vw)"
+      width="var(--modal-width-default)"
       destroy-on-close
     >
       <div class="max-h-[70vh] overflow-y-auto py-2">

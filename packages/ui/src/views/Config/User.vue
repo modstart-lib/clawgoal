@@ -26,7 +26,6 @@ const modalVisible = ref(false)
 const editingUser = ref<UserRecord | null>(null)
 
 const columns = [
-  { title: 'Tenant ID', key: 'tenantId', width: 100, align: 'center' },
   { title: t('config.userUsername'), key: 'username', width: 160 },
   { title: t('config.userApiToken'), key: 'apiToken', ellipsis: true },
   {
@@ -88,7 +87,7 @@ async function onModalSubmit(data: {
       await editUser(updateData)
       message.success(t('config.userEditSuccess'))
     } else {
-      await addUser({ ...data, tenantId: 1 })
+      await addUser(data)
       message.success(t('config.userAddSuccess'))
     }
     modalVisible.value = false

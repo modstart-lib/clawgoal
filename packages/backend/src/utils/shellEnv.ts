@@ -13,6 +13,7 @@
 
 import { config } from '../config'
 import { paramDb } from '../storage/store/userParam'
+import { getCurrentShellEnvSetting } from './setting.js'
 import { getParam } from './userParam'
 import { safeJsonParse } from './json.js'
 
@@ -51,7 +52,10 @@ export async function getShellPathList(): Promise<string[]> {
  */
 export async function buildShellEnv(): Promise<NodeJS.ProcessEnv> {
   // 1. 基础：进程 env + config 中额外配置的 shellEnv
-  const env: NodeJS.ProcessEnv = { ...process.env, ...config.shellEnv }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...getCurrentShellEnvSetting(),
+  }
 
   // 2. 注入 user_param 中 Env. 前缀的用户配置环境变量
   try {
@@ -100,7 +104,7 @@ export interface ShellEnvMeta {
 export async function getShellEnvMeta(userId: number): Promise<ShellEnvMeta> {
   const extraPaths = await getShellPathList()
   const userEnvKeys = new Set<string>([
-    ...Object.keys(config.shellEnv ?? {}),
+    ...Object.keys(getCurrentShellEnvSetting()),
     ...(await (async () => {
       try {
         const rows = await paramDb.listByPrefix(

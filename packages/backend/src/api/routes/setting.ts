@@ -9,9 +9,16 @@ import { jsonParse, jsonStringify } from '../../utils/json.js'
 import { error, success } from '../../utils/response.js'
 import {
   getMultiSettings,
+  getCurrentProxySetting,
+  getCurrentSystemUrlSetting,
+  getCurrentUploadSetting,
   getSetting,
+  buildProxyUrl,
+  setProxySetting,
   setMultiSettings,
+  setSystemUrlSetting,
   setSetting,
+  setUploadSetting,
 } from '../../utils/setting.js'
 import { resetStorage } from '../../utils/storage.js'
 import {
@@ -31,7 +38,7 @@ const router = Router()
 router.post('/setting/basic', (_req, res) => {
   return success(res, {
     viewMode: config.viewMode,
-    url: config.url ?? '',
+    url: getCurrentSystemUrlSetting(),
   })
 })
 
@@ -46,7 +53,7 @@ router.post(
   webComponentDisabledMiddleware,
   apiHandler(async (_req, res) => {
     return success(res, {
-      url: config.url ?? '',
+      url: getCurrentSystemUrlSetting(),
     })
   })
 )
@@ -64,19 +71,8 @@ router.post(
   apiHandler(async (req, res) => {
     const { url } = req.body as { url?: string }
 
-    const configPath = getConfigFilePath()
-    const rawContent = fs.readFileSync(configPath, 'utf-8')
-    const doc = parseDocument(rawContent)
-
     const normalizedUrl = (url ?? '').trim().replace(/\/$/, '')
-    if (normalizedUrl) {
-      doc.set('url', normalizedUrl)
-    } else {
-      doc.delete('url')
-    }
-    ;(config as any).url = normalizedUrl
-
-    fs.writeFileSync(configPath, doc.toString(), 'utf-8')
+    await setSystemUrlSetting(normalizedUrl)
     return success(res, { saved: true })
   })
 )
@@ -368,16 +364,7 @@ router.post(
   webComponentDisabledMiddleware,
   apiHandler(async (_req, res) => {
     return success(res, {
-      type: config.upload.type,
-      url: config.upload.url,
-      limitExt: config.upload.limitExt,
-      limitSize: config.upload.limitSize,
-      local: config.upload.local,
-      aliyunOss: config.upload.aliyunOss,
-      tencentCos: config.upload.tencentCos,
-      qiniu: config.upload.qiniu,
-      awsS3: config.upload.awsS3,
-      azureBlob: config.upload.azureBlob,
+      ...getCurrentUploadSetting(),
     })
   })
 )
@@ -434,15 +421,11 @@ router.post(
       )
     }
 
-    const configPath = getConfigFilePath()
-    const rawContent = fs.readFileSync(configPath, 'utf-8')
-    const doc = parseDocument(rawContent)
-
     const uploadNode: Record<string, unknown> = {
       type: body.type,
-      url: body.url ?? config.upload.url,
-      limitExt: body.limitExt ?? config.upload.limitExt,
-      limitSize: body.limitSize ?? config.upload.limitSize,
+      url: body.url ?? getCurrentUploadSetting().url,
+      limitExt: body.limitExt ?? getCurrentUploadSetting().limitExt,
+      limitSize: body.limitSize ?? getCurrentUploadSetting().limitSize,
     }
 
     if (body.type === 'local') {
@@ -460,22 +443,7 @@ router.post(
       uploadNode.azureBlob = body.azureBlob
     }
 
-    doc.set('upload', uploadNode)
-    fs.writeFileSync(configPath, doc.toString(), 'utf-8')
-
-    config.upload.type = body.type
-    config.upload.url = body.url ?? config.upload.url
-    config.upload.limitExt = body.limitExt ?? config.upload.limitExt
-    config.upload.limitSize = body.limitSize ?? config.upload.limitSize
-    if (body.local?.path !== undefined)
-      config.upload.local.path = body.local.path
-    if (body.aliyunOss) Object.assign(config.upload.aliyunOss, body.aliyunOss)
-    if (body.tencentCos)
-      Object.assign(config.upload.tencentCos, body.tencentCos)
-    if (body.qiniu) Object.assign(config.upload.qiniu, body.qiniu)
-    if (body.awsS3) Object.assign(config.upload.awsS3, body.awsS3)
-    if (body.azureBlob) Object.assign(config.upload.azureBlob, body.azureBlob)
-
+    await setUploadSetting(uploadNode)
     resetStorage()
 
     return success(res, { updated: true })
@@ -503,27 +471,24 @@ router.post(
       azureBlob?: Record<string, string>
     }
 
-    const testType = body.type ?? config.upload.type
+    const testType = body.type ?? getCurrentUploadSetting().type
     const testBuffer = Buffer.from(
       `${AppConfig.name}-upload-test-${Date.now()}`
     )
     const testFilename = `.${AppConfig.name}-test-${Date.now()}.txt`
 
-    const savedType = config.upload.type
-    const savedAliyunOss = { ...config.upload.aliyunOss }
-    const savedTencentCos = { ...config.upload.tencentCos }
-    const savedQiniu = { ...config.upload.qiniu }
-    const savedAwsS3 = { ...config.upload.awsS3 }
-    const savedAzureBlob = { ...config.upload.azureBlob }
+    const savedUpload = { ...getCurrentUploadSetting() }
 
     try {
-      if (body.type) config.upload.type = body.type
-      if (body.aliyunOss) Object.assign(config.upload.aliyunOss, body.aliyunOss)
+      if (body.type) getCurrentUploadSetting().type = body.type
+      if (body.aliyunOss)
+        Object.assign(getCurrentUploadSetting().aliyunOss, body.aliyunOss)
       if (body.tencentCos)
-        Object.assign(config.upload.tencentCos, body.tencentCos)
-      if (body.qiniu) Object.assign(config.upload.qiniu, body.qiniu)
-      if (body.awsS3) Object.assign(config.upload.awsS3, body.awsS3)
-      if (body.azureBlob) Object.assign(config.upload.azureBlob, body.azureBlob)
+        Object.assign(getCurrentUploadSetting().tencentCos, body.tencentCos)
+      if (body.qiniu) Object.assign(getCurrentUploadSetting().qiniu, body.qiniu)
+      if (body.awsS3) Object.assign(getCurrentUploadSetting().awsS3, body.awsS3)
+      if (body.azureBlob)
+        Object.assign(getCurrentUploadSetting().azureBlob, body.azureBlob)
 
       resetStorage()
 
@@ -540,12 +505,7 @@ router.post(
         `${useI18n(req).t('storageConnectionFailed')}: ${e?.message ?? useI18n(req).t('wfUnknownError')}`
       )
     } finally {
-      config.upload.type = savedType
-      Object.assign(config.upload.aliyunOss, savedAliyunOss)
-      Object.assign(config.upload.tencentCos, savedTencentCos)
-      Object.assign(config.upload.qiniu, savedQiniu)
-      Object.assign(config.upload.awsS3, savedAwsS3)
-      Object.assign(config.upload.azureBlob, savedAzureBlob)
+      Object.assign(getCurrentUploadSetting(), savedUpload)
       resetStorage()
     }
   })
@@ -564,7 +524,7 @@ router.post(
   webComponentDisabledMiddleware,
   apiHandler(async (_req, res) => {
     return success(res, {
-      proxies: (config as any).proxy ?? [],
+      proxies: getCurrentProxySetting(),
     })
   })
 )
@@ -600,12 +560,7 @@ router.post(
       ...(p.password ? { password: p.password } : {}),
     }))
 
-    const configPath = getConfigFilePath()
-    const rawContent = fs.readFileSync(configPath, 'utf-8')
-    const doc = parseDocument(rawContent)
-    doc.set('proxy', normalised)
-    ;(config as any).proxy = normalised
-    fs.writeFileSync(configPath, doc.toString(), 'utf-8')
+    await setProxySetting(normalised)
 
     return success(res, { saved: true })
   })
@@ -629,12 +584,11 @@ router.post(
       return error(res, -1, 'url is required')
     }
 
-    const proxy = (config as any).proxy?.find((x: any) => x.name === proxyName)
+    const proxy = getCurrentProxySetting().find((x) => x.name === proxyName)
     if (!proxy) {
       return error(res, -1, `Proxy "${proxyName}" not found`)
     }
 
-    const { buildProxyUrl } = await import('../../config/index.js')
     const proxyUrl = buildProxyUrl(proxy)
     if (!proxyUrl) {
       return error(res, -1, 'Proxy has no host/port configured')

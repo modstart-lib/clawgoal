@@ -5,7 +5,8 @@
     :open="open"
     :title="$t('claw.resource.skillDetailTitle', { name: skill?.name })"
     :footer="null"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="emit('update:open', false)"
   >
     <div v-if="skill" class="space-y-3 py-2">
@@ -58,9 +59,14 @@
           {{ $t('claw.resource.skillPromptContext') }}
         </p>
         <div
-          class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-xs text-gray-600 dark:text-gray-300 font-mono whitespace-pre-wrap max-h-64 overflow-y-auto"
+          class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 max-h-64 overflow-y-auto"
         >
-          {{ skill.promptContext || $t('claw.resource.skillNoPromptContext') }}
+          <MarkdownViewer
+            :content="
+              skill.promptContext || $t('claw.resource.skillNoPromptContext')
+            "
+            text-size="xs"
+          />
         </div>
       </div>
       <div class="border-t border-gray-100 dark:border-gray-700 pt-3">
@@ -77,6 +83,7 @@
 
 <script setup lang="ts">
 import type { SkillDetail } from '@/claw/api/skill'
+import MarkdownViewer from '@/components/MarkdownViewer.vue'
 import { useI18n } from 'vue-i18n'
 
 useI18n()

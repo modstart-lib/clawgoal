@@ -10,8 +10,8 @@
  */
 
 import { agentManager } from '../agent/index.js'
-import { clawEventBus } from '../kernel/eventBus.js'
-import { MAX_ROUNDS_SENTINEL, processMessage } from '../kernel/model.js'
+import { eventBus } from '../event/eventBus.js'
+import { isAgentLoopControl, processMessage } from '../kernel/model.js'
 import type { ToolContext, ToolDefinition, ToolResult } from '../types/index.js'
 import { clawMessage } from '../types/index.js'
 
@@ -83,7 +83,7 @@ async function agentCall(
   const targetAgentIdNum = targetAgent.id
 
   // 通过 message:incoming 事件持久化用户消息（由 agentLog.ts 写 DB）
-  clawEventBus.emit('message:incoming', {
+  eventBus.emit('claw:message:incoming', {
     agentId: targetAgentIdNum,
     chatId: subChatId,
     content: clawMessage.text(message),
@@ -116,9 +116,13 @@ async function agentCall(
       subAgentContext
     )
     replyText =
-      result === MAX_ROUNDS_SENTINEL
-        ? '(子 agent 达到最大工具调用轮次，任务可能未完成)'
-        : result
+      isAgentLoopControl(result) && result.type === 'paused'
+        ? '(子 agent 暂停等待用户确认，任务可能未完成)'
+        : isAgentLoopControl(result) && result.type === 'aborted'
+          ? '(子 agent 已中止)'
+          : typeof result === 'string'
+            ? result
+            : result.text
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err)
     return {
@@ -130,7 +134,7 @@ async function agentCall(
 
   // 通过 message:outgoing 事件持久化 assistant 回复（由 agentLog.ts 写 DB）
   const subAgentOutgoingContext = subAgentContext
-  clawEventBus.emit('message:outgoing', {
+  eventBus.emit('claw:message:outgoing', {
     agentId: targetAgentIdNum,
     chatId: subChatId,
     content: clawMessage.text(replyText),

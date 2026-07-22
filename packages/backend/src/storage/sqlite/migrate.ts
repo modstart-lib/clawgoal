@@ -28,15 +28,26 @@ export function execSqlSafe(db: Database, sql: string): void {
     db.exec(sql)
   } catch (e: any) {
     if (!/no such column/i.test(e?.message ?? '')) throw e
-    // 过滤所有 CREATE [UNIQUE] INDEX 行，其余保持原样
-    const filtered = sql
-      .split('\n')
-      .filter((line) => {
-        const t = line.trim().toUpperCase()
-        return !(t.startsWith('CREATE') && t.includes('INDEX'))
-      })
-      .join('\n')
-    db.exec(filtered)
+    // 过滤所有 CREATE [UNIQUE] INDEX 语句（含跨多行），
+    // 列补全后下次启动会重新创建索引。
+    const lines = sql.split('\n')
+    const kept: string[] = []
+    let inIndex = false
+    for (const line of lines) {
+      const t = line.trim().toUpperCase()
+      if (t.startsWith('CREATE') && t.includes('INDEX')) {
+        inIndex = true
+        // Keep going — the ON part may be on the same line or next line(s)
+        if (t.endsWith(';')) inIndex = false
+        continue
+      }
+      if (inIndex) {
+        if (t.endsWith(';')) inIndex = false
+        continue
+      }
+      kept.push(line)
+    }
+    db.exec(kept.join('\n'))
   }
 }
 
@@ -124,13 +135,17 @@ export function useSqliteManage(db: Database) {
 // ─── Backend 核心表增量迁移列表 ───────────────────────────────────────────────
 
 export function buildMigrations(db: Database): MigrateItem[] {
-  // const m = useSqliteManage(db)
+  const m = useSqliteManage(db)
   return [
-    // 保留示例，新增列迁移参考此格式
-    // {
-    //   name: 'xxx: add yyy column',
-    //   check: async () => m.hasTable('xxx') && !m.hasColumn('xxx', 'yyy'),
-    //   execute: async () => { db.exec(`ALTER TABLE "xxx" ADD COLUMN "yyy" TEXT`) },
-    // },
+    {
+      name: 'setting: ensure unique index',
+      check: async () =>
+        m.hasTable('setting') && !m.hasIndex('setting_name_key'),
+      execute: async () => {
+        db.exec(
+          `CREATE UNIQUE INDEX IF NOT EXISTS "setting_name_key" ON "setting"("name")`
+        )
+      },
+    },
   ]
 }

@@ -11,6 +11,7 @@ import { useI18n } from 'vue-i18n'
 import { testActionSet, testActionUnset } from '@/utils/test'
 import CheckCircle2 from '~icons/lucide/check-circle-2'
 import Clock from '~icons/lucide/clock'
+import ClipboardCheck from '~icons/lucide/clipboard-check'
 import List from '~icons/lucide/list'
 import Loader2 from '~icons/lucide/loader-2'
 import MessageCircle from '~icons/lucide/message-circle'
@@ -105,16 +106,22 @@ const statusFilters = computed(() => {
       count: statusCounts.value.ready,
     },
     {
+      value: 'running',
+      label: t('claw.task.statusRunning'),
+      icon: Loader2,
+      count: statusCounts.value.running,
+    },
+    {
       value: 'asking',
       label: t('claw.task.statusAsking'),
       icon: MessageCircle,
       count: statusCounts.value.asking,
     },
     {
-      value: 'running',
-      label: t('claw.task.statusRunning'),
-      icon: Loader2,
-      count: statusCounts.value.running,
+      value: 'completed',
+      label: t('claw.task.statusCompleted'),
+      icon: ClipboardCheck,
+      count: statusCounts.value.completed,
     },
     {
       value: 'success',
@@ -183,5 +190,9 @@ const statusFilters = computed(() => {
     </LoadingState>
   </div>
 
-  <TaskAddModal v-model:open="showAddModal" @created="loadData" />
+  <TaskAddModal
+    v-model:open="showAddModal"
+    :agent-id="agentId"
+    @created="loadData"
+  />
 </template>

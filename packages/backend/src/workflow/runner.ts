@@ -47,27 +47,27 @@ export function startExecution(
     execContext,
     isContinue: options.isContinue,
     stopNodeId: options.stopNodeId,
-    onNodeStatusChange(d, nodeId, status, statusMsg) {
+    onNodeStatusChange(_d, nodeId, status, statusMsg) {
       emit('nodeStatusChange', {
         nodeId,
         status,
         statusMsg,
-        nodeData: getNodeSnapshot(d, nodeId),
+        nodeData: getNodeSnapshot(_d, nodeId),
       })
     },
-    onNodeDataChange(d, nodeId, properties) {
+    onNodeDataChange(_d, nodeId, properties) {
       emit('nodeDataChange', { nodeId, properties })
     },
-    onNodeStart(d, nodeId, param) {
+    onNodeStart(_d, nodeId, param) {
       emit('nodeStart', { nodeId, runInputs: param.runInputs })
     },
-    onNodeFinish(d, nodeId, result) {
+    onNodeFinish(_d, nodeId, result) {
       emit('nodeFinish', { nodeId, result })
     },
-    onStatusChange(d, status, statusMsg) {
+    onStatusChange(_d, status, statusMsg) {
       emit('workflowStatusChange', { status, statusMsg })
     },
-    onFinish(d, success, errors, results) {
+    onFinish(_d, success, errors, results) {
       const resultsObj: Record<string, any> = {}
       results.forEach((v, k) => {
         resultsObj[k] = v
@@ -75,7 +75,7 @@ export function startExecution(
       emit('workflowFinish', { success, errors, results: resultsObj })
       runMap.delete(logId)
     },
-    onLog(d, level, message) {
+    onLog(_d, level, message) {
       emit('workflowLog', { level, message })
     },
   })
@@ -119,5 +119,6 @@ function getNodeSnapshot(data: WorkflowData, nodeId: string) {
     runInputs: node.properties.runInputs,
     runOutputs: node.properties.runOutputs,
     runData: node.properties.runData,
+    meta: node.properties.meta,
   }
 }

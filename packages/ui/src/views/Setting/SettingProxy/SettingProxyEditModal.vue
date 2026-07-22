@@ -7,7 +7,7 @@
     :ok-text="$t('common.save')"
     :cancel-text="$t('common.cancel')"
     :confirm-loading="submitting"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     destroy-on-close
     @ok="handleOk"
     @cancel="emit('update:open', false)"

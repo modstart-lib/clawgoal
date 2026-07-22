@@ -66,7 +66,6 @@ export interface UnifiedProviderModel {
   builtinRate?: number
   visible?: boolean
   isDefault?: boolean
-  imageInputs?: string[]
   temperature?: number | null
   maxTokens?: number | null
   contextWindow?: number | null

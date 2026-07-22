@@ -5,6 +5,7 @@ import { type ProjectItem } from '@/claw/api/project'
 import EmptyState from '@/components/EmptyState.vue'
 import ListerTop from '@/components/ListerTop.vue'
 import LoadingState from '@/components/LoadingState.vue'
+import IconViewer from '@/components/IconViewer.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import type { Agent } from '@/types'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -107,11 +108,10 @@ const navigateToAgent = (id: string) => {
           class="mb-8"
         >
           <div class="flex items-center gap-2 mb-3 mt-6 px-1">
-            <img
+            <IconViewer
               v-if="group.project?.logo"
-              :src="group.project.logo"
-              class="w-4 h-4 rounded object-cover shrink-0"
-              alt=""
+              :name="group.project.logo"
+              class="w-4 h-4 shrink-0"
             />
             <span
               class="text-sm font-semibold text-gray-500 dark:text-gray-400"

@@ -17,6 +17,8 @@ const MAX_X = IMG_W - PIECE_W
 // 弹窗状态
 const modalOpen = ref(false)
 const verified = ref(false)
+// 用户是否手动点击了关闭按钮（右上角X），为 true 时不自动弹出
+const manuallyClosed = ref(false)
 
 // 滑块状态
 const bgImg = ref('')
@@ -54,6 +56,7 @@ function reset() {
   clearCountdown()
   modalOpen.value = false
   verified.value = false
+  manuallyClosed.value = false
   token.value = ''
   status.value = 'idle'
   sliderX.value = 0
@@ -64,6 +67,7 @@ function reset() {
 
 function openModal() {
   if (verified.value) return
+  manuallyClosed.value = false // 用户主动点击，取消"手动关闭"标记
   modalOpen.value = true
 }
 
@@ -71,7 +75,7 @@ function openModal() {
 const skipFocusOpen = ref(false)
 
 function onTriggerFocus() {
-  if (skipFocusOpen.value || verified.value) return
+  if (skipFocusOpen.value || verified.value || manuallyClosed.value) return
   openModal()
 }
 
@@ -204,7 +208,8 @@ defineExpose({
     :mask-closable="false"
     :footer="null"
     :title="$t('captchaSlider.modalTitle')"
-    :width="360"
+    width="min(360px, 90vw)"
+    @cancel="manuallyClosed = true"
   >
     <div class="flex flex-col items-center py-2 select-none">
       <!-- 背景图区域 -->

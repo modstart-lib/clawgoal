@@ -2,7 +2,7 @@
   <a-modal
     :open="open"
     :title="$t('agentChat.stageDetailTitle')"
-    :width="'min(700px, 90vw)'"
+    width="var(--modal-width-default)"
     :footer="null"
     @cancel="$emit('update:open', false)"
   >
@@ -32,15 +32,18 @@
                 : $t('agentChat.statusRunning')
           }}
         </span>
-        <a-button
+        <a-tooltip
           v-if="meta?.toolCallId && fetchLogs"
-          type="text"
-          class="inline-flex items-center shrink-0"
           :title="$t('agentChat.viewLogs')"
-          @click="openLogModal"
         >
-          <ScrollText class="w-4 h-4" aria-hidden="true" />
-        </a-button>
+          <a-button
+            type="text"
+            class="inline-flex items-center shrink-0"
+            @click="openLogModal"
+          >
+            <ScrollText class="w-4 h-4" aria-hidden="true" />
+          </a-button>
+        </a-tooltip>
       </div>
 
       <!-- 调用参数 -->
@@ -50,26 +53,16 @@
         </div>
         <CodeViewer :content="detailParams" lang="json" />
       </div>
-      <!-- 返回结果 -->
-      <div v-if="stage.success || stage.error">
+      <!-- 返回结果（JSON 格式） -->
+      <div v-if="displayResult">
         <div class="text-gray-500 dark:text-gray-400 mb-1">
           {{ $t('agentChat.callResult') }}
         </div>
-        <div
-          class="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-auto max-h-64"
-          :class="
-            stage.status === 'error'
-              ? 'text-red-500 dark:text-red-400 text-xs whitespace-pre-wrap break-all'
-              : ''
-          "
-        >
-          <MarkdownViewer
-            v-if="stage.status !== 'error'"
-            :content="stage.success || ''"
-            text-size="xs"
-          />
-          <span v-else>{{ stage.error }}</span>
-        </div>
+        <CodeEditor
+          :model-value="displayResult"
+          language="json"
+          :auto-height="true"
+        />
       </div>
     </div>
   </a-modal>
@@ -91,7 +84,7 @@ import { useI18n } from 'vue-i18n'
 import { safeJsonParse } from '@/utils/utils'
 import ScrollText from '~icons/lucide/scroll-text'
 import CodeViewer from '../../CodeViewer.vue'
-import MarkdownViewer from '../../MarkdownViewer.vue'
+import CodeEditor from '../../CodeEditor.vue'
 import type { MessageStage } from '../types'
 import ToolLogModal, { type ToolLogItem } from './ToolLogModal.vue'
 
@@ -100,9 +93,12 @@ const props = defineProps<{
   stage: MessageStage
   meta?: Record<string, any>
   /** 获取工具日志的函数，由外部（claw）注入 */
-  fetchLogs?: (
-    toolCallId: string
-  ) => Promise<{ items: ToolLogItem[]; status?: string; durationMs?: number }>
+  fetchLogs?: (toolCallId: string) => Promise<{
+    items: ToolLogItem[]
+    process?: any[]
+    status?: string
+    durationMs?: number
+  }>
 }>()
 
 defineEmits<{
@@ -125,6 +121,25 @@ const detailParams = computed(() => {
   } catch {
     return props.meta.detail
   }
+})
+
+const displayResult = computed(() => {
+  const raw = props.stage.success || props.stage.error || ''
+  if (!raw) return ''
+  try {
+    const parsed = safeJsonParse(raw, null)
+    if (parsed !== null) return JSON.stringify(parsed, null, 2)
+  } catch {
+    // fall through
+  }
+  return JSON.stringify(
+    {
+      type: props.stage.status === 'error' ? 'error' : 'text',
+      content: raw,
+    },
+    null,
+    2
+  )
 })
 
 async function openLogModal() {

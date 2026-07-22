@@ -102,3 +102,8 @@ export const getSharedNote = async (
   const res = await apiClient.get(`/claw/note/share/${id}_${hash}`)
   return res.data.data?.record || null
 }
+
+export const generateNoteTitle = async (content: string): Promise<string> => {
+  const res = await apiClient.post('/claw/note/generateTitle', { content })
+  return res.data.data?.title || ''
+}

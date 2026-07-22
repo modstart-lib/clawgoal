@@ -12,6 +12,7 @@
  */
 import { useProjectStore } from '@/claw/stores/project'
 import type { ProjectItem } from '@/claw/api/project'
+import IconViewer from '@/components/IconViewer.vue'
 import type { Agent } from '@/types'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -66,11 +67,10 @@ const activeId = computed(() => String(props.selectedId ?? ''))
         class="mb-3"
       >
         <div class="flex items-center gap-1.5 px-2 py-1">
-          <img
+          <IconViewer
             v-if="group.project?.logo"
-            :src="group.project.logo"
-            class="w-3.5 h-3.5 rounded object-cover shrink-0"
-            alt=""
+            :name="group.project.logo"
+            class="w-3.5 h-3.5 shrink-0"
           />
           <span
             class="text-xs font-semibold text-gray-400 dark:text-gray-500 truncate"

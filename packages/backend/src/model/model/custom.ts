@@ -3,7 +3,7 @@
  */
 
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai'
-import type { ModelConfig } from '../../config'
+import type { ModelConfig } from '../../utils/setting.js'
 
 /**
  * Ensure the Gemini base URL ends with '/openai' for OpenAI-compatible routing.

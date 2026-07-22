@@ -6,8 +6,8 @@ export const CONTEXT_SET_PREFIX = '__CONTEXT_SET__:'
 export const contextSetDefinition: ToolDefinition = {
   name: 'context_set',
   description:
-    'Set a named key in the workflow context. Use this to record decisions that later pipeline nodes (ContextRouter) can branch on. ' +
-    'For example, call context_set(key="studioResolved", value="runtime=local runner=opencode") once the AI Studio runner is confirmed.',
+    'Set a named key in the workflow context. Use this to record decisions that later workflow nodes (ContextRouter) can branch on. ' +
+    'Store only values required by the current workflow node.',
   parameters: {
     type: 'object',
     properties: {

@@ -25,6 +25,11 @@
       <p class="text-xs text-gray-500 dark:text-gray-400 line-clamp-3">
         {{ skill.description }}
       </p>
+      <a-tooltip :title="skill.skillDir">
+        <div class="mt-2 text-[10px] text-gray-400 dark:text-gray-500 truncate">
+          {{ skill.skillDir }}
+        </div>
+      </a-tooltip>
     </div>
     <!-- 底部：标签 + 下拉操作占位 -->
     <div

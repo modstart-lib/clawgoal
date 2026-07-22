@@ -1,10 +1,5 @@
 /**
  * WebSocket service entry point
- *
- * Combines two independent channels:
- *   - ManageWebSocketService  /api/websocket/manage     Management side
- *   - BotWebSocketService     /api/websocket/extension  Browser extension side
- *
  * The common base class and auth logic are in base.ts (re-exported through this file).
  */
 import { SystemWebsocketService } from './system.js'
@@ -18,22 +13,27 @@ class WebSocketService {
   private clawWs: any = null
 
   async initialize(httpServer: any): Promise<void> {
+    this.system.initialize(httpServer)
+
     if (!APP_TYPE || APP_TYPE === 'claw') {
       const { useClawWebSocket, initClawSystemEvents } =
         await import('../../../backend-claw/src/index.js')
       this.clawWs = useClawWebSocket()
       this.clawWs.agent.initialize(httpServer)
-      this.clawWs.runtime.initialize(httpServer)
+      this.clawWs.workspaceHost.initialize(httpServer)
       initClawSystemEvents(this.system)
     }
-    this.system.initialize(httpServer)
   }
 
   /** Returns aggregated connection statistics. */
   getStats() {
     return {
       ...(this.clawWs
-        ? { ...this.clawWs.node.getStats(), ...this.clawWs.agent.getStats() }
+        ? {
+            ...this.clawWs.agent.getStats(),
+            ...this.clawWs.workspaceHost.getStats(),
+            ...this.clawWs.workflow.getStats(),
+          }
         : {}),
       ...this.system.getStats(),
     }

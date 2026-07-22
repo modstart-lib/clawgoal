@@ -11,8 +11,12 @@ CREATE TABLE IF NOT EXISTS claw_agent_tool (
   session_id    INTEGER  NOT NULL DEFAULT 0,
   -- 工具调用唯一 ID（与 tool:start/tool:end 事件中的 toolCallId 对应）
   tool_call_id  TEXT     NOT NULL DEFAULT '',
-  -- 工具名称（如 runtime_execute、shell、web 等）
+  -- 工具名称（如 workspace_host_execute、shell、web 等）
   tool_name     TEXT     NOT NULL DEFAULT '',
+  -- 显示标题（reasoning 或 label）
+  title         TEXT     NOT NULL DEFAULT '',
+  -- JSON: 消息 meta 字段（含 toolCallId、label 等）
+  meta          TEXT     NOT NULL DEFAULT '{}',
   -- 调用参数 JSON
   params        TEXT     NOT NULL DEFAULT '{}',
   -- running | success | error
@@ -21,8 +25,10 @@ CREATE TABLE IF NOT EXISTS claw_agent_tool (
   duration_ms   INTEGER  NOT NULL DEFAULT 0,
   -- 工具返回结果（截断后）
   result        TEXT     NOT NULL DEFAULT '',
-  -- 详细执行日志（逐行追加，适合 runtime_execute 等长日志工具）
-  logs          TEXT     NOT NULL DEFAULT ''
+  -- 详细执行日志（逐行追加，适合 workspace_host_execute 等长日志工具）
+  logs          TEXT     NOT NULL DEFAULT '',
+  -- 关联的 claw_agent_message.id，0 表示无对应消息
+  msg_id        INTEGER  NOT NULL DEFAULT 0
 );
 
 CREATE TRIGGER IF NOT EXISTS claw_agent_tool_updated_at

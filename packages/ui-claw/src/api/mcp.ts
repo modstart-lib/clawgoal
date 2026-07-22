@@ -1,5 +1,10 @@
 import apiClient from './client'
 
+export interface IconConfig {
+  icon: string
+  color: string
+}
+
 export type McpType = 'stdio' | 'sse' | 'http'
 
 export interface McpRow {
@@ -19,6 +24,8 @@ export interface McpRow {
     description: string
     inputSchema: Record<string, unknown>
   }> | null
+  /** 图标配置 { icon, color } */
+  icon?: IconConfig | null
 }
 
 export interface StdioMcpConfig {
@@ -41,6 +48,7 @@ export interface AddMcpInput {
   enable?: boolean
   config?: McpConfig
   description?: string
+  icon?: IconConfig | null
 }
 
 export interface UpdateMcpInput {
@@ -51,6 +59,7 @@ export interface UpdateMcpInput {
   enable?: boolean
   config?: McpConfig
   description?: string
+  icon?: IconConfig | null
 }
 
 export const getMcpList = async (): Promise<McpRow[]> => {

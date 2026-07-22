@@ -12,6 +12,10 @@ class DefaultEdgeModel extends BezierEdgeModel {
   getEdgeStyle() {
     const style = super.getEdgeStyle()
     const status = (this.properties as any)?.status
+    // 选中连线高亮
+    if (this.isSelected) {
+      return { ...style, stroke: '#f97316', strokeWidth: 2.5 }
+    }
     if (status === 'running-mode') {
       return {
         ...style,

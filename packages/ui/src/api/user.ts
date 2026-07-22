@@ -27,7 +27,7 @@ export const getUserList = async (
 export const addUser = async (data: {
   username: string
   password: string
-  tenantId: number
+  tenantId?: number
   isCreator?: boolean
 }): Promise<UserRecord> => {
   const response = await apiClient.post('/user/add', data)

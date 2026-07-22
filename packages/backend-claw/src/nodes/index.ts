@@ -8,6 +8,10 @@ import AgentToolSchedule from './AgentTool/schedule.js'
 import AgentSubgraphSchedule from './AgentSubgraph/schedule.js'
 import ContextRouterSchedule from './ContextRouter/schedule.js'
 import AgentCodeSchedule from './AgentCode/schedule.js'
+import PromptTextSchedule from './PromptText/schedule.js'
+import AsksSchedule from '../workflow/nodes/Asks/schedule.js'
+import McpToolsCallSchedule from '../workflow/nodes/McpToolsCall/schedule.js'
+import ChatOutputSchedule from '../workflow/nodes/ChatOutput/schedule.js'
 
 export function registerAgentNodes() {
   extendScheduleMap('AgentModel', AgentModelSchedule)
@@ -16,5 +20,9 @@ export function registerAgentNodes() {
   extendScheduleMap('AgentSubgraph', AgentSubgraphSchedule)
   extendScheduleMap('ContextRouter', ContextRouterSchedule)
   extendScheduleMap('AgentCode', AgentCodeSchedule)
+  extendScheduleMap('PromptText', PromptTextSchedule)
+  extendScheduleMap('Asks', AsksSchedule)
+  extendScheduleMap('McpToolsCall', McpToolsCallSchedule)
+  extendScheduleMap('ChatOutput', ChatOutputSchedule)
   extendRouterTypes('AgentCode')
 }

@@ -35,21 +35,25 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const activeMenu = ref('workItems')
+const activeMenu = ref('tasks')
 
 onMounted(() => {
   testActionSet('config.switchMenu', (menu: string) => {
     activeMenu.value = menu
   })
+  testActionSet('config.close', () => {
+    emit('update:open', false)
+  })
 })
 onUnmounted(() => {
   testActionUnset('config.switchMenu')
+  testActionUnset('config.close')
 })
 
 const menuItems = computed(() => [
   {
-    key: 'workItems',
-    label: t('claw.agent.menuWorkItems'),
+    key: 'tasks',
+    label: t('claw.agent.menuTasks'),
     icon: ClipboardList,
   },
   { key: 'cron', label: t('claw.agent.menuCron'), icon: Clock },
@@ -65,18 +69,16 @@ const menuItems = computed(() => [
   <a-modal
     :open="open"
     :title="t('claw.agent.settingsTitle')"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     destroy-on-close
     @update:open="emit('update:open', $event)"
   >
-    <div class="flex gap-4" style="min-height: 60vh">
+    <div class="flex gap-4" style="min-height: var(--modal-height-large)">
       <PageMenu v-model="activeMenu" :items="menuItems" />
       <div class="flex-1 min-w-0 overflow-auto">
-        <AgentDetailTask
-          v-if="activeMenu === 'workItems'"
-          :agent-id="agentId"
-        />
+        <AgentDetailTask v-if="activeMenu === 'tasks'" :agent-id="agentId" />
         <AgentDetailCron
           v-else-if="activeMenu === 'cron'"
           :agent-id="agentId"

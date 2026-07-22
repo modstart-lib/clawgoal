@@ -5,7 +5,7 @@
  *   1. Sets the task status to 'asking' so the dispatcher stops re-dispatching it.
  *   2. Emits a message:outgoing event with the question/options so the web UI can render them.
  *   3. Emits task:updated so the task list refreshes.
- *   4. Returns pause:true so the model loop detects and pauses execution.
+ *   4. Returns control.type='pause' so the model loop detects and pauses execution.
  *
  * Outside a task context (plain chat):
  *   - Emits message:outgoing with the question/options to the current chat.
@@ -13,10 +13,11 @@
  */
 
 import { clawDb } from '../storage/store/index.js'
-import { clawEventBus } from '../kernel/eventBus.js'
+import { eventBus } from '../event/eventBus.js'
 import { createLogger } from '../kernel/logger.js'
 import type { ToolContext, ToolDefinition, ToolResult } from '../types/index.js'
 import { clawMessage } from '../types/index.js'
+import { getSessionWorkflow } from '../kernel/sessionWorkflow.js'
 
 const logger = createLogger('tool:asks')
 
@@ -81,7 +82,14 @@ export async function asksTool(
   const sessionId = agentContext.sessionId ?? 0
   // Source: task_job if in a task context, otherwise web (session/workflow)
   const msgSource = taskId ? 'task_job' : 'web'
-  void clawEventBus.emit('message:outgoing', {
+
+  // If running inside a workflow session, attach workflow info so the frontend
+  // can merge asks into the existing workflow card (making hasAsks true → shows "已完成").
+  const wfState = sessionId > 0 ? getSessionWorkflow(sessionId) : null
+  const workflowLogId = wfState?.workflowLogId
+  const workflowName = wfState?.currentWorkflowName
+
+  void eventBus.emit('claw:message:outgoing', {
     agentId,
     chatId: 0,
     content: clawMessage.text(content ?? ''),
@@ -93,6 +101,17 @@ export async function asksTool(
       role: 'assistant',
       text: content ?? '',
       asks,
+      ...(workflowLogId
+        ? {
+            workflow: {
+              name: workflowName || '',
+              title: '',
+              status: 'paused' as const,
+              logId: workflowLogId,
+              summary: question,
+            },
+          }
+        : {}),
       actionView: actionView ?? undefined,
       source: msgSource,
       timestamp: String(Date.now()),
@@ -106,7 +125,7 @@ export async function asksTool(
       const task = clawDb.findTaskById(taskId)
       if (task && task.status === 'running') {
         clawDb.updateTaskStatus(taskId, 'asking', 'Waiting for user input')
-        void clawEventBus.emit('task:updated', { taskId, status: 'asking' })
+        void eventBus.emit('claw:task:updated', { taskId, status: 'asking' })
         logger.info({ taskId }, 'asks: task status set to asking')
       }
     } catch (err) {
@@ -116,7 +135,7 @@ export async function asksTool(
     return {
       success: true,
       output: 'asks sent — waiting for user input',
-      pause: true,
+      control: { type: 'pause', reason: 'asks' },
     }
   }
 
@@ -127,7 +146,7 @@ export async function asksTool(
     return {
       success: true,
       output: 'asks sent — waiting for user input',
-      pause: true,
+      control: { type: 'pause', reason: 'asks' },
     }
   }
 

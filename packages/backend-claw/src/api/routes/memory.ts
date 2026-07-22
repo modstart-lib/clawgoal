@@ -102,7 +102,7 @@ router.post(
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const { agentId } = req.body
-    const content = await getMemory(tenantId, userId, String(agentId))
+    const content = await getMemory(tenantId, userId, Number(agentId))
     return success(res, { content })
   })
 )
@@ -120,7 +120,7 @@ router.post(
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const { agentId, content = '' } = req.body
-    await setMemory(tenantId, userId, content, String(agentId))
+    await setMemory(tenantId, userId, content, Number(agentId))
     return success(res)
   })
 )
@@ -137,7 +137,7 @@ router.post(
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const { agentId } = req.body
-    const content = await getSoul(tenantId, userId, String(agentId))
+    const content = await getSoul(tenantId, userId, Number(agentId))
     return success(res, { content })
   })
 )
@@ -155,7 +155,7 @@ router.post(
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const { agentId, content = '' } = req.body
-    await setSoul(tenantId, userId, content, String(agentId))
+    await setSoul(tenantId, userId, content, Number(agentId))
     return success(res)
   })
 )

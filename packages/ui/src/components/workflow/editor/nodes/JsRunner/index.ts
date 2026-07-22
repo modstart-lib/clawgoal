@@ -10,6 +10,18 @@ export default {
   description: i18n.global.t('workflowNode.jsRunnerDesc'),
   component: ViewComponent,
   configComponent: ConfigComponent,
-  inputFields: [{ name: 'Value', type: 'text' as const }],
-  outputFields: [{ name: 'Value', type: 'text' as const }],
+  inputFields: [
+    {
+      name: 'Value',
+      dataType: 'object' as const,
+      widget: 'jsonEditor' as const,
+    },
+  ],
+  outputFields: [
+    {
+      name: 'Value',
+      dataType: 'object' as const,
+      widget: 'jsonEditor' as const,
+    },
+  ],
 } satisfies WorkflowNodeDef

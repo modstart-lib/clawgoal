@@ -57,7 +57,9 @@ async function handleOk() {
     const serverMsg: string = err?.response?.data?.msg || ''
     if (
       serverMsg &&
-      (serverMsg.includes('exists') || serverMsg.includes('已存在'))
+      (serverMsg.includes('exists') ||
+        serverMsg.includes('already exists') ||
+        serverMsg.includes('已存在'))
     ) {
       formErrors.name = serverMsg
     } else {
@@ -76,7 +78,7 @@ function handleCancel() {
 <template>
   <a-modal
     :open="open"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :keyboard="false"
     :mask-closable="false"
     :title="editingName ? $t('config.envEditTitle') : $t('config.envAddTitle')"

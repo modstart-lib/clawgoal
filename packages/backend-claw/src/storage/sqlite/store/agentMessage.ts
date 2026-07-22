@@ -38,7 +38,7 @@ export class SqliteAgentMessageStore {
       tenantId: input.tenantId,
       userId: input.userId,
       agentId: input.agentId,
-      sessionId: input.sessionId ?? 0,
+      sessionId: input.sessionId,
       role: input.role,
       content: JSON.stringify(input.content),
     })

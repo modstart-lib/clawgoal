@@ -10,12 +10,12 @@ import {
   WorkflowSchedule,
   WorkflowStatus,
 } from './type.js'
-import { resolveVariables } from './variable.js'
+import { normalizeByDataType, resolveVariables } from './variable.js'
 import { wtl } from './i18n.js'
 import type { LocaleKey } from '../locale/index.js'
 import StartSchedule from './nodes/Start/schedule.js'
 import LLMSchedule from './nodes/LLM/schedule.js'
-import IfElseSchedule from './nodes/IfElse/schedule.js'
+import ConditionSchedule from './nodes/Condition/schedule.js'
 import JsRunnerSchedule from './nodes/JsRunner/schedule.js'
 import VariableSchedule from './nodes/Variable/schedule.js'
 import RandomValueSchedule from './nodes/RandomValue/schedule.js'
@@ -23,17 +23,15 @@ import RegexExtractSchedule from './nodes/RegexExtract/schedule.js'
 import FileCopySchedule from './nodes/FileCopy/schedule.js'
 import FileMoveSchedule from './nodes/FileMove/schedule.js'
 import FileListSchedule from './nodes/FileList/schedule.js'
-import McpToolsCallSchedule from './nodes/McpToolsCall/schedule.js'
 import FunctionCallSchedule from './nodes/FunctionCall/schedule.js'
-import HttpRequestSchedule from './nodes/HttpRequest/schedule.js'
+import HttpSchedule from './nodes/Http/schedule.js'
+import HttpPollingSchedule from './nodes/HttpPolling/schedule.js'
 import DelaySchedule from './nodes/Delay/schedule.js'
-import AsksSchedule from './nodes/Asks/schedule.js'
 import SmartRouterSchedule from './nodes/SmartRouter/schedule.js'
-
 const scheduleMap = new Map<string, WorkflowSchedule>([
   ['Start', StartSchedule],
   ['LLM', LLMSchedule],
-  ['IfElse', IfElseSchedule],
+  ['Condition', ConditionSchedule],
   ['JsRunner', JsRunnerSchedule],
   ['Variable', VariableSchedule],
   ['RandomValue', RandomValueSchedule],
@@ -41,11 +39,10 @@ const scheduleMap = new Map<string, WorkflowSchedule>([
   ['FileCopy', FileCopySchedule],
   ['FileMove', FileMoveSchedule],
   ['FileList', FileListSchedule],
-  ['McpToolsCall', McpToolsCallSchedule],
   ['FunctionCall', FunctionCallSchedule],
-  ['HttpRequest', HttpRequestSchedule],
+  ['Http', HttpSchedule],
+  ['HttpPolling', HttpPollingSchedule],
   ['Delay', DelaySchedule],
-  ['Asks', AsksSchedule],
   ['SmartRouter', SmartRouterSchedule],
 ])
 
@@ -213,7 +210,7 @@ function getNodeExecutionStatus(
       let effectiveStatus: NodeStatus = 'idle'
       if (sourceNode) {
         if (
-          sourceNode.type === 'IfElse' ||
+          sourceNode.type === 'Condition' ||
           sourceNode.type === 'SmartRouter' ||
           sourceNode.type === 'ContextRouter'
         ) {
@@ -352,6 +349,7 @@ export interface WorkflowExecuteOptions {
       runOutputs: NodeProperties['runOutputs']
       runData: NodeProperties['runData']
       data: NodeProperties['data']
+      meta: NodeProperties['meta']
     }>
   ) => void
   onNodeStart?: (
@@ -594,7 +592,7 @@ export function workflowExecute(
     const ROUTER_TYPES = [
       'Router',
       'SmartRouter',
-      'IfElse',
+      'Condition',
       'Asks',
       'ContextRouter',
       ...extraRouterTypes,
@@ -744,11 +742,14 @@ export function workflowExecute(
       // 收集 inputFields 的值（处理变量替换）
       const runInputs: Record<string, any> = {}
       for (const field of node.properties.inputFields || []) {
-        if (field.value !== undefined) {
+        const inputValue =
+          field.value !== undefined ? field.value : field.defaultValue
+        if (inputValue !== undefined) {
           runInputs[field.name] = resolveVariables(
-            field.value as any,
+            inputValue as any,
             currentVariables,
-            ''
+            '',
+            field.dataType
           )
         }
       }
@@ -756,7 +757,14 @@ export function workflowExecute(
       for (const edge of data.edges.filter((e) => e.targetNodeId === nodeId)) {
         if (edge.sourceNodeId && nodeOutputs.has(edge.sourceNodeId)) {
           const srcOutputs = nodeOutputs.get(edge.sourceNodeId)!
-          Object.assign(runInputs, srcOutputs)
+          for (const [key, value] of Object.entries(srcOutputs)) {
+            const targetField = node.properties.inputFields?.find(
+              (field) => field.name === key
+            )
+            runInputs[key] = targetField
+              ? normalizeByDataType(value, targetField.dataType)
+              : value
+          }
         }
       }
 
@@ -883,6 +891,46 @@ export function workflowExecute(
         opts.onStatusChange!(data, 'pause', nodeResult.statusMsg)
         opts.onFinish!(data, false, errors, results)
         return { success: false, errors, results }
+      }
+    }
+
+    // ── Post-processing: mark remaining idle nodes that are permanently skipped ──
+    // Nodes in non-selected branches (e.g. Condition/Router chose another path)
+    // were never queued and remain idle. Mark them as success_ignore so the
+    // execution log visualization shows "条件分支未激活" instead of "待运行".
+    // Only nodes NOT in `processed` (never queued) with all upstream sources
+    // already executed qualify — this correctly excludes cancelled/in-progress
+    // nodes that were queued but not yet processed.
+    // Iterate until convergence to cascade through chains of skipped nodes.
+    let nodeChanged = true
+    while (nodeChanged) {
+      nodeChanged = false
+      for (const node of data.nodes) {
+        if (
+          node.properties.status === 'idle' &&
+          executableNodeIds.has(node.id) &&
+          !processed.has(node.id)
+        ) {
+          const incomingEdges = data.edges.filter(
+            (edge) => edge.targetNodeId === node.id && !edge.loopEdge
+          )
+          if (incomingEdges.length === 0) continue
+          const allUpstreamExecuted = incomingEdges.every((edge) => {
+            if (!edge.sourceNodeId) return true
+            return (
+              executed.has(edge.sourceNodeId) ||
+              data.nodes.find((n) => n.id === edge.sourceNodeId)?.properties
+                ?.status === 'success_ignore'
+            )
+          })
+          if (allUpstreamExecuted) {
+            node.properties.status = 'success_ignore'
+            node.properties.statusMsg = ''
+            executed.add(node.id)
+            opts.onNodeStatusChange!(data, node.id, 'success_ignore', '')
+            nodeChanged = true
+          }
+        }
       }
     }
 

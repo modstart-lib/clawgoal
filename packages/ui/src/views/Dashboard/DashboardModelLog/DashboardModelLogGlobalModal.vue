@@ -5,7 +5,8 @@
     :open="open"
     :title="$t('config.dashboardGlobalOverview')"
     :footer="null"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="emit('update:open', false)"
   >
     <div class="py-2">

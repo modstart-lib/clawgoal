@@ -10,6 +10,7 @@ import {
   PlayCircle,
   MinusCircle,
   MousePointerClick,
+  MoreHorizontal,
 } from 'lucide-vue-next'
 import { dispatchAsksAction } from '@/composables/asksActionBus'
 
@@ -20,6 +21,19 @@ const props = defineProps<{
 
 function handleAsksAction() {
   dispatchAsksAction()
+}
+
+function dispatchNodeAction(action: string) {
+  if (!props.node?.id) return
+  window.dispatchEvent(
+    new CustomEvent('workflow-node-action', {
+      detail: {
+        action,
+        nodeId: props.node.id,
+        nodeType: props.node.type,
+      },
+    })
+  )
 }
 
 const { t } = useI18n()
@@ -95,6 +109,47 @@ const statusInfo = computed(() => {
     <span class="flex-1 text-sm font-medium truncate">{{
       properties?.title
     }}</span>
+    <a-dropdown
+      v-if="properties?.nodeActionsEnabled"
+      :trigger="['click']"
+      placement="bottomRight"
+    >
+      <a-button
+        type="text"
+        class="inline-flex h-6 w-6 shrink-0 items-center justify-center p-0"
+        @click.stop
+      >
+        <MoreHorizontal class="w-4 h-4 text-gray-500" aria-hidden="true" />
+      </a-button>
+      <template #overlay>
+        <a-menu>
+          <a-menu-item key="runToHere" @click="dispatchNodeAction('runToHere')">
+            {{ t('workflowEditor.runToHere') }}
+          </a-menu-item>
+          <a-menu-item
+            key="clearNodeRunData"
+            @click="dispatchNodeAction('clearNodeRunData')"
+          >
+            {{ t('workflowEditor.clearNodeRunData') }}
+          </a-menu-item>
+          <a-menu-item
+            key="clearAllRunData"
+            @click="dispatchNodeAction('clearAllRunData')"
+          >
+            {{ t('workflowEditor.clearAllRunData') }}
+          </a-menu-item>
+          <a-menu-divider v-if="node?.type !== 'Start'" />
+          <a-menu-item
+            v-if="node?.type !== 'Start'"
+            key="deleteNode"
+            danger
+            @click="dispatchNodeAction('deleteNode')"
+          >
+            {{ t('workflowEditor.deleteNode') }}
+          </a-menu-item>
+        </a-menu>
+      </template>
+    </a-dropdown>
     <a-button
       v-if="properties?.status === 'pause'"
       size="small"

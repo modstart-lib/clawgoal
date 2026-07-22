@@ -2,6 +2,7 @@
 import { type ModelLogRecord } from '@/api/modelLog'
 import { shareUserTempLink } from '@/api/userTempFile'
 import JSONViewer from '@/components/JSONViewer.vue'
+import MarkdownViewer from '@/components/MarkdownViewer.vue'
 import { copyText, safeJsonParse } from '@/utils/utils'
 import {
   Braces,
@@ -312,7 +313,7 @@ async function handleShare() {
                     <span class="font-semibold text-gray-500 mr-1"
                       >{{ msg.role }}:</span
                     >
-                    <span class="whitespace-pre-wrap">{{ msg.content }}</span>
+                    <MarkdownViewer :content="msg.content" text-size="xs" />
                   </div>
                 </div>
               </div>
@@ -327,9 +328,12 @@ async function handleShare() {
                   @click.stop="copyText(getSystemPrompt(req))"
                 />
                 <div
-                  class="text-xs text-gray-600 bg-gray-50 p-2 rounded border border-gray-200 whitespace-pre-wrap max-h-[20vh] overflow-auto"
+                  class="bg-gray-50 p-2 rounded border border-gray-200 max-h-[20vh] overflow-auto"
                 >
-                  {{ getSystemPrompt(req) }}
+                  <MarkdownViewer
+                    :content="getSystemPrompt(req)"
+                    text-size="xs"
+                  />
                 </div>
               </div>
             </template>
@@ -399,9 +403,12 @@ async function handleShare() {
               "
             />
             <div
-              class="text-xs text-gray-600 bg-gray-50 p-2 rounded border border-gray-200 whitespace-pre-wrap max-h-[20vh] overflow-auto"
+              class="bg-gray-50 p-2 rounded border border-gray-200 max-h-[20vh] overflow-auto"
             >
-              {{ getResponseText(props.record.responseBody) }}
+              <MarkdownViewer
+                :content="getResponseText(props.record.responseBody) ?? ''"
+                text-size="xs"
+              />
             </div>
           </div>
         </div>

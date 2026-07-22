@@ -11,8 +11,24 @@ export default {
   component: ViewComponent,
   configComponent: ConfigComponent,
   inputFields: [
-    { name: 'Src', type: 'text' as const },
-    { name: 'Dest', type: 'text' as const },
+    {
+      name: 'Src',
+      title: i18n.global.t('workflowEditor.fileSource'),
+      dataType: 'string' as const,
+      widget: 'filePicker' as const,
+    },
+    {
+      name: 'Dest',
+      title: i18n.global.t('workflowEditor.fileTarget'),
+      dataType: 'string' as const,
+      widget: 'input' as const,
+    },
   ],
-  outputFields: [{ name: 'File', type: 'text' as const }],
+  outputFields: [
+    {
+      name: 'File',
+      dataType: 'string' as const,
+      widget: 'filePicker' as const,
+    },
+  ],
 } satisfies WorkflowNodeDef

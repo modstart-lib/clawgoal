@@ -4,7 +4,7 @@
     :mask-closable="false"
     :open="open"
     :title="project ? t('claw.project.editTitle') : t('claw.project.addTitle')"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :confirm-loading="saving"
     @cancel="$emit('update:open', false)"
     @ok="handleSave"
@@ -103,7 +103,7 @@
           class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5"
           >{{ t('claw.project.logoLabel') }}</label
         >
-        <ImageCoverSelector v-model="form.logo" build-in-type="cover" />
+        <IconSelector v-model="form.logo" />
       </div>
     </div>
   </a-modal>
@@ -112,7 +112,7 @@
 <script setup lang="ts">
 import { addProject, editProject, type ProjectItem } from '@/claw/api/project'
 import ColorSelector from '@/components/ColorSelector.vue'
-import ImageCoverSelector from '@/components/ImageCoverSelector.vue'
+import IconSelector from '@/components/IconSelector.vue'
 import { message } from 'ant-design-vue'
 import dayjs from 'dayjs'
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
@@ -171,6 +171,7 @@ const handleSave = async () => {
     return
   }
   saving.value = true
+  let saved: ProjectItem | null = null
   try {
     const payload = {
       title: form.title.trim(),
@@ -184,14 +185,15 @@ const handleSave = async () => {
       dueAt: form.dueAt ? dayjs(form.dueAt).format('YYYY-MM-DD') : undefined,
     }
     if (props.project) {
-      await editProject(props.project.id, payload)
+      saved = await editProject(props.project.id, payload)
       message.success(t('claw.project.saveSuccess'))
     } else {
-      await addProject(payload)
+      saved = await addProject(payload)
       message.success(t('claw.project.addSuccess'))
     }
     emit('refresh')
     emit('update:open', false)
+    return saved
   } catch (e: any) {
     message.error(
       e.message ||
@@ -199,15 +201,30 @@ const handleSave = async () => {
           ? t('claw.project.updateFailed')
           : t('claw.project.saveFailed'))
     )
+    return undefined
   } finally {
     saving.value = false
   }
 }
 
 onMounted(() => {
-  testActionSet('clawProject.add.fill', () => {
-    form.title = `测试项目_${Date.now()}`
-  })
+  testActionSet(
+    'clawProject.add.fill',
+    (
+      data?:
+        | string
+        | {
+            title?: string
+            description?: string
+            status?: string
+          }
+    ) => {
+      const options = typeof data === 'string' ? { title: data } : data
+      form.title = options?.title || `测试项目_${Date.now()}`
+      form.description = options?.description || ''
+      form.status = options?.status || 'active'
+    }
+  )
   testActionSet('clawProject.add.submit', () => handleSave())
 })
 onUnmounted(() => {

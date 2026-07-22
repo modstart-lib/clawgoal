@@ -40,7 +40,7 @@ const selectOptions = computed(() =>
   <!-- 大屏: 侧边列表 -->
   <aside class="hidden sm:block w-44 shrink-0 sticky top-4 self-start">
     <div
-      class="bg-white/70 dark:bg-gray-800/70 backdrop-blur-xl border border-gray-200/80 dark:border-gray-700/80 rounded-lg p-3 relative overflow-hidden flex flex-col"
+      class="bg-white/70 dark:bg-gray-800/70 backdrop-blur-xl border border-gray-200/80 dark:border-gray-700/80 rounded-lg p-5 relative overflow-hidden flex flex-col"
     >
       <div
         class="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-primary/5 to-primary-hover/5 rounded-full blur-3xl -mr-16 -mt-16 pointer-events-none"

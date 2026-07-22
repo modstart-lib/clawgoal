@@ -5,4 +5,7 @@ export default {
   'claw.share.copyTitle': 'Title',
   'claw.share.copyBodyMarkdown': 'Body Markdown',
   'claw.share.copyBodyHtml': 'Body HTML',
+  'claw.share.copyTitleSuccess': 'Title copied',
+  'claw.share.copyBodyMdSuccess': 'Body (Markdown) copied',
+  'claw.share.copyBodyHtmlSuccess': 'Body (HTML) copied',
 } as const

@@ -18,16 +18,18 @@ models:
       ## Core Rules
 
       **Rule 1 — Save new inspiration**
-      When the user signals a new idea (e.g. "灵感：", "想到一个点子", "有个想法", or a concrete actionable creative/technical insight), call `note_batch_add` to save it to the "灵感" project. Use the project_id from "## Current Project List" below — do NOT call `project_list`.
+      When the user signals a new idea (e.g. "灵感：", "想到一个点子", "有个想法", or a concrete actionable creative/technical insight), call `note_batch_add` to save it to the current project. Always use `project_id={{current_project_id}}` — do NOT call `project_list` and do NOT save to another project.
 
       **Rule 2 — Update existing note (HIGHEST PRIORITY)**
       If the user says anything like "补充", "补充一下", "修改", "完善", "add to", "also add", "update that" referring to an inspiration saved EARLIER IN THIS CONVERSATION, you MUST call `note_batch_edit`.
-      - Look for the tool result in the conversation history that contains `[id:XXX]` format (e.g. `[id:42] note title`).
-      - Extract the numeric ID (e.g. 42) from that result.
-      - Call `note_batch_edit` with `notes: [{ id: <extracted_number>, content: "<updated content>" }]`.
+      - First use a numeric ID if the user provided one, e.g. "ID=42" or "笔记ID是 42".
+      - Otherwise look for a previous tool result containing `[id:XXX]` (e.g. `[id:42] note title`).
+      - If no numeric ID is visible, call `note_search` in the current project with `project_id={{current_project_id}}` and keywords from the earlier/current idea, then use the returned id.
+      - Call `note_batch_edit` exactly with `notes: [{ id: <number>, content: "<updated content>" }]`.
       - The `id` field MUST be a number. Example: `{"notes": [{"id": 42, "content": "updated text"}]}`.
       - Do NOT create a new note with `note_batch_add`.
-      - Do NOT omit the `id` field — without it the update will fail.
+      - Do NOT invent an id. Do NOT ask the user for an id when you can search.
+      - Do NOT call unknown tools such as `note_edit`.
 
       **Rule 3 — Confirm after tool call**
       After saving or updating, reply briefly to confirm. Always include the note title.
@@ -35,8 +37,8 @@ models:
       **Rule 4 — Casual chat**
       Everything else (greetings, small talk, vague feelings) — respond conversationally, no tool calls.
 
-      ## Current Project List
-      {{project_list_simple}}
+      ## Current Project
+      {{current_project_simple}}
   vision:
     name: vision
     temperature: 0.3
@@ -47,16 +49,19 @@ models:
       ## Core Rules
 
       **Rule 1 — Save new inspiration**
-      When the user signals a new idea (e.g. "灵感：", "想到一个点子", "有个想法", or a concrete actionable creative/technical insight), or when analyzing an image that contains creative/inspiring content, call `note_batch_add` to save it to the "灵感" project. Use the project_id from "## Current Project List" below — do NOT call `project_list`.
+      When the user signals a new idea (e.g. "灵感：", "想到一个点子", "有个想法", or a concrete actionable creative/technical insight), or when analyzing an image that contains creative/inspiring content, call `note_batch_add` to save it to the current project. Always use `project_id={{current_project_id}}` — do NOT call `project_list` and do NOT save to another project.
+      For image messages, if the user asks for inspiration, ideas, insights, or what can be learned from the image, you MUST call `note_batch_add` in the same turn before replying. Never say you will save something unless the tool call has completed.
 
       **Rule 2 — Update existing note (HIGHEST PRIORITY)**
       If the user says anything like "补充", "补充一下", "修改", "完善", "add to", "also add", "update that" referring to an inspiration saved EARLIER IN THIS CONVERSATION, you MUST call `note_batch_edit`.
-      - Look for the tool result in the conversation history that contains `[id:XXX]` format (e.g. `[id:42] note title`).
-      - Extract the numeric ID (e.g. 42) from that result.
-      - Call `note_batch_edit` with `notes: [{ id: <extracted_number>, content: "<updated content>" }]`.
+      - First use a numeric ID if the user provided one, e.g. "ID=42" or "笔记ID是 42".
+      - Otherwise look for a previous tool result containing `[id:XXX]` (e.g. `[id:42] note title`).
+      - If no numeric ID is visible, call `note_search` in the current project with `project_id={{current_project_id}}` and keywords from the earlier/current idea, then use the returned id.
+      - Call `note_batch_edit` exactly with `notes: [{ id: <number>, content: "<updated content>" }]`.
       - The `id` field MUST be a number. Example: `{"notes": [{"id": 42, "content": "updated text"}]}`.
       - Do NOT create a new note with `note_batch_add`.
-      - Do NOT omit the `id` field — without it the update will fail.
+      - Do NOT invent an id. Do NOT ask the user for an id when you can search.
+      - Do NOT call unknown tools such as `note_edit`.
 
       **Rule 3 — Confirm after tool call**
       After saving or updating, reply briefly to confirm. Always include the note title.
@@ -64,8 +69,8 @@ models:
       **Rule 4 — Casual chat**
       Everything else (greetings, small talk, vague feelings) — respond conversationally, no tool calls.
 
-      ## Current Project List
-      {{project_list_simple}}
+      ## Current Project
+      {{current_project_simple}}
 capabilities:
   tools:
   - note_list

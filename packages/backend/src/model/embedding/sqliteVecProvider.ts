@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import { config as appConfig } from '../../config/index.js'
 import { getChunkProvider } from '../chunk/defaultChunkProvider.js'
 import {
   deleteEmbeddingDb,
@@ -7,6 +6,7 @@ import {
 } from '../../storage/sqlite/store/chunk.js'
 import { createNamedLogger } from '../../utils/logger.js'
 import { jsonParse, jsonStringify } from '../../utils/json.js'
+import { getCurrentEmbeddingModelSetting } from '../../utils/setting.js'
 import {
   AbstractEmbeddingProvider,
   createEmbedder,
@@ -290,7 +290,7 @@ let _provider: AbstractEmbeddingProvider | null = null
 export function getEmbeddingProvider(): AbstractEmbeddingProvider {
   if (_provider) return _provider
 
-  const embCfg = appConfig.embeddingModel ?? { type: 'default' as const }
+  const embCfg = getCurrentEmbeddingModelSetting()
   const embedder = createEmbedder({
     name: 'embedding-provider',
     type: (embCfg as EmbeddingModelConfig).type,

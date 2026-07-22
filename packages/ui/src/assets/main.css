@@ -51,6 +51,12 @@ html.dark {
     top: 5vh;
 }
 
+:root {
+    --modal-width-default: 800px;
+    --modal-width-large: 90vw;
+    --modal-height-large: calc(100vh - 150px);
+}
+
 .ant-btn-primary {
     box-shadow: none;
 }

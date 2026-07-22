@@ -36,7 +36,7 @@ const open = ref(false)
     v-if="details?.length"
     v-model:open="open"
     :footer="null"
-    :width="'min(680px, 92vw)'"
+    width="var(--modal-width-default)"
     :title="summary"
     @click.stop
   >

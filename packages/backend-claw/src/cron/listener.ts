@@ -1,7 +1,7 @@
 /**
  * Cron event listener.
  *
- * Subscribes to `cron:start` and `cron:end` events on the clawEventBus and
+ * Subscribes to `cron:start` and `cron:end` events on the eventBus and
  * forwards them as outgoing messages from the Supervisor agent so that
  * operators receive real-time notifications about cron task lifecycle:
  *
@@ -17,9 +17,10 @@
  */
 
 import { agentManager } from '../agent/index.js'
-import type { CronEndEvent, CronStartEvent } from '../kernel/eventBus.js'
-import { clawEventBus } from '../kernel/eventBus.js'
+import type { CronEndEvent, CronStartEvent } from '../event/eventBus.js'
+import { eventBus } from '../event/eventBus.js'
 import { createLogger } from '../kernel/logger.js'
+import { createNewSession } from '../storage/sessionManager.js'
 import type { AgentContext } from '../types/index.js'
 import { clawMessage } from '../types/index.js'
 import { getAgentLogger } from '../utils/logger.js'
@@ -54,10 +55,18 @@ function sendMessage(text: string, isError = false): void {
     logger.warn('no supervisor agent found, skipping cron notification')
     return
   }
+  const sessionId = createNewSession(
+    supervisor.tenantId,
+    supervisor.userId,
+    supervisor.id,
+    0,
+    text.slice(0, 100)
+  )
   // DB 持久化由 agentLog.ts 通过 message:outgoing 事件驱动
-  clawEventBus.emit('message:outgoing', {
+  eventBus.emit('claw:message:outgoing', {
     agentId: supervisor.id,
     chatId: CRON_CHAT_ID,
+    sessionId,
     content: clawMessage.text(text),
     userId: supervisor.userId,
     source: 'cron',
@@ -67,7 +76,7 @@ function sendMessage(text: string, isError = false): void {
       tenantId: supervisor.tenantId,
       userId: supervisor.userId,
       agentId: Number(supervisor.id),
-      sessionId: 0,
+      sessionId,
     } satisfies AgentContext,
   })
 }
@@ -186,8 +195,8 @@ export function initCronListener(): void {
   if (_initialized) return
   _initialized = true
 
-  clawEventBus.on('cron:start', onCronStart)
-  clawEventBus.on('cron:end', onCronEnd)
+  eventBus.on('claw:cron:start', onCronStart)
+  eventBus.on('claw:cron:end', onCronEnd)
 
   logger.info('Cron listener registered (cron:start, cron:end)')
 }

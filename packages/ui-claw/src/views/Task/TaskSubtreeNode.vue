@@ -32,7 +32,7 @@ const addSubtaskVisible = ref(false)
     "
   >
     <div
-      class="flex items-center gap-2 py-1.5 px-2 rounded hover:bg-gray-50 dark:hover:bg-gray-800/50 cursor-pointer group"
+      class="flex items-center gap-2 py-1.5 pr-2 pl-0 rounded hover:bg-gray-50 dark:hover:bg-gray-800/50 cursor-pointer group"
       @click="emit('view-detail', node.id)"
     >
       <!-- 展开/折叠 -->

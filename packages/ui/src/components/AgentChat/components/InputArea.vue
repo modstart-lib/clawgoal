@@ -167,8 +167,9 @@
             class="bg-transparent! border-0! text-sm shadow-none! px-0! pb-0! resize-none! hover:bg-transparent focus:bg-transparent"
             @keydown="handleKeydown"
           />
-          <!-- 快捷键切换提示（绝对定位到右下角） -->
+          <!-- 快捷键切换提示（绝对定位到右下角），仅在输入框为空时显示 -->
           <span
+            v-if="userInput === ''"
             class="absolute bottom-4 right-3.5 text-[10px] text-gray-400 hover:text-blue-500 cursor-pointer select-none transition-colors leading-none"
             :title="
               enterToSubmit
@@ -427,13 +428,33 @@ const sendMessage = () => {
   toolsPanelVisible.value = false
 }
 
-defineExpose({
-  clearInput: () => {
+const clearInput = () => {
+  userInput.value = ''
+  selectedImages.value = []
+  selectedFiles.value = []
+}
+
+const getState = () => ({
+  text: userInput.value,
+  images: selectedImages.value.map((img) => ({ ...img })),
+  files: selectedFiles.value.map((f) => ({ ...f })),
+})
+
+const setState = (
+  state: { text: string; images: any[]; files: any[] } | null
+) => {
+  if (state) {
+    userInput.value = state.text
+    selectedImages.value = state.images
+    selectedFiles.value = state.files
+  } else {
     userInput.value = ''
     selectedImages.value = []
     selectedFiles.value = []
-  },
-})
+  }
+}
+
+defineExpose({ clearInput, getState, setState })
 </script>
 
 <style scoped>

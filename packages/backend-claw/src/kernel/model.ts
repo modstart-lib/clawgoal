@@ -12,10 +12,9 @@ import {
   ToolMessage,
 } from '@langchain/core/messages'
 import { getEncoding } from 'js-tiktoken'
-import type pino from 'pino'
 import { safeJsonParse } from '../../../backend/src/utils/json.js'
-import type { ModelConfig } from '../../../backend/src/config'
-import { getModelConfigList } from '../../../backend/src/config'
+import type { ModelConfig } from '../../../backend/src/utils/setting.js'
+import { getModelConfigList } from '../../../backend/src/utils/setting.js'
 import { getUserLang } from '../../../backend/src/locale/index.js'
 import {
   modelCall,
@@ -29,7 +28,9 @@ import {
   upsertMemory as upsertAgentDailyMemory,
 } from '../memory/agentMemory.js'
 import { toolRegistry } from '../tools'
+import { formatToolResultForModel } from '../../../backend/src/agent/tools/index.js'
 import { agentManager } from '../agent/index.js'
+import { skillRegistry } from '../skills/index.js'
 import { clawDb } from '../storage/store/index.js'
 import {
   type Agent,
@@ -39,7 +40,8 @@ import {
   type ModelRef,
   type ToolPermission,
 } from '../types'
-import { clawEventBus } from './eventBus.js'
+import type { AgentMessageContent } from '../storage/store/types.js'
+import { eventBus } from '../event/eventBus.js'
 import { createLogger } from './logger.js'
 import { getAgentLogger } from '../utils/logger.js'
 import { resolvePlaceholders } from './promptPlaceholders.js'
@@ -50,11 +52,93 @@ const logger = createLogger('model')
 /** Default maximum tool call rounds per user message (when not set in agent config) */
 const DEFAULT_MAX_TOOL_ROUNDS = 20
 
-/**
- * Sentinel string returned by processMessage when the agentic loop is paused due to maxToolRounds.
- * Callers (gateway, websocket) must NOT emit a message:outgoing for this value.
- */
-export const MAX_ROUNDS_SENTINEL = '__MAX_ROUNDS_REACHED__' as const
+export function buildToolAndSkillPromptSections(
+  toolDefsForPrompt: Array<{ name: string; description: string }> = []
+): string[] {
+  const sections: string[] = []
+  const hasSkillsSearchTool = toolDefsForPrompt.some(
+    (t) => t.name === 'skills_search'
+  )
+
+  if (toolDefsForPrompt.length > 0) {
+    const toolDefsForNoneMCP = toolDefsForPrompt.filter(
+      (t) => !t.name.startsWith('mcp_')
+    )
+    const toolLines = toolDefsForNoneMCP.map(
+      (t) => `- ${t.name}: ${t.description.split('\n')[0].trim()}`
+    )
+    const hasMcpTools = toolDefsForPrompt.length !== toolDefsForNoneMCP.length
+    if (hasMcpTools) {
+      toolLines.push(
+        `- mcp_: \`mcp_\` prefixed tools are extensions provided by MCP services.`
+      )
+    }
+
+    const usageRules = [
+      '> ⚠️ ONLY use tools explicitly listed above. DO NOT invent tools.',
+    ]
+    if (toolDefsForPrompt.some((t) => t.name === 'workflow_execute')) {
+      usageRules.push(
+        '> For workflow_execute, first use workflow_list when input fields are unclear. Only fill inputs explicitly listed by workflow_list; hidden preset inputs are already configured and must not be asked for or supplied.'
+      )
+    }
+    if (hasSkillsSearchTool) {
+      usageRules.push(
+        '> If asked about your skills or capabilities, use the `skills_search` tool.'
+      )
+    } else {
+      usageRules.push(
+        '> If asked about your skills or capabilities, answer from the role, active instructions, and listed tools. Do not call an unlisted skill-discovery tool.'
+      )
+    }
+
+    sections.push(`## Available Tools (可用工具)
+${toolLines.join('\n')}
+
+${usageRules.join('\n')}`)
+  }
+
+  if (hasSkillsSearchTool) {
+    sections.push(`## Skills
+Use \`skills_search\` tool to find your Skills by keyword (omit query to list all).
+Terms: Project(项目), Objective(目标), Key Result(关键结果), Task(任务).`)
+  }
+
+  return sections
+}
+
+export type AgentLoopControl =
+  | { type: 'paused'; reason: 'maxRounds' | 'asks' }
+  | { type: 'aborted' }
+
+export type AgentLoopCompletedResult = {
+  type: 'completed'
+  text: string
+  dbContent?: AgentMessageContent
+}
+
+export type AgentLoopResult =
+  | string
+  | AgentLoopControl
+  | AgentLoopCompletedResult
+
+export function isAgentLoopControl(value: unknown): value is AgentLoopControl {
+  const v = value as Partial<AgentLoopControl>
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'type' in value &&
+    ((v.type === 'paused' &&
+      (v.reason === 'maxRounds' || v.reason === 'asks')) ||
+      v.type === 'aborted')
+  )
+}
+
+export const AgentLoopControls = {
+  maxRounds: { type: 'paused', reason: 'maxRounds' },
+  asks: { type: 'paused', reason: 'asks' },
+  aborted: { type: 'aborted' },
+} as const satisfies Record<string, AgentLoopControl>
 
 /** Internal state saved when maxToolRounds is reached, keyed by `agentId:chatId` */
 interface PendingRoundsState {
@@ -76,25 +160,143 @@ interface PendingRoundsState {
   /** Reserved for future use */
 }
 
+type PendingAgenticPauseType = 'asks' | 'maxRounds'
+
 /** Pending agentic-loop states keyed by `agentId:chatId` */
 const pendingRoundsMap = new Map<string, PendingRoundsState>()
 
 /** Returns true when an agent+chat has a paused agentic loop waiting to be continued */
-export function hasPendingRounds(agentId: number, chatId: number): boolean {
-  return pendingRoundsMap.has(`${agentId}:${chatId}`)
+export function hasPendingRounds(
+  agentId: number,
+  chatId: number,
+  sessionId?: number
+): boolean {
+  if (pendingRoundsMap.has(`${agentId}:${chatId}`)) return true
+  if (!sessionId) return false
+  const pending = getPendingRoundsState(sessionId)
+  return !!pending && pending.agent.id === agentId && pending.chatId === chatId
 }
 
 /**
- * Sentinel string returned by processMessage when the loop was aborted by the user.
+ * Determine whether the sparkCatcher agent should automatically save
+ * an image-related inspiration note after the main agentic loop finishes.
+ *
+ * This is triggered when:
+ *  - The agent role is `sparkCatcher`.
+ *  - The incoming message type is `image`.
+ *  - The `note_batch_add` tool was NOT already called by the model during the loop.
+ *  - The user's text (if any) contains inspiration-related keywords (e.g. 灵感, idea).
+ *    If the user text is empty (pure image message), it always triggers a save.
+ *
+ * @param agent   - The current agent (must have roleName === 'sparkCatcher').
+ * @param content - The incoming message content, checked for image type.
+ * @param userText - The user's text accompanying the image.
+ * @returns `true` if the kernel should force an auto-save of the inspiration note.
  */
-export const ABORT_SENTINEL = '__ABORT__' as const
+function shouldForceImageInspirationSave(
+  agent: Agent,
+  content: ClawMessage,
+  userText: string
+): boolean {
+  if (agent.roleName !== 'sparkCatcher' || content.type !== 'image')
+    return false
+  const text = userText.trim().toLowerCase()
+  if (!text) return true
+  return (
+    text.includes('灵感') ||
+    text.includes('想法') ||
+    text.includes('启发') ||
+    text.includes('insight') ||
+    text.includes('idea')
+  )
+}
 
 /**
- * Sentinel string returned by processMessage when the asks tool paused the loop.
- * Callers (dispatcher) must NOT overwrite the task status when this is returned
- * (the asks tool already set it to 'asking').
+ * Build the arguments object for `note_batch_add` tool call to save an image
+ * inspiration note to the current agent project.
+ *
+ * @param agent    - The current agent, used to resolve its owning project.
+ * @param content  - The incoming message content, used to extract the image URL.
+ * @param userText - The user's text, from which the idea title/content is derived.
+ * @returns An object ready to pass as `args` to `note_batch_add`.
  */
-export const ASKS_SENTINEL = '__ASKS_WAITING__' as const
+function buildImageInspirationNoteArgs(
+  agent: Agent,
+  content: ClawMessage,
+  userText: string
+): { project_id: number; notes: Array<{ title: string; content: string }> } {
+  const projectId = agent.projectId ?? 0
+  const source = content.image?.url ? `\n\n图片：${content.image.url}` : ''
+  const ideaText = userText.replace(/^灵感[:：]\s*/, '').trim()
+  const title =
+    ideaText && ideaText.length <= 36
+      ? ideaText
+      : ideaText
+        ? ideaText.slice(0, 36)
+        : '图片灵感记录'
+
+  return {
+    project_id: projectId,
+    notes: [
+      {
+        title,
+        content: `${ideaText || '从图片消息中提取并保存的灵感。'}${source}`,
+      },
+    ],
+  }
+}
+
+function shouldForceSparkCatcherNoteEdit(
+  agent: Agent,
+  userText: string
+): boolean {
+  if (agent.roleName !== 'sparkCatcher') return false
+  const text = userText.trim().toLowerCase()
+  if (!text) return false
+  return (
+    text.includes('补充') ||
+    text.includes('修改') ||
+    text.includes('完善') ||
+    text.includes('update that') ||
+    text.includes('also add') ||
+    text.includes('add to')
+  )
+}
+
+function findLatestNoteIdFromSession(sessionId: number): number | undefined {
+  const rows = clawDb.listAgentMessageRawBySession(sessionId, 200)
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const item = safeJsonParse(
+      rows[i]!.message,
+      {} as { content?: unknown },
+      'sparkCatcher.rawMessage'
+    )
+    const content =
+      typeof item.content === 'string'
+        ? item.content
+        : JSON.stringify(item.content ?? '')
+    const match = content.match(/\[id:(\d+)\]/)
+    if (match) return Number(match[1])
+  }
+  return undefined
+}
+
+function buildSparkCatcherNoteEditArgs(
+  sessionId: number,
+  userText: string
+): { notes: Array<{ id: number; content: string }> } | undefined {
+  const noteId = findLatestNoteIdFromSession(sessionId)
+  if (!noteId) return undefined
+  const content = userText.replace(/^补充一下刚才那个灵感[:：]\s*/, '').trim()
+  return {
+    notes: [
+      {
+        id: noteId,
+        content: content || userText.trim(),
+      },
+    ],
+  }
+}
 
 /** Pending agentic-loop state saved when the asks tool pauses execution, keyed by taskId */
 interface PendingAsksState {
@@ -112,22 +314,30 @@ interface PendingAsksState {
   userText: string
 }
 
-/** Retrieve and remove the pending asks state for a session (used by dispatcher on resume).
- * First checks DB (survives restarts); if found, reconstructs PendingAsksState. */
-export function popPendingAsksState(
-  sessionId: number
-): PendingAsksState | undefined {
-  const row = clawDb.popAgentic(sessionId)
-  if (!row) return undefined
+function parsePendingAgenticData(
+  sessionId: number,
+  expectedType: PendingAgenticPauseType
+): (PendingAsksState & { pauseType: PendingAgenticPauseType }) | undefined {
+  const row = clawDb.getAgentic(sessionId)
+  if (!row?.agentic_data) return undefined
 
-  const d = safeJsonParse(row.agentic_data, null, 'kernel.model.agenticData')
+  const d = safeJsonParse(
+    row.agentic_data,
+    {} as Record<string, any>,
+    'kernel.model.agenticData'
+  )
   if (!d) return undefined
+  const pauseType: PendingAgenticPauseType = d.pauseType ?? 'asks'
+  if (pauseType !== expectedType) return undefined
+
   const agent = agentManager.get(d.agentId)
   if (!agent) {
-    logger.warn(`popPendingAsksState: agent id=${d.agentId} not found`)
+    logger.warn(`pending agentic: agent id=${d.agentId} not found`)
     return undefined
   }
+
   return {
+    pauseType,
     agent,
     chatId: d.chatId,
     sessionId: row.id,
@@ -143,10 +353,33 @@ export function popPendingAsksState(
   }
 }
 
+function getPendingRoundsState(
+  sessionId: number
+): PendingRoundsState | undefined {
+  const pending = parsePendingAgenticData(sessionId, 'maxRounds')
+  if (!pending) return undefined
+  return pending
+}
+
+/** Retrieve and remove the pending asks state for a session (used by dispatcher on resume).
+ * First checks DB (survives restarts); if found, reconstructs PendingAsksState. */
+export function popPendingAsksState(
+  sessionId: number
+): PendingAsksState | undefined {
+  const pending = parsePendingAgenticData(sessionId, 'asks')
+  if (!pending) return undefined
+  clawDb.clearAgentic(sessionId)
+  return pending
+}
+
 /** Tracks which agentId:chatId loops are currently executing */
 const processingMap = new Map<string, boolean>()
+/** Mirrors session-level running state for the session list API */
+export const runningSessions = new Set<number>()
 /** Abort requests keyed by `agentId:chatId` */
 const abortMap = new Map<string, boolean>()
+/** Abort controllers keyed by `agentId:chatId` */
+const abortControllerMap = new Map<string, AbortController>()
 
 /** Workflow-level running flag keyed by `agentId:chatId` — spans entire _runGraph duration */
 const workflowProcessingMap = new Map<string, boolean>()
@@ -187,6 +420,7 @@ export function abortAgentLoop(agentId: number, chatId: number): void {
   const key = `${agentId}:${chatId}`
   if (processingMap.get(key) || workflowProcessingMap.get(key)) {
     abortMap.set(key, true)
+    abortControllerMap.get(key)?.abort()
     logger.info(`[abort] abortMap set for agent=${agentId} chat=${chatId}`)
   }
   const cancelFn = workflowCancelMap.get(key)
@@ -214,7 +448,10 @@ const MIN_TRIM_FOR_MEMORY_REFRESH = 6
 // ─── DB-backed session history cache ─────────────────────────────────────────
 
 /** 从数据库读取会话历史消息（自动反序列化） */
-function loadSessionHistory(agentId: number, sessionId: number): BaseMessage[] {
+function loadSessionHistory(
+  _agentId: number,
+  sessionId: number
+): BaseMessage[] {
   if (sessionId <= 0) return []
   const arr = clawDb.loadSessionHistory(sessionId)
   if (!arr) return []
@@ -227,7 +464,7 @@ function loadSessionHistory(agentId: number, sessionId: number): BaseMessage[] {
 
 /** 将会话历史消息持久化到数据库 */
 function saveSessionHistory(
-  agentId: number,
+  _agentId: number,
   sessionId: number,
   messages: BaseMessage[]
 ): void {
@@ -236,7 +473,7 @@ function saveSessionHistory(
 }
 
 /** 清除指定会话的历史记录 */
-export function clearSessionHistory(agentId: number, sessionId: number): void {
+export function clearSessionHistory(_agentId: number, sessionId: number): void {
   if (sessionId > 0) {
     clawDb.clearSessionHistory(sessionId)
   }
@@ -244,7 +481,7 @@ export function clearSessionHistory(agentId: number, sessionId: number): void {
 }
 
 // Listen for session:clear events emitted by the /new command
-clawEventBus.on('session:clear', (evt) => {
+eventBus.on('claw:session:clear', (evt) => {
   clearSessionHistory(evt.agentId, evt.sessionId)
 })
 
@@ -338,7 +575,9 @@ async function buildSystemPrompt(
   memory: string,
   user: string,
   dailyMemory = '',
-  toolDefsForPrompt: Array<{ name: string; description: string }> = []
+  toolDefsForPrompt: Array<{ name: string; description: string }> = [],
+  skillNames: string[] = [],
+  userText = ''
 ): Promise<string> {
   const defaultSlot = agent.config.models?.['default']
   const slotRef: ModelRef | undefined =
@@ -363,26 +602,8 @@ async function buildSystemPrompt(
 ${soul.trim()}`)
   }
 
-  // ── Tooling section ────────────────────────────────────────────────────────────
-  if (toolDefsForPrompt.length > 0) {
-    const toolDefsForNoneMCP = toolDefsForPrompt.filter(
-      (t) => !t.name.startsWith('mcp_')
-    )
-    const toolLines = toolDefsForNoneMCP.map(
-      (t) => `- ${t.name}: ${t.description.split('\n')[0].trim()}`
-    )
-    const hasMcpTools = toolDefsForPrompt.length !== toolDefsForNoneMCP.length
-    if (hasMcpTools) {
-      toolLines.push(
-        `- mcp_: \`mcp_\` prefixed tools are extensions provided by MCP services.`
-      )
-    }
-    parts.push(`## Available Tools (可用工具)
-${toolLines.join('\n')}
-
-> ⚠️ ONLY use tools explicitly listed above. DO NOT invent tools.
-> If asked about your skills or capabilities, use the \`skills_search\` tool.`)
-  }
+  // ── Tooling / skill discovery section ─────────────────────────────────────
+  parts.push(...buildToolAndSkillPromptSections(toolDefsForPrompt))
 
   // ── User injection ─────────────────────────────────────────────────────────
   if (user && user.trim()) {
@@ -405,11 +626,6 @@ ${memory.trim()}`)
 ${dailyMemory.trim()}`)
   }
 
-  // ── Skills discovery hint ──────────────────────────────────────────────────
-  parts.push(`## Skills
-Use \`skills_search\` tool to find your Skills by keyword (omit query to list all).
-Terms: Project(项目), Objective(目标), Key Result(关键结果), Task(任务).`)
-
   // Inject current time and user language preference
   const language = await getUserLang(agent.tenantId, agent.userId)
   parts.push(buildSystemInfoPrompt(new Date(), language))
@@ -418,7 +634,24 @@ Terms: Project(项目), Objective(目标), Key Result(关键结果), Task(任务
     parts.push(slotRef?.systemPrompt.trim())
   }
 
+  const promptSkillNames = skillRegistry.selectPromptSkills(
+    skillNames,
+    userText
+  )
+  const skillPromptContext = skillRegistry.buildPromptContext(promptSkillNames)
+  if (skillPromptContext.trim()) {
+    parts.push(`## Active Skill Instructions
+The following Skill content is prompt instruction, not a tool-call protocol.
+Follow it directly. Do not invent or print tool names such as SKILL_CALL.
+
+${skillPromptContext}`)
+  }
+
   const prompt = await resolvePlaceholders(parts.join('\n\n'), {
+    agentRoleName: agent.roleName,
+    tenantId: agent.tenantId,
+    userId: agent.userId,
+    agentProjectId: agent.projectId,
     language,
     agentParam: agent.param,
   })
@@ -699,8 +932,11 @@ export async function processMessage(
   channelId?: number,
   taskId?: number,
   sessionId = 0,
-  agentContext: AgentContext
-): Promise<string> {
+  agentContext?: AgentContext
+): Promise<AgentLoopResult> {
+  if (!agentContext) {
+    throw new Error('agentContext is required')
+  }
   const logger = agentContext.logger
   // For image messages: auto-upgrade to 'vision' slot if agent config has it and caller used 'default'.
   if (
@@ -723,6 +959,7 @@ export async function processMessage(
   )
   const configuredMcps: string[] = agent.config.capabilities.mcps ?? []
   const allowedMcps: string[] = configuredMcps
+  await skillRegistry.loadAll()
 
   // 读取 Soul 和 Memory（智能体私有优先，无则读全局）
   let soul = ''
@@ -782,7 +1019,9 @@ export async function processMessage(
     memory,
     user,
     dailyMemory,
-    toolDefs
+    toolDefs,
+    agent.config.capabilities.skills,
+    userText
   )
 
   // Resolve model config list for this slot (modelCall handles retries internally)
@@ -804,10 +1043,22 @@ export async function processMessage(
     agent.config.model.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS
   let finalResponse = ''
   let rounds = 0
+  // Track which tools were actually invoked this turn so the post-loop auto-save
+  // logic can avoid duplicating a note_batch_add call the model already made.
+  const usedToolNames = new Set<string>()
+  let workflowExecuteFallback = ''
 
   const loopKey = `${agent.id}:${chatId}`
+  const abortController = new AbortController()
   processingMap.set(loopKey, true)
+  abortControllerMap.set(loopKey, abortController)
   abortMap.delete(loopKey)
+  if (sessionId > 0) runningSessions.add(sessionId)
+  eventBus.emit('claw:session:running', {
+    agentId: agent.id,
+    sessionId,
+    running: true,
+  })
 
   // 先落库 human 消息，确保原始消息顺序正确（AI 工具调用也在 loop 内落库，需在其之前写入）
   if (userText || content.type === 'image') {
@@ -869,39 +1120,63 @@ export async function processMessage(
 
         // Execute each tool call and collect results
         for (const tc of result.tools) {
+          usedToolNames.add(tc.name)
           const argsPreview = jsonStringify(tc.args).slice(0, 300)
           logger.info({ tool: tc.name, args: argsPreview }, `→ tool:start`)
 
-          await clawEventBus.emit('tool:start', {
+          await eventBus.emit('claw:tool:start', {
             agentId: agent.id,
             chatId,
+            sessionId: agentContext.sessionId,
             toolName: tc.name,
             toolCallId: tc.id,
             params: tc.args as Record<string, unknown>,
             channelId,
           })
 
-          // Track stageItem
-          const tcArgs = tc.args as Record<string, unknown>
-          const tcAction =
-            typeof tcArgs['action'] === 'string' ? tcArgs['action'] : undefined
-          const tcReasoning =
-            typeof tcArgs['reasoning'] === 'string'
-              ? tcArgs['reasoning']
-              : undefined
-
           const toolStartTs = Date.now()
           const toolResult = await toolRegistry.execute(
             tc.name,
             tc.args,
             allowedTools,
-            { agentContext, toolCallId: tc.id },
+            {
+              agentContext: {
+                ...agentContext,
+                chatId,
+                channelId,
+              },
+              toolCallId: tc.id,
+              abortSignal: abortController.signal,
+            },
             allowedMcps
           )
           const durationMs = Date.now() - toolStartTs
-          const toolOutput = toolResult.success
-            ? toolResult.output
-            : `Error: ${toolResult.error}`
+          const toolOutput = formatToolResultForModel(tc.name, toolResult)
+          if (tc.name === 'workflow_execute' && toolResult.success) {
+            const workflowName =
+              typeof tc.args?.workflow_name === 'string'
+                ? tc.args.workflow_name
+                : ''
+            if (workflowName) {
+              let status = ''
+              let summary = ''
+              try {
+                const parsed = JSON.parse(toolResult.output) as {
+                  status?: unknown
+                  summary?: unknown
+                }
+                status = typeof parsed.status === 'string' ? parsed.status : ''
+                summary =
+                  typeof parsed.summary === 'string' ? parsed.summary : ''
+              } catch {
+                summary = toolResult.output
+              }
+              const statusText = status === 'running' ? '已启动' : '已完成'
+              workflowExecuteFallback = `工作流${statusText}：${workflowName}${
+                summary ? `\n${summary}` : ''
+              }`
+            }
+          }
           logger.info(
             {
               tool: tc.name,
@@ -911,9 +1186,10 @@ export async function processMessage(
             },
             `← tool:end`
           )
-          await clawEventBus.emit('tool:end', {
+          await eventBus.emit('claw:tool:end', {
             agentId: agent.id,
             chatId,
+            sessionId: agentContext.sessionId,
             toolName: tc.name,
             toolCallId: tc.id,
             success: toolResult.success,
@@ -931,7 +1207,7 @@ export async function processMessage(
           storeRawMessage(agent.tenantId, agent.userId, sessionId, toolMsg)
 
           // If a tool paused execution in a task context, save state and break
-          if (toolResult.pause && taskId) {
+          if (toolResult.control?.type === 'pause' && taskId) {
             logger.info(
               { taskId },
               'asks tool paused the agentic loop — saving state'
@@ -941,6 +1217,7 @@ export async function processMessage(
               userId: agent.userId,
               sessionId,
               data: {
+                pauseType: 'asks',
                 agentId: agent.id,
                 chatId,
                 channelId,
@@ -956,7 +1233,8 @@ export async function processMessage(
             })
             processingMap.delete(loopKey)
             abortMap.delete(loopKey)
-            return ASKS_SENTINEL
+            abortControllerMap.delete(loopKey)
+            return AgentLoopControls.asks
           }
         }
 
@@ -969,6 +1247,9 @@ export async function processMessage(
         result.type === 'text'
           ? result.content || '(no response)'
           : '(no response)'
+      if (finalResponse === '(no response)' && workflowExecuteFallback) {
+        finalResponse = workflowExecuteFallback
+      }
       logger.info(
         { len: finalResponse.length, preview: finalResponse.slice(0, 200) },
         `[round ${rounds}] model:reply`
@@ -982,7 +1263,8 @@ export async function processMessage(
       )
       processingMap.delete(loopKey)
       abortMap.delete(loopKey)
-      return ABORT_SENTINEL
+      abortControllerMap.delete(loopKey)
+      return AgentLoopControls.aborted
     }
 
     if (rounds >= maxToolRounds && !finalResponse) {
@@ -1006,22 +1288,136 @@ export async function processMessage(
         content,
         userText,
       })
-      clawEventBus.emit('agent:maxRoundsReached', {
+      clawDb.upsertAgentic({
+        tenantId: agent.tenantId,
+        userId: agent.userId,
+        sessionId,
+        data: {
+          pauseType: 'maxRounds',
+          agentId: agent.id,
+          chatId,
+          channelId,
+          messages: serializeMessages([...appendMessages]),
+          modelConfigs,
+          modelRef: { ...modelRef },
+          maxToolRounds,
+          allowedTools,
+          allowedMcps,
+          content,
+          userText,
+        },
+      })
+      eventBus.emit('claw:agent:maxRoundsReached', {
         agentId: agent.id,
         chatId,
         channelId,
         userId: agent.userId,
+        sessionId,
       })
-      return MAX_ROUNDS_SENTINEL
+      processingMap.delete(loopKey)
+      abortMap.delete(loopKey)
+      abortControllerMap.delete(loopKey)
+      return AgentLoopControls.maxRounds
     }
   } catch (err) {
     processingMap.delete(loopKey)
     abortMap.delete(loopKey)
+    abortControllerMap.delete(loopKey)
     throw err
   }
 
+  if (
+    finalResponse &&
+    shouldForceSparkCatcherNoteEdit(agent, userText) &&
+    !usedToolNames.has('note_batch_edit') &&
+    !usedToolNames.has('note_batch_add')
+  ) {
+    const args = buildSparkCatcherNoteEditArgs(sessionId, userText)
+    if (args) {
+      const toolCallId = `auto_note_edit_${Date.now()}`
+      const aiMsg = new AIMessage({
+        content: '',
+        tool_calls: [{ id: toolCallId, name: 'note_batch_edit', args }],
+      })
+      storeRawMessage(agent.tenantId, agent.userId, sessionId, aiMsg)
+      const toolResult = await toolRegistry.execute(
+        'note_batch_edit',
+        args,
+        allowedTools,
+        {
+          agentContext: {
+            ...agentContext,
+            chatId,
+            channelId,
+          },
+          toolCallId,
+          abortSignal: abortController.signal,
+        },
+        allowedMcps
+      )
+      const toolOutput = formatToolResultForModel('note_batch_edit', toolResult)
+      storeRawMessage(
+        agent.tenantId,
+        agent.userId,
+        sessionId,
+        new ToolMessage({ content: toolOutput, tool_call_id: toolCallId })
+      )
+      if (finalResponse === '(no response)') {
+        finalResponse = '已补充更新刚才的灵感。'
+      }
+    }
+  }
+
+  // ── Auto-save image inspiration for sparkCatcher ─────────────────────────────
+  // If the model did NOT call note_batch_add during the loop but the image + user
+  // text indicates an inspiration, the kernel synthesises a tool call and executes
+  // it after the loop completes. This ensures the user's creative idea is not lost
+  // even when the model fails to invoke the tool on its own.
+  if (
+    finalResponse &&
+    shouldForceImageInspirationSave(agent, content, userText) &&
+    !usedToolNames.has('note_batch_add')
+  ) {
+    const toolCallId = `auto_note_${Date.now()}`
+    const args = buildImageInspirationNoteArgs(agent, content, userText)
+    const aiMsg = new AIMessage({
+      content: '',
+      tool_calls: [{ id: toolCallId, name: 'note_batch_add', args }],
+    })
+    storeRawMessage(agent.tenantId, agent.userId, sessionId, aiMsg)
+    const toolResult = await toolRegistry.execute(
+      'note_batch_add',
+      args,
+      allowedTools,
+      {
+        agentContext: {
+          ...agentContext,
+          chatId,
+          channelId,
+        },
+        toolCallId,
+        abortSignal: abortController.signal,
+      },
+      allowedMcps
+    )
+    const toolOutput = formatToolResultForModel('note_batch_add', toolResult)
+    storeRawMessage(
+      agent.tenantId,
+      agent.userId,
+      sessionId,
+      new ToolMessage({ content: toolOutput, tool_call_id: toolCallId })
+    )
+  }
+
+  runningSessions.delete(sessionId)
   processingMap.delete(loopKey)
   abortMap.delete(loopKey)
+  abortControllerMap.delete(loopKey)
+  eventBus.emit('claw:session:running', {
+    agentId: agent.id,
+    sessionId,
+    running: false,
+  })
 
   // ── 后处理（完全异步，不阻塞响应返回）────────────────────────────────────
   // 先立即返回 finalResponse，再在后台完成历史压缩与记忆刷新，
@@ -1071,14 +1467,18 @@ export async function processMessage(
 }
 
 // ── Continuation event handler ────────────────────────────────────────────────
-clawEventBus.on('agent:continueRounds', async (evt) => {
+eventBus.on('claw:agent:continueRounds', async (evt) => {
   const key = `${evt.agentId}:${evt.chatId}`
-  const pending = pendingRoundsMap.get(key)
+  let pending = pendingRoundsMap.get(key)
+  if (!pending && evt.sessionId) {
+    pending = getPendingRoundsState(evt.sessionId)
+  }
   if (!pending) {
     logger.warn(`[continueRounds] No pending state found for key=${key}`)
     return
   }
   pendingRoundsMap.delete(key)
+  if (evt.sessionId) clawDb.clearAgentic(evt.sessionId)
 
   const {
     agent,
@@ -1116,6 +1516,10 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
 
   let finalResponse = ''
   let rounds = 0
+  const abortController = new AbortController()
+  processingMap.set(key, true)
+  abortControllerMap.set(key, abortController)
+  abortMap.delete(key)
 
   // Re-build the systemPrompt (it may have changed since last time)
   let systemPromptText = ''
@@ -1137,7 +1541,9 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
       memory,
       user,
       dailyMemory,
-      toolDefs
+      toolDefs,
+      agent.config.capabilities.skills,
+      userText
     )
   } catch (e) {
     agentLog.warn(`[continueRounds] Failed to build system prompt: ${e}`)
@@ -1145,6 +1551,9 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
 
   try {
     while (rounds < maxToolRounds) {
+      if (abortMap.get(key)) {
+        break
+      }
       rounds++
       agentLog.debug(
         `[continueRounds] Round ${rounds} for ${agent.title} chat=${chatId}`
@@ -1184,6 +1593,12 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
 
       if (result.type === 'tools') {
         appendMessages.push(result.message)
+        storeRawMessage(
+          agent.tenantId,
+          agent.userId,
+          pendingSessionId,
+          result.message
+        )
 
         for (const tc of result.tools) {
           const argsPreview = jsonStringify(tc.args).slice(0, 300)
@@ -1191,37 +1606,34 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
             { tool: tc.name, args: argsPreview },
             `→ tool:start [continue]`
           )
-          await clawEventBus.emit('tool:start', {
+          await eventBus.emit('claw:tool:start', {
             agentId: agent.id,
             chatId,
+            sessionId: agentContext.sessionId,
             toolName: tc.name,
             toolCallId: tc.id,
             params: tc.args as Record<string, unknown>,
             channelId,
           })
 
-          const tcArgsCont = tc.args as Record<string, unknown>
-          const tcActionCont =
-            typeof tcArgsCont['action'] === 'string'
-              ? tcArgsCont['action']
-              : undefined
-          const tcReasoningCont =
-            typeof tcArgsCont['reasoning'] === 'string'
-              ? tcArgsCont['reasoning']
-              : undefined
-
           const toolStartTs = Date.now()
           const toolResult = await toolRegistry.execute(
             tc.name,
             tc.args,
             allowedTools,
-            { agentContext, toolCallId: tc.id },
+            {
+              agentContext: {
+                ...agentContext,
+                chatId,
+                channelId,
+              },
+              toolCallId: tc.id,
+              abortSignal: abortController.signal,
+            },
             allowedMcps
           )
           const durationMs = Date.now() - toolStartTs
-          const toolOutput = toolResult.success
-            ? toolResult.output
-            : `Error: ${toolResult.error}`
+          const toolOutput = formatToolResultForModel(tc.name, toolResult)
           agentLog.info(
             {
               tool: tc.name,
@@ -1232,9 +1644,10 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
             `← tool:end [continue]`
           )
 
-          await clawEventBus.emit('tool:end', {
+          await eventBus.emit('claw:tool:end', {
             agentId: agent.id,
             chatId,
+            sessionId: agentContext.sessionId,
             toolName: tc.name,
             toolCallId: tc.id,
             success: toolResult.success,
@@ -1243,8 +1656,16 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
             channelId,
           })
 
-          appendMessages.push(
-            new ToolMessage({ content: toolOutput, tool_call_id: tc.id })
+          const toolMsg = new ToolMessage({
+            content: toolOutput,
+            tool_call_id: tc.id,
+          })
+          appendMessages.push(toolMsg)
+          storeRawMessage(
+            agent.tenantId,
+            agent.userId,
+            pendingSessionId,
+            toolMsg
           )
         }
         continue
@@ -1262,20 +1683,44 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
       break
     }
   } catch (err) {
+    processingMap.delete(key)
+    abortMap.delete(key)
+    abortControllerMap.delete(key)
     agentLog.error(
       { err },
       `[continueRounds] Loop failed for agent=${agent.title} chat=${chatId}`
     )
     const continueLang = await getUserLang(agent.tenantId, agent.userId)
     const isZhContinue = continueLang !== 'en-US'
-    clawEventBus.emit('message:outgoing', {
+    eventBus.emit('claw:message:outgoing', {
       agentId: agent.id,
       chatId,
+      sessionId: agentContext.sessionId,
       content: clawMessage.text(
         `⚠️ ${isZhContinue ? '继续运行失败' : 'Continue failed'}：${err instanceof Error ? err.message : String(err)}`
       ),
       userId: agent.userId,
       isError: true,
+      channelId,
+      source: 'channel',
+      agentContext,
+    })
+    return
+  }
+
+  if (abortMap.get(key)) {
+    processingMap.delete(key)
+    abortMap.delete(key)
+    abortControllerMap.delete(key)
+    const lang = await getUserLang(agent.tenantId, agent.userId)
+    eventBus.emit('claw:message:outgoing', {
+      agentId: agent.id,
+      chatId,
+      sessionId: agentContext.sessionId,
+      content: clawMessage.text(
+        lang === 'en-US' ? 'Task aborted by user' : '任务已被用户中止'
+      ),
+      userId: agent.userId,
       channelId,
       source: 'channel',
       agentContext,
@@ -1303,16 +1748,45 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
       content,
       userText,
     })
-    clawEventBus.emit('agent:maxRoundsReached', {
+    clawDb.upsertAgentic({
+      tenantId: agent.tenantId,
+      userId: agent.userId,
+      sessionId: pendingSessionId,
+      data: {
+        pauseType: 'maxRounds',
+        agentId: agent.id,
+        chatId,
+        channelId,
+        messages: serializeMessages([...appendMessages]),
+        modelConfigs,
+        modelRef: { ...modelRef },
+        maxToolRounds,
+        allowedTools,
+        allowedMcps,
+        content,
+        userText,
+      },
+    })
+    eventBus.emit('claw:agent:maxRoundsReached', {
       agentId: agent.id,
       chatId,
       channelId,
       userId: agent.userId,
+      sessionId: pendingSessionId,
     })
+    processingMap.delete(key)
+    abortMap.delete(key)
+    abortControllerMap.delete(key)
     return
   }
 
   if (finalResponse) {
+    storeRawMessage(
+      agent.tenantId,
+      agent.userId,
+      pendingSessionId,
+      new AIMessage(finalResponse)
+    )
     // Update session cache so future turns have accurate conversation history
     const hasUserContent = userText || content.type === 'image'
     if (hasUserContent) {
@@ -1340,9 +1814,10 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
       saveSessionHistory(agent.id, pendingSessionId, cached)
     }
 
-    clawEventBus.emit('message:outgoing', {
+    eventBus.emit('claw:message:outgoing', {
       agentId: agent.id,
       chatId,
+      sessionId: pendingSessionId,
       content: clawMessage.text(finalResponse),
       userId: agent.userId,
       channelId,
@@ -1350,6 +1825,9 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
       agentContext,
     })
   }
+  processingMap.delete(key)
+  abortMap.delete(key)
+  abortControllerMap.delete(key)
 })
 
 /**
@@ -1357,7 +1835,7 @@ clawEventBus.on('agent:continueRounds', async (evt) => {
  *
  * Injects the user's answer as a new HumanMessage, then continues the loop
  * from the point where `asks` interrupted it.  Returns the final assistant
- * text or `ASKS_SENTINEL` if the agent invokes `asks` again.
+ * text or a paused control result if the agent invokes `asks` again.
  *
  * @param pending      - Frozen loop state saved by the asks sentinel handler
  * @param userReply    - The user's answer to the asks question (from task.status_remark)
@@ -1367,7 +1845,7 @@ export async function resumeFromAsks(
   pending: PendingAsksState,
   userReply: string,
   agentContext: AgentContext
-): Promise<string> {
+): Promise<AgentLoopResult> {
   const {
     agent,
     chatId,
@@ -1383,6 +1861,11 @@ export async function resumeFromAsks(
 
   const taskId = agentContext.taskId
   const agentLog = agentContext.logger
+  const loopKey = `${agent.id}:${chatId}`
+  const abortController = new AbortController()
+  processingMap.set(loopKey, true)
+  abortControllerMap.set(loopKey, abortController)
+  abortMap.delete(loopKey)
 
   agentLog.info(
     `[resumeFromAsks] Resuming after user reply: agent=${agent.title} chat=${chatId} taskId=${taskId}`
@@ -1393,6 +1876,12 @@ export async function resumeFromAsks(
     ...savedMessages,
     new HumanMessage(userReply || 'Continue.'),
   ]
+  storeRawMessage(
+    agent.tenantId,
+    agent.userId,
+    pendingSessionId,
+    appendMessages[appendMessages.length - 1]!
+  )
 
   // Carry forward stage items from the paused turn
 
@@ -1418,7 +1907,9 @@ export async function resumeFromAsks(
       memory,
       user,
       dailyMemory,
-      toolDefs
+      toolDefs,
+      agent.config.capabilities.skills,
+      userReply
     )
   } catch (e) {
     agentLog.warn(`[resumeFromAsks] Failed to build system prompt: ${e}`)
@@ -1429,6 +1920,9 @@ export async function resumeFromAsks(
 
   try {
     while (rounds < maxToolRounds) {
+      if (abortMap.get(loopKey)) {
+        break
+      }
       rounds++
       agentLog.debug(
         `[resumeFromAsks] Round ${rounds} for ${agent.title} chat=${chatId}`
@@ -1471,6 +1965,12 @@ export async function resumeFromAsks(
 
       if (result.type === 'tools') {
         appendMessages.push(result.message)
+        storeRawMessage(
+          agent.tenantId,
+          agent.userId,
+          pendingSessionId,
+          result.message
+        )
 
         for (const tc of result.tools) {
           const argsPreview = jsonStringify(tc.args).slice(0, 300)
@@ -1478,35 +1978,34 @@ export async function resumeFromAsks(
             { tool: tc.name, args: argsPreview },
             `→ tool:start [resumeFromAsks]`
           )
-          await clawEventBus.emit('tool:start', {
+          await eventBus.emit('claw:tool:start', {
             agentId: agent.id,
             chatId,
+            sessionId: agentContext.sessionId,
             toolName: tc.name,
             toolCallId: tc.id,
             params: tc.args as Record<string, unknown>,
             channelId,
           })
 
-          const tcArgs = tc.args as Record<string, unknown>
-          const tcAction =
-            typeof tcArgs['action'] === 'string' ? tcArgs['action'] : undefined
-          const tcReasoning =
-            typeof tcArgs['reasoning'] === 'string'
-              ? tcArgs['reasoning']
-              : undefined
-
           const toolStartTs = Date.now()
           const toolResult = await toolRegistry.execute(
             tc.name,
             tc.args,
             allowedTools,
-            { agentContext, toolCallId: tc.id },
+            {
+              agentContext: {
+                ...agentContext,
+                chatId,
+                channelId,
+              },
+              toolCallId: tc.id,
+              abortSignal: abortController.signal,
+            },
             allowedMcps
           )
           const durationMs = Date.now() - toolStartTs
-          const toolOutput = toolResult.success
-            ? toolResult.output
-            : `Error: ${toolResult.error}`
+          const toolOutput = formatToolResultForModel(tc.name, toolResult)
           agentLog.info(
             {
               tool: tc.name,
@@ -1517,9 +2016,10 @@ export async function resumeFromAsks(
             `← tool:end [resumeFromAsks]`
           )
 
-          await clawEventBus.emit('tool:end', {
+          await eventBus.emit('claw:tool:end', {
             agentId: agent.id,
             chatId,
+            sessionId: agentContext.sessionId,
             toolName: tc.name,
             toolCallId: tc.id,
             success: toolResult.success,
@@ -1528,12 +2028,20 @@ export async function resumeFromAsks(
             channelId,
           })
 
-          appendMessages.push(
-            new ToolMessage({ content: toolOutput, tool_call_id: tc.id })
+          const toolMsg = new ToolMessage({
+            content: toolOutput,
+            tool_call_id: tc.id,
+          })
+          appendMessages.push(toolMsg)
+          storeRawMessage(
+            agent.tenantId,
+            agent.userId,
+            pendingSessionId,
+            toolMsg
           )
 
-          // If a tool paused execution again, save state and return ASKS_SENTINEL
-          if (toolResult.pause && taskId) {
+          // If a tool paused execution again, save state and return a structured pause.
+          if (toolResult.control?.type === 'pause' && taskId) {
             agentLog.info(
               { taskId },
               '[resumeFromAsks] nested asks — saving state again'
@@ -1554,9 +2062,13 @@ export async function resumeFromAsks(
                 allowedMcps,
                 content: pending.content,
                 userText: pending.userText,
+                pauseType: 'asks',
               },
             })
-            return ASKS_SENTINEL
+            processingMap.delete(loopKey)
+            abortMap.delete(loopKey)
+            abortControllerMap.delete(loopKey)
+            return AgentLoopControls.asks
           }
         }
         continue
@@ -1576,12 +2088,67 @@ export async function resumeFromAsks(
       break
     }
   } catch (err) {
+    processingMap.delete(loopKey)
+    abortMap.delete(loopKey)
+    abortControllerMap.delete(loopKey)
     agentLog.error(
       { err },
       `[resumeFromAsks] Loop failed for agent=${agent.title} chat=${chatId}`
     )
     throw err
   }
+
+  if (abortMap.get(loopKey)) {
+    processingMap.delete(loopKey)
+    abortMap.delete(loopKey)
+    abortControllerMap.delete(loopKey)
+    return AgentLoopControls.aborted
+  }
+
+  if (rounds >= maxToolRounds && !finalResponse) {
+    clawDb.upsertAgentic({
+      tenantId: agent.tenantId,
+      userId: agent.userId,
+      sessionId: pendingSessionId,
+      data: {
+        pauseType: 'maxRounds',
+        agentId: agent.id,
+        chatId,
+        channelId,
+        messages: serializeMessages([...appendMessages]),
+        modelConfigs,
+        modelRef: { ...modelRef },
+        maxToolRounds,
+        allowedTools,
+        allowedMcps,
+        content: pending.content,
+        userText: pending.userText,
+      },
+    })
+    eventBus.emit('claw:agent:maxRoundsReached', {
+      agentId: agent.id,
+      chatId,
+      channelId,
+      userId: agent.userId,
+      sessionId: pendingSessionId,
+    })
+    processingMap.delete(loopKey)
+    abortMap.delete(loopKey)
+    abortControllerMap.delete(loopKey)
+    return AgentLoopControls.maxRounds
+  }
+
+  if (finalResponse) {
+    storeRawMessage(
+      agent.tenantId,
+      agent.userId,
+      pendingSessionId,
+      new AIMessage(finalResponse)
+    )
+  }
+  processingMap.delete(loopKey)
+  abortMap.delete(loopKey)
+  abortControllerMap.delete(loopKey)
 
   return finalResponse
 }

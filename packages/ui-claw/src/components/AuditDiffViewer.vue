@@ -74,7 +74,7 @@
         >
           <!-- 文件锚点标题 -->
           <div
-            :ref="(el) => setFileRef(proj, file.path, el)"
+            :ref="createFileRef(proj, file.path)"
             class="sticky top-0 z-10 flex items-center gap-2 px-4 py-2 bg-gray-100 border-b border-gray-200 text-xs font-mono"
           >
             <span class="text-gray-400">{{ proj }}</span>
@@ -116,6 +116,7 @@ import { useI18n } from 'vue-i18n'
 import { DiffFile, DiffModeEnum, DiffView } from '@git-diff-view/vue'
 import '@git-diff-view/vue/styles/diff-view.css'
 import ChevronRight from '~icons/lucide/chevron-right'
+import parseDiff from 'parse-diff'
 
 interface FileStats {
   path: string
@@ -153,25 +154,14 @@ function toggleProject(proj: string) {
 }
 
 function parseFiles(diff: string): FileStats[] {
-  const files: FileStats[] = []
-  let currentFile = ''
-  let adds = 0
-  let dels = 0
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('diff --git ')) {
-      if (currentFile) files.push({ path: currentFile, adds, dels })
-      const m = line.match(/b\/(.+)$/)
-      currentFile = m ? m[1] : line
-      adds = 0
-      dels = 0
-    } else if (line.startsWith('+') && !line.startsWith('+++')) {
-      adds++
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
-      dels++
-    }
-  }
-  if (currentFile) files.push({ path: currentFile, adds, dels })
-  return files
+  const parsed = parseDiff(diff)
+  return parsed
+    .filter((f): f is typeof f & { to: string } => !!f.to)
+    .map((f) => ({
+      path: f.to,
+      adds: f.additions,
+      dels: f.deletions,
+    }))
 }
 
 function filesForProject(proj: string): FileStats[] {
@@ -186,16 +176,17 @@ function buildDiffFile(proj: string, filePath: string): DiffFile | null {
   const key = proj + ':' + filePath
   if (diffFileCache.value.has(key)) return diffFileCache.value.get(key)!
   const diff = props.diffs[proj] ?? ''
+  // Use parse-diff to find the file entry and extract old/new names
+  const parsed = parseDiff(diff)
+  const fileEntry = parsed.find((f) => f.to === filePath)
+  const oldName = fileEntry?.from ?? filePath
+  const newName = fileEntry?.to ?? filePath
+  // Split by diff --git to extract raw text for the single file (needed by DiffFile constructor)
   const sections = diff.split(/^diff --git /m)
   for (const section of sections) {
     if (section.includes(`b/${filePath}`)) {
       const raw = 'diff --git ' + section
       try {
-        // 提取文件名
-        const oldMatch = raw.match(/^--- a\/(.+)$/m)
-        const newMatch = raw.match(/^\+\+\+ b\/(.+)$/m)
-        const oldName = oldMatch ? oldMatch[1] : filePath
-        const newName = newMatch ? newMatch[1] : filePath
         const instance = new DiffFile(
           oldName,
           '',
@@ -231,6 +222,10 @@ watch(
 )
 
 // 文件 ref 注册
+function createFileRef(proj: string, filePath: string) {
+  return (el: unknown) => setFileRef(proj, filePath, el)
+}
+
 function setFileRef(proj: string, filePath: string, el: unknown) {
   const key = proj + ':' + filePath
   if (el instanceof Element) {

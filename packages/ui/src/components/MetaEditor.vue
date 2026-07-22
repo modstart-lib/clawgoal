@@ -1,8 +1,12 @@
 <template>
   <div>
-    <!-- Display mode: key-value pairs or placeholder (click to edit) -->
-    <div class="cursor-pointer" @click="open = true">
-      <div v-if="entries.length > 0" class="space-y-1.5">
+    <!-- Display mode (click to edit) -->
+    <div
+      class="border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 bg-gray-50 dark:bg-gray-800/20 cursor-pointer transition-colors hover:border-primary/40 dark:hover:border-primary/60"
+      :title="$t('common.edit')"
+      @click="open = true"
+    >
+      <div v-if="entries.length > 0" class="space-y-1">
         <div
           v-for="entry in entries"
           :key="entry.key"
@@ -18,10 +22,7 @@
         </div>
       </div>
       <!-- Placeholder for empty -->
-      <div
-        v-else
-        class="text-sm text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-800/50 rounded-lg px-3 py-2 border border-dashed border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 transition-colors"
-      >
+      <div v-else class="text-sm text-gray-400 dark:text-gray-500 italic">
         {{ placeholder || '{}' }}
       </div>
     </div>
@@ -29,7 +30,7 @@
     <!-- Edit modal -->
     <a-modal
       :open="open"
-      width="min(640px, 90vw)"
+      width="var(--modal-width-default)"
       :keyboard="false"
       :mask-closable="false"
       :title="$t('common.edit')"
@@ -51,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { safeJsonParse } from '@/utils/utils'
 import CodeEditor from './CodeEditor.vue'
 
@@ -73,6 +74,14 @@ const entries = computed<Array<{ key: string; value: unknown }>>(() => {
     key,
     value,
   }))
+})
+
+watch(open, (val) => {
+  if (val) {
+    editText.value = props.modelValue
+      ? JSON.stringify(props.modelValue, null, 2)
+      : ''
+  }
 })
 
 function confirmEdit() {

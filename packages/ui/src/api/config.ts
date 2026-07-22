@@ -3,8 +3,6 @@ import apiClient from './client'
 /** A single model entry inside a provider's models list */
 export interface ModelProviderModel {
   name: string
-  /** Supported image input formats. ['url','base64'] = both (default). ['base64'] = auto-convert remote URLs. */
-  imageInputs?: string[]
   /** Default temperature for this model (0=precise, 1=creative) */
   temperature?: number
   /** Max tokens to generate per call */

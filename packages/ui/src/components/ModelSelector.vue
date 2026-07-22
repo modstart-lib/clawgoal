@@ -69,7 +69,7 @@ onMounted(async () => {
       </div>
     </a-select-option>
 
-    <!-- 内置模型分组 -->
+    <!-- 官方模型分组 -->
     <a-select-opt-group v-if="builtinVisibleModels.length > 0" key="builtin">
       <template #label>
         <div class="flex items-center gap-1.5">

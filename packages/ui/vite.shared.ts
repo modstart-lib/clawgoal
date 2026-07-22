@@ -27,8 +27,8 @@ export const sharedPlugins = [vue()]
 
 export function sharedAlias(pkgDir: string) {
   return [
-    { find: '@/claw',  replacement: path.resolve(pkgDir, '../ui-claw/src') },
-    { find: '@',       replacement: path.resolve(pkgDir, '../ui/src') },
+    { find: '@/claw', replacement: path.resolve(pkgDir, '../ui-claw/src') },
+    { find: '@', replacement: path.resolve(pkgDir, '../ui/src') },
   ]
 }
 

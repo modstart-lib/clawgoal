@@ -54,6 +54,8 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     redirect: () => {
+      const defaultType = import.meta.env.VITE_DEFAULT_APP_TYPE
+      if (defaultType) return '/' + defaultType
       const lastType = localStorage.getItem('clawgoal_sidebar_active_type')
       if (lastType) return '/' + lastType
       // Fallback: first top-level module route (single segment, no params)

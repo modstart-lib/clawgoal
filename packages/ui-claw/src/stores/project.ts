@@ -1,4 +1,5 @@
 import { listProjects, type ProjectItem } from '@/claw/api/project'
+import { systemWs } from '@/utils/system'
 import { ref, watch } from 'vue'
 
 const projects = ref<ProjectItem[]>([])
@@ -38,6 +39,11 @@ const onProjectsChange = (fn: (list: ProjectItem[]) => void): (() => void) => {
   changeListeners.add(fn)
   return () => changeListeners.delete(fn)
 }
+
+// 监听项目变更事件，自动刷新列表
+systemWs.on('claw:project:updated', () => {
+  refresh()
+})
 
 export const useProjectStore = () => {
   load()

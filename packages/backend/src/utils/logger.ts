@@ -8,7 +8,7 @@ import pino from 'pino'
 import pinoPretty from 'pino-pretty'
 import { createStream } from 'rotating-file-stream'
 import { config } from '../config'
-import { toConfigLocalTime } from './time'
+import { toConfigLocalTime, pinoConfigTimezoneTimestamp } from './time'
 
 function tryGetLogDir(): string | null {
   try {
@@ -25,22 +25,18 @@ function tryGetLogDir(): string | null {
 export let logDir: string | null = tryGetLogDir()
 
 function makeLogFilename(prefix: string) {
-  return (time: Date | number | null, _index?: number): string => {
-    const rawDate =
-      time instanceof Date ? time : time ? new Date(time) : new Date()
-    const date = toConfigLocalTime(rawDate)
-    const year = date.getUTCFullYear()
-    const month = String(date.getUTCMonth() + 1).padStart(2, '0')
-    const day = String(date.getUTCDate()).padStart(2, '0')
-    return `${prefix}-${year}${month}${day}.log`
+  return (_time: Date | number | null, index?: number): string => {
+    if (index) {
+      return `${prefix}.${index}.log`
+    }
+    return `${prefix}.log`
   }
 }
 
 function makeFileStream(prefix: string, dir: string) {
   return createStream(makeLogFilename(prefix), {
-    interval: '1d',
     maxSize: '10M',
-    maxFiles: 30,
+    maxFiles: 10,
     compress: 'gzip',
     path: dir,
   })
@@ -69,21 +65,27 @@ function buildPrettyOptions() {
 // 共享的控制台 pretty 流（全程只创建一份，避免多个 named logger 各自分配）
 let _sharedPrettyStream = pinoPretty(buildPrettyOptions())
 
-function buildLogger(filePrefix: string, dir: string | null): pino.Logger {
+// ─── 共享 system.log 滚动流（所有日志器均向其双写）───────────
+let _systemStream: ReturnType<typeof createStream> | null = null
+if (logDir) {
+  _systemStream = makeFileStream('system', logDir)
+}
+
+function buildLogger(dir: string | null): pino.Logger {
   const level = isDev || isDebugEnabled() ? 'debug' : 'info'
   const streams: pino.StreamEntry[] = [{ level, stream: _sharedPrettyStream }]
-  if (dir) {
-    streams.push({ level, stream: makeFileStream(filePrefix, dir) })
+  if (dir && _systemStream) {
+    streams.push({ level, stream: _systemStream })
   }
   // errorKey 设为 'pinoErr'：防止 pino-pretty 在收到 PINO_CONFIG 时将默认的 'err' 追加
   // 到 errorLikeObjectKeys，导致 err 字段以多行渲染。
   return pino(
-    { level, timestamp: pino.stdTimeFunctions.isoTime, errorKey: 'pinoErr' },
+    { level, timestamp: pinoConfigTimezoneTimestamp, errorKey: 'pinoErr' },
     pino.multistream(streams)
   )
 }
 
-let _loggerInstance = buildLogger('app', logDir)
+let _loggerInstance = buildLogger(logDir)
 
 export const logger = new Proxy({} as pino.Logger, {
   get(_, key) {
@@ -146,7 +148,7 @@ export function createCachedFileLogger(
   const fileStream = fs.createWriteStream(filePath, { flags: 'a' })
   const level = isDev ? 'debug' : 'info'
   const instance = pino(
-    { level, timestamp: pino.stdTimeFunctions.isoTime, errorKey: 'pinoErr' },
+    { level, timestamp: pinoConfigTimezoneTimestamp, errorKey: 'pinoErr' },
     pino.multistream([
       { level, stream: _sharedPrettyStream },
       { level, stream: fileStream },
@@ -181,17 +183,29 @@ export function reinitLogger(): void {
   const newDir = tryGetLogDir()
   if (newDir === logDir) return
   logDir = newDir
+  // 重建共享 system 流
+  if (_systemStream) {
+    try {
+      _systemStream.destroy()
+    } catch {
+      /* ignore */
+    }
+    _systemStream = null
+  }
+  if (logDir) {
+    _systemStream = makeFileStream('system', logDir)
+  }
   // 仅释放命名 logger（key 以 'named:' 开头），不干扰外部的 file logger
   for (const [key, entry] of _loggerCache) {
     if (key.startsWith('named:')) _doRelease(key, entry)
   }
   _sharedPrettyStream = pinoPretty(buildPrettyOptions())
-  _loggerInstance = buildLogger('app', logDir)
+  _loggerInstance = buildLogger(logDir)
 }
 
 /**
- * 返回拥有独立日志文件的命名 logger（rotating-file-stream，按日切割）。
- * 控制台输出复用共享 prettyStream，30分钟无使用自动释放。
+ * 返回拥有独立日志文件的命名 logger（rotating-file-stream，纯大小滚动）。
+ * 同时双写至共享 system.log。控制台输出复用共享 prettyStream，30分钟无使用自动释放。
  */
 export function createNamedLogger(name: string): pino.Logger {
   const key = `named:${name}`
@@ -204,16 +218,21 @@ export function createNamedLogger(name: string): pino.Logger {
   const streams: pino.StreamEntry[] = [{ level, stream: _sharedPrettyStream }]
   let destroyFn = () => {}
   if (logDir) {
-    const rotatingStream = makeFileStream(name, logDir)
-    streams.push({ level, stream: rotatingStream })
+    // 自己的独立日志文件
+    const ownStream = makeFileStream(name, logDir)
+    streams.push({ level, stream: ownStream })
+    // 同时写入共享 system.log
+    if (_systemStream) {
+      streams.push({ level, stream: _systemStream })
+    }
     destroyFn = () => {
       try {
-        rotatingStream.destroy()
+        ownStream.destroy()
       } catch {}
     }
   }
   const instance = pino(
-    { level, timestamp: pino.stdTimeFunctions.isoTime, errorKey: 'pinoErr' },
+    { level, timestamp: pinoConfigTimezoneTimestamp, errorKey: 'pinoErr' },
     pino.multistream(streams)
   )
   _loggerCache.set(key, {

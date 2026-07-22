@@ -138,14 +138,20 @@ const loadObjectives = async () => {
 onMounted(() => {
   loadObjectives()
   testActionSet('list.refresh', () => loadObjectives())
+  testActionSet('claw.objective.refresh', () => loadObjectives())
   testActionSet('list.add', () => {
+    showAddModal.value = true
+  })
+  testActionSet('claw.objective.add', () => {
     showAddModal.value = true
   })
 })
 
 onUnmounted(() => {
   testActionUnset('list.refresh')
+  testActionUnset('claw.objective.refresh')
   testActionUnset('list.add')
+  testActionUnset('claw.objective.add')
 })
 
 const showDetailModal = ref(false)

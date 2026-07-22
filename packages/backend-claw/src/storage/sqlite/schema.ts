@@ -13,8 +13,9 @@
  *   agent_message_raw  — claw_agent_message_raw     模型对话原始消息
  *   agent_session      — claw_agent_session         对话会话（含 agentic_data 暂停状态）
  *   task               — claw_task                  Agent 任务
- *   runtime            — claw_runtime               远程设备运行环境
- *   mcp                — claw_mcp                   MCP 服务配置
+ *   workspace_host           — claw_workspace_host              工作主机
+ *   workspace_host_execute_log — claw_workspace_host_execute_log AI 执行器运行日志
+ *   mcp                     — claw_mcp                        MCP 服务配置
  *   objective_project  — claw_objective_project     目标项目
  *   objective_item     — claw_objective_item        目标条目
  *   objective_focus    — claw_objective_focus       当前聚焦
@@ -33,13 +34,14 @@
 import { createAgent } from './schema/agent'
 import { createAgentWorkflow } from './schema/agentWorkflow'
 import { createAgentWorkflowNode } from './schema/agentWorkflowNode'
-import { createAgentWorkflowMessage } from './schema/agentWorkflowMessage'
+
 import { createAgentMemory } from './schema/agentMemory'
 import { createChannel } from './schema/channel'
 import { createAgentMessage } from './schema/agentMessage'
 import { createAgentMessageRaw } from './schema/agentMessageRaw'
 import { createAgentSession } from './schema/agentSession'
-import { createRuntime } from './schema/runtime'
+import { createWorkspaceHost } from './schema/workspaceHost'
+import { createWorkspaceHostExecuteLog } from './schema/workspaceHostExecuteLog'
 import { createCron } from './schema/cron'
 import { createCronLog } from './schema/cronLog'
 import { createFile } from './schema/file'
@@ -57,12 +59,17 @@ import { createWikiSyncLog } from './schema/wikiSyncLog'
 import { createTask } from './schema/task'
 import { createAgentAudit } from './schema/agentAudit'
 import { createAgentTool } from './schema/agentTool'
+import { createWorkflow } from './schema/workflow'
+import { createWorkflowLog } from './schema/workflowLog'
+import { createAgentWorkflowSetting } from './schema/agentWorkflowSetting'
+import { createSessionChannelBinding } from './schema/sessionChannelBinding'
+import { createToolCallLog } from './schema/toolCallLog'
 
 const RAW_INIT_SQL = [
   createAgent(),
   createAgentWorkflow(),
   createAgentWorkflowNode(),
-  createAgentWorkflowMessage(),
+
   createChannel(),
   createCron(),
   createCronLog(),
@@ -70,7 +77,8 @@ const RAW_INIT_SQL = [
   createAgentMessageRaw(),
   createAgentSession(),
   createTask(),
-  createRuntime(),
+  createWorkspaceHost(),
+  createWorkspaceHostExecuteLog(),
   createMcp(),
   createObjective(),
   createKeyResult(),
@@ -86,6 +94,11 @@ const RAW_INIT_SQL = [
   createAgentMemory(),
   createAgentAudit(),
   createAgentTool(),
+  createWorkflow(),
+  createWorkflowLog(),
+  createAgentWorkflowSetting(),
+  createSessionChannelBinding(),
+  createToolCallLog(),
 ].join('\n')
 
 /** 直接返回原始 SQL，表名不加任何前缀。 */

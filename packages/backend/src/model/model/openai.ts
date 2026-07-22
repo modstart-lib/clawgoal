@@ -5,7 +5,7 @@
  */
 
 import { ChatOpenAICompletions } from '@langchain/openai'
-import type { ModelConfig } from '../../config'
+import type { ModelConfig } from '../../utils/setting.js'
 import { jsonParse, jsonStringify } from '../../utils/json.js'
 import { logger } from '../../utils/logger'
 

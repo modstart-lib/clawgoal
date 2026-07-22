@@ -2,7 +2,7 @@ import { Disk } from 'flydrive'
 import { FSDriver } from 'flydrive/drivers/fs'
 import crypto from 'crypto'
 import fs from 'fs'
-import { config } from '../config/index.js'
+import { getCurrentUploadSetting } from './setting.js'
 import { getUserAgent } from './utils.js'
 
 export interface StorageDriver {
@@ -16,7 +16,7 @@ class LocalDriver implements StorageDriver {
   private disk: Disk
 
   constructor() {
-    const uploadPath = config.upload.local.path
+    const uploadPath = getCurrentUploadSetting().local.path
     fs.mkdirSync(uploadPath, { recursive: true })
     this.disk = new Disk(
       new FSDriver({ location: uploadPath, visibility: 'public' })
@@ -28,7 +28,7 @@ class LocalDriver implements StorageDriver {
   }
 
   getUrl(filename: string): string {
-    return `${config.upload.url}${filename}`
+    return `${getCurrentUploadSetting().url}${filename}`
   }
 }
 
@@ -68,7 +68,7 @@ async function buildS3Driver(options: {
       )
     },
     getUrl(filename: string): string {
-      return `${config.upload.url}${filename}`
+      return `${getCurrentUploadSetting().url}${filename}`
     },
   }
 }
@@ -78,7 +78,7 @@ async function buildS3Driver(options: {
 async function buildAzureDriver(): Promise<StorageDriver> {
   const { BlobServiceClient, StorageSharedKeyCredential } =
     await import('@azure/storage-blob')
-  const cfg = config.upload.azureBlob
+  const cfg = getCurrentUploadSetting().azureBlob
   const endpoint =
     cfg.endpoint || `https://${cfg.accountName}.blob.core.windows.net`
   const serviceClient = new BlobServiceClient(
@@ -102,7 +102,7 @@ async function buildAzureDriver(): Promise<StorageDriver> {
       })
     },
     getUrl(filename: string): string {
-      return `${config.upload.url}${filename}`
+      return `${getCurrentUploadSetting().url}${filename}`
     },
   }
 }
@@ -202,7 +202,7 @@ async function createDriver(type: string): Promise<StorageDriver> {
       return new LocalDriver()
     }
     case 'aliyun-oss': {
-      const cfg = config.upload.aliyunOss
+      const cfg = getCurrentUploadSetting().aliyunOss
       const endpoint = cfg.endpoint || `https://oss-${cfg.region}.aliyuncs.com`
       return buildS3Driver({
         region: cfg.region,
@@ -213,7 +213,7 @@ async function createDriver(type: string): Promise<StorageDriver> {
       })
     }
     case 'tencent-cos': {
-      const cfg = config.upload.tencentCos
+      const cfg = getCurrentUploadSetting().tencentCos
       return buildS3Driver({
         region: cfg.region,
         endpoint: `https://cos.${cfg.region}.myqcloud.com`,
@@ -224,7 +224,7 @@ async function createDriver(type: string): Promise<StorageDriver> {
       })
     }
     case 'qiniu': {
-      const cfg = config.upload.qiniu
+      const cfg = getCurrentUploadSetting().qiniu
       const zone = cfg.region || 'z0'
       const endpoint = QINIU_ZONE_ENDPOINTS[zone] || QINIU_ZONE_ENDPOINTS.z0
       const region = QINIU_ZONE_REGIONS[zone] || 'cn-east-1'
@@ -238,7 +238,7 @@ async function createDriver(type: string): Promise<StorageDriver> {
       })
     }
     case 'aws-s3': {
-      const cfg = config.upload.awsS3
+      const cfg = getCurrentUploadSetting().awsS3
       return buildS3Driver({
         region: cfg.region,
         endpoint: cfg.endpoint || '',
@@ -263,8 +263,8 @@ export async function getStorage(
   memberUserId?: number
 ): Promise<StorageDriver> {
   // modstart 每次按当前用户 ID 创建实例（token 中含 userId，不可复用单例）
-  if (config.upload.type === 'modstart') {
-    const cfg = config.upload.modstart
+  if (getCurrentUploadSetting().type === 'modstart') {
+    const cfg = getCurrentUploadSetting().modstart
     return new ModstartDriver(
       cfg.baseUrl,
       cfg.apiMemberSecret,
@@ -272,7 +272,7 @@ export async function getStorage(
     )
   }
   if (!_storageDriverPromise) {
-    _storageDriverPromise = createDriver(config.upload.type)
+    _storageDriverPromise = createDriver(getCurrentUploadSetting().type)
   }
   return _storageDriverPromise
 }

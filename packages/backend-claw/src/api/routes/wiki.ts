@@ -12,9 +12,14 @@ import { HumanMessage } from '@langchain/core/messages'
 import { Router } from 'express'
 import type { AuthRequest } from '../../../../backend/src/api/middlewares/auth.js'
 import { ResponseCodes } from '../../../../backend/src/api/types/constants'
-import { getModelConfigList } from '../../../../backend/src/config/index.js'
+import { getModelConfigList } from '../../../../backend/src/utils/setting.js'
 import { getEmbeddingProvider } from '../../../../backend/src/model/embedding/sqliteVecProvider.js'
-import { modelCall } from '../../../../backend/src/model/model/index.js'
+import {
+  modelCall,
+  resolveModelConfigListByParamName,
+} from '../../../../backend/src/model/model/index.js'
+import { paramDb } from '../../../../backend/src/storage/store/userParam.js'
+import { PROMPT_WIKI_TITLE, promptI18n } from '../prompts.js'
 import { apiHandler } from '../../../../backend/src/utils/api'
 import { error, success } from '../../../../backend/src/utils/response'
 import { syncPathWikiById, syncWikiById } from '../../cron/wikiSync.js'
@@ -55,7 +60,11 @@ async function tryUpsertEmbedding(
   text: string
 ): Promise<void> {
   try {
-    await getEmbeddingProvider().upsert('Wiki', `${projectId}:${wikiId}`, text)
+    await getEmbeddingProvider().upsert(
+      'Wiki' as any,
+      `${projectId}:${wikiId}`,
+      text
+    )
   } catch {
     // 静默失败，不影响主流程
   }
@@ -378,7 +387,7 @@ router.post(
     clawDb.deleteWiki(Number(id))
     // 异步清理向量
     getEmbeddingProvider()
-      .delete('Wiki', `${row.project_id}:${id}`)
+      .delete('Wiki' as any, `${row.project_id}:${id}`)
       .catch(() => {})
     return success(res, null, t('claw.wikiDeleted'))
   })
@@ -549,7 +558,7 @@ router.post(
     // ── 语义检索知识库 ────────────────────────────────────────────────────────
     const topK = 5
     const hits = await getEmbeddingProvider()
-      .searchChunk('Wiki', effectiveQuery, {
+      .searchChunk('Wiki' as any, effectiveQuery, {
         scope: String(projectId),
         topK: topK * 3,
         chunksBefore: 1,
@@ -647,6 +656,53 @@ router.post(
       answer,
       references: wikiDocs.map((w) => ({ id: w.id, title: w.title })),
     })
+  })
+)
+
+/**
+ * @Api /api/claw/wiki/generateTitle
+ * @Summary Generate a concise title from content using AI
+ * @BodyParam content string Wiki content text
+ * @ReturnDataExample {"title":"Generated Title"}
+ */
+router.post(
+  '/claw/wiki/generateTitle',
+  apiHandler(async (req, res) => {
+    const { content } = req.body
+    const authReq = req as unknown as AuthRequest
+    const userId = authReq.user.userId
+    const tenantId = authReq.user.tenantId
+    const { locale } = useI18n(req)
+
+    const desc = String(content ?? '').trim()
+    if (!desc) {
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'Content is required')
+    }
+
+    const modelConfigList = await resolveModelConfigListByParamName(
+      paramDb,
+      tenantId,
+      userId,
+      'TaskTitleModel'
+    )
+
+    const systemPrompt = promptI18n(PROMPT_WIKI_TITLE, locale)
+
+    const result = await modelCall({
+      tenantId,
+      userId,
+      biz: 'WikiTitleGenerate',
+      bizId: '0',
+      modelConfigList,
+      systemPrompt,
+      userPrompt: desc.slice(0, 500),
+      temperature: 0.3,
+      maxRetry: 1,
+    })
+
+    const title =
+      result.type === 'text' ? result.content.trim().slice(0, 50) : ''
+    return success(res, { title })
   })
 )
 

@@ -17,6 +17,7 @@ import { error, success } from '../../../../backend/src/utils/response.js'
 import { useI18n } from '../../locale/index.js'
 import { clawDb } from '../../storage/store/index.js'
 import { getProjectSummary } from '../../utils/projectSummary.js'
+import { eventBus } from '../../event/eventBus.js'
 import { formatEvent } from './event.js'
 import type { EventRow, ProjectRow } from '../../storage/store/types.js'
 
@@ -60,7 +61,8 @@ function formatProject(
   wikiCount = 0,
   objectiveCount = 0,
   taskCount = 0,
-  agentCount = 0
+  agentCount = 0,
+  metricCount = 0
 ) {
   return {
     id: row.id,
@@ -80,6 +82,7 @@ function formatProject(
     objectiveCount,
     taskCount,
     agentCount,
+    metricCount,
     createdAt: row.created_at,
   }
 }
@@ -89,7 +92,7 @@ function formatProject(
 /**
  * @Api /api/claw/project/list
  * @Summary List project
- * @ReturnDataExample {"records":[{"id":1,"title":"My Project","status":"planning","events":[]}]}
+ * @ReturnDataExample {"records":[{"id":1,"title":"My Project","description":"Project description","status":"planning","color":"#6366f1","logo":null,"startAt":"2026-01-01","dueAt":"2026-12-31","meta":{"key":"value"},"events":[],"noteCount":0,"pendingTodoCount":0,"backlogCount":0,"wikiCount":0,"objectiveCount":0,"taskCount":0,"agentCount":0,"metricCount":0,"createdAt":"2026-01-01T00:00:00"}]}
  */
 router.post(
   '/claw/project/list',
@@ -115,6 +118,7 @@ router.post(
         pageSize: 1,
       })
       const agentCount = clawDb.countAgentsByProjectId(p.id)
+      const metricCount = clawDb.findMetricByProjectId(p.id).length
       return formatProject(
         p,
         events,
@@ -124,7 +128,8 @@ router.post(
         wikis.length,
         objectives.length,
         taskCount,
-        agentCount
+        agentCount,
+        metricCount
       )
     })
     return success(res, { records: result })
@@ -135,7 +140,7 @@ router.post(
  * @Api /api/claw/project/detail
  * @Summary Get detail project
  * @BodyParam id number Project ID
- * @ReturnDataExample {"record":{"id":1,"title":"My Project","status":"planning"}}
+ * @ReturnDataExample {"record":{"id":1,"title":"My Project","description":"Project description","status":"planning","color":"#6366f1","logo":"https://example.com/logo.png","startAt":"2026-01-01","dueAt":"2026-12-31","meta":{"key":"value"},"events":[],"noteCount":0,"pendingTodoCount":0,"backlogCount":0,"wikiCount":0,"objectiveCount":0,"taskCount":0,"agentCount":0,"metricCount":0,"createdAt":"2026-01-01T00:00:00"}}
  */
 router.post(
   '/claw/project/detail',
@@ -163,8 +168,8 @@ router.post(
  * @BodyParam logo string? Logo URL
  * @BodyParam startAt string? Start date
  * @BodyParam dueAt string? Due date
- * @BodyParam meta string? Meta JSON string
- * @ReturnDataExample {"record":{"id":1,"title":"My Project","status":"planning"}}
+ * @BodyParam meta? object Meta JSON object
+ * @ReturnDataExample {"record":{"id":1,"title":"My Project","description":"Project description","status":"planning","color":"#6366f1","logo":"https://example.com/logo.png","startAt":"2026-01-01","dueAt":"2026-12-31","meta":{"key":"value"},"events":[],"noteCount":0,"pendingTodoCount":0,"backlogCount":0,"wikiCount":0,"objectiveCount":0,"taskCount":0,"agentCount":0,"createdAt":"2026-01-01T00:00:00"}}
  */
 router.post(
   '/claw/project/add',
@@ -222,8 +227,8 @@ router.post(
  * @BodyParam logo string? Updated logo
  * @BodyParam startAt string? Updated start date
  * @BodyParam dueAt string? Updated due date
- * @BodyParam meta string? Updated meta JSON string
- * @ReturnDataExample {"record":{"id":1,"title":"Updated Project"}}
+ * @BodyParam meta? object Updated meta JSON object
+ * @ReturnDataExample {"record":{"id":1,"title":"Updated Project","description":"Updated description","status":"active","color":"#8b5cf6","logo":null,"startAt":"2026-06-01","dueAt":null,"meta":{"customField":123},"events":[],"noteCount":2,"pendingTodoCount":1,"backlogCount":3,"wikiCount":0,"objectiveCount":1,"taskCount":5,"agentCount":1,"metricCount":0,"createdAt":"2026-01-01T00:00:00"}}
  */
 router.post(
   '/claw/project/edit',
@@ -257,6 +262,8 @@ router.post(
       meta: meta !== undefined ? meta : undefined,
     })
 
+    eventBus.emit('claw:project:updated', { projectId: Number(id) })
+
     const updated = clawDb.findProjectById(Number(id))!
     const events = clawDb.findEventsByProjectId(Number(id))
     return success(
@@ -284,7 +291,7 @@ router.post(
     if (!ok)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.projectNotFound'))
     getEmbeddingProvider()
-      .deleteAll('Wiki', String(id))
+      .deleteAll('Wiki' as any, String(id))
       .catch(() => {})
     return success(res, null, t('claw.projectDeleted'))
   })

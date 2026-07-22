@@ -7,7 +7,7 @@ import {
   WorkflowSchedule,
 } from '../../type.js'
 import { modelCall } from '../../../model/model/index.js'
-import { getModelConfigList } from '../../../config/index.js'
+import { getModelConfigList } from '../../../utils/setting.js'
 import { wt, wtl } from '../../i18n.js'
 
 export default {
@@ -42,14 +42,21 @@ export default {
       return result
     }
     const format: string = param.node.properties.data?.format || 'text'
+    const systemPrompt: string = param.node.properties.data?.systemPrompt || ''
+    const temperature = Number(param.node.properties.data?.temperature)
+    const maxTokens = Number(param.node.properties.data?.maxTokens)
     try {
       const ret = await modelCall({
         tenantId: ctx.tenantId,
         userId: ctx.userId,
         biz: 'flow_llm',
         bizId: param.node.id,
+        systemPrompt,
         userPrompt: prompt,
         modelConfigList,
+        temperature: Number.isFinite(temperature) ? temperature : undefined,
+        maxTokens:
+          Number.isInteger(maxTokens) && maxTokens > 0 ? maxTokens : undefined,
       })
       if (!ret) {
         result.statusMsg = wt(ctx, 'WfModelCallFailed')
@@ -87,7 +94,21 @@ export default {
     return result
   },
   async check(node: WorkflowNode, lang?: 'zh-CN' | 'en-US') {
-    if (!node.properties.data?.model)
-      throw new Error(wtl(lang, 'WfModelNotConfiguredCheck'))
+    const { model, temperature, maxTokens } = node.properties.data || {}
+    if (!model) throw new Error(wtl(lang, 'WfModelNotConfiguredCheck'))
+    if (
+      temperature !== undefined &&
+      (!Number.isFinite(Number(temperature)) ||
+        Number(temperature) < 0 ||
+        Number(temperature) > 2)
+    ) {
+      throw new Error(wtl(lang, 'wfTemperatureInvalid'))
+    }
+    if (
+      maxTokens !== undefined &&
+      (!Number.isInteger(Number(maxTokens)) || Number(maxTokens) <= 0)
+    ) {
+      throw new Error(wtl(lang, 'wfMaxTokensInvalid'))
+    }
   },
 } satisfies WorkflowSchedule

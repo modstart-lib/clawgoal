@@ -119,6 +119,16 @@ export const updateBacklogStatus = async (
   return res.data.data?.record
 }
 
+/** Generate a backlog title from description using AI */
+export const generateBacklogTitle = async (
+  description: string
+): Promise<string> => {
+  const res = await apiClient.post('/claw/backlog/generateTitle', {
+    description,
+  })
+  return res.data.data?.title || ''
+}
+
 export const getBacklogBySource = async (
   source: string,
   projectId?: number

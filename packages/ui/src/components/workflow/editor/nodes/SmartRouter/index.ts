@@ -10,6 +10,10 @@ export default {
   description: i18n.global.t('workflowNode.smartRouterDesc'),
   component: ViewComponent,
   configComponent: ConfigComponent,
-  inputFields: [{ name: 'Input', type: 'textarea' as const }],
-  outputFields: [],
+  inputFields: [
+    { name: 'Input', dataType: 'string' as const, widget: 'textarea' as const },
+  ],
+  outputFields: [
+    { name: 'Branch', dataType: 'string' as const, widget: 'input' as const },
+  ],
 } satisfies WorkflowNodeDef

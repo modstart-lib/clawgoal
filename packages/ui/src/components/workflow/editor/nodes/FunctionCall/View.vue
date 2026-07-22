@@ -25,7 +25,7 @@ const nodeDef = computed(() =>
   />
   <div
     v-else
-    class="bg-white rounded-lg shadow-sm border border-gray-200 w-[220px]"
+    class="bg-white rounded-lg shadow-sm border border-gray-200 w-[260px]"
   >
     <NodeViewHeader :node="node" :properties="properties" />
     <div class="p-2 space-y-1">

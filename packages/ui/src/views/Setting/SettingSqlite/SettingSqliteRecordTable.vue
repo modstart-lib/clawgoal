@@ -2,6 +2,10 @@
 import type { DbColumn } from '@/api/sqlite'
 import ListerTop from '@/components/ListerTop.vue'
 import { copyText, safeJsonParse } from '@/utils/utils'
+import ArrowDown from '~icons/lucide/arrow-down'
+import ArrowUp from '~icons/lucide/arrow-up'
+import ArrowUpDown from '~icons/lucide/arrow-up-down'
+import Copy from '~icons/lucide/copy'
 import Edit2 from '~icons/lucide/edit-2'
 import Trash2 from '~icons/lucide/trash-2'
 import { computed, ref } from 'vue'
@@ -17,6 +21,8 @@ const props = defineProps<{
   total: number
   page: number
   pageSize: number
+  sortBy?: string
+  sortOrder?: 'asc' | 'desc'
 }>()
 
 const emit = defineEmits<{
@@ -24,6 +30,7 @@ const emit = defineEmits<{
   edit: [row: Record<string, any>]
   delete: [row: Record<string, any>]
   refresh: []
+  'sort-change': [column: string, order: 'asc' | 'desc' | undefined]
 }>()
 
 const pkColumn = computed(
@@ -44,11 +51,34 @@ const columns = computed(() => {
       dataIndex: col.name,
       key: col.name,
       ellipsis: true,
-      width: Math.max(col.name.length * 14 + 48, 120),
+      width: Math.max(col.name.length * 14 + 80, 140),
     })),
     { title: t('common.actions'), key: '_actions', width: 200 },
   ]
 })
+
+function handleSortToggle(columnKey: string) {
+  if (props.sortBy === columnKey) {
+    if (props.sortOrder === 'asc') {
+      emit('sort-change', columnKey, 'desc')
+    } else if (props.sortOrder === 'desc') {
+      emit('sort-change', columnKey, undefined)
+    } else {
+      emit('sort-change', columnKey, 'asc')
+    }
+  } else {
+    emit('sort-change', columnKey, 'asc')
+  }
+}
+
+function getSortIcon(
+  colName: string
+): { icon: any; class: string } | undefined {
+  if (props.sortBy !== colName) return undefined
+  return props.sortOrder === 'asc'
+    ? { icon: ArrowUp, class: 'text-primary-500' }
+    : { icon: ArrowDown, class: 'text-primary-500' }
+}
 
 function isBlob(val: any): boolean {
   return val != null && typeof val === 'object' && val.__type === 'blob'
@@ -160,21 +190,40 @@ function openJsonPreview(val: any) {
       class="db-record-table"
     >
       <template #headerCell="{ title, column }">
-        <a-tooltip
-          v-if="column.key !== '_actions'"
-          :title="
-            copiedCol === String(title) ? t('common.copied') : String(title)
-          "
-          placement="topLeft"
-          :mouse-enter-delay="0.3"
-        >
+        <template v-if="column.key === '_actions'">{{ title }}</template>
+        <div v-else class="header-cell-inner group">
           <span
             class="header-cell-text cursor-pointer select-none"
-            @click.stop="copyColName(String(title))"
+            @click="handleSortToggle(String(column.key))"
             >{{ title }}</span
           >
-        </a-tooltip>
-        <template v-else>{{ title }}</template>
+          <span
+            class="sort-icon-wrapper inline-flex items-center ml-0.5 cursor-pointer"
+            @click="handleSortToggle(String(column.key))"
+          >
+            <component
+              :is="getSortIcon(String(column.key))?.icon ?? ArrowUpDown"
+              class="w-3.5 h-3.5"
+              :class="
+                getSortIcon(String(column.key))?.class ??
+                'text-gray-300 hover:text-gray-500'
+              "
+            />
+          </span>
+          <a-tooltip
+            :title="
+              copiedCol === String(title)
+                ? t('common.copied')
+                : t('common.copy')
+            "
+            placement="top"
+          >
+            <Copy
+              class="w-3 h-3 ml-0.5 cursor-pointer text-gray-300 hover:text-gray-500 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+              @click.stop="copyColName(String(title))"
+            />
+          </a-tooltip>
+        </div>
       </template>
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === '_actions'">
@@ -260,7 +309,8 @@ function openJsonPreview(val: any) {
       :mask-closable="false"
       :title="$t('settingSqlite.jsonPreview')"
       :footer="null"
-      width="95vw"
+      width="var(--modal-width-large)"
+      :body-style="{ minHeight: 'var(--modal-height-large)' }"
     >
       <div class="overflow-auto max-h-[60vh]">
         <pre
@@ -281,11 +331,22 @@ function openJsonPreview(val: any) {
   overflow: hidden;
   white-space: nowrap;
 }
+.header-cell-inner {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
 .header-cell-text {
-  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1.4;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.sort-icon-wrapper {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
 }
 </style>

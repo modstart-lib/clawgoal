@@ -9,6 +9,7 @@
       class="flex items-center justify-between px-4 py-2.5 bg-white dark:bg-gray-800 border-b border-gray-100 dark:border-gray-700 shrink-0"
     >
       <div class="flex items-center gap-2">
+        <slot name="header-prefix" />
         <img
           v-if="props.botAvatar"
           :src="props.botAvatar"
@@ -60,20 +61,21 @@
     <!-- 消息列表 -->
     <div
       ref="messagesContainer"
+      data-testid="agent-chat-message-list"
       class="flex-1 overflow-y-auto px-4 py-4 flex flex-col"
     >
       <div class="max-w-3xl mx-auto w-full flex-1 flex flex-col space-y-6">
         <!-- 初始加载状态 -->
         <div
-          v-if="props.initialLoading"
+          v-if="showInitialLoading"
           class="flex flex-col items-center justify-center h-full gap-3 text-gray-400 dark:text-gray-500"
         >
           <span class="relative flex h-8 w-8">
             <span
-              class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-50"
+              class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-50"
             ></span>
             <span
-              class="relative inline-flex rounded-full h-8 w-8 bg-blue-500"
+              class="relative inline-flex rounded-full h-8 w-8 bg-primary"
             ></span>
           </span>
           <span class="text-sm">{{ t('agentChat.loading') }}</span>
@@ -82,9 +84,7 @@
         <!-- 无消息空状态 -->
         <div
           v-else-if="
-            !props.initialLoading &&
-            messages.length === 0 &&
-            !internalMsgLoading
+            !showInitialLoading && messages.length === 0 && !internalMsgLoading
           "
           class="flex flex-col items-center justify-center h-full text-center px-6 select-none"
         >
@@ -101,9 +101,9 @@
           </div>
         </div>
 
-        <!-- 加载更多历史消息按钮 -->
+        <!-- 加载更多历史消息按钮（初始加载时不显示，避免和 initialLoading 的加载中重叠） -->
         <div
-          v-if="hasMoreHistory || historyLoading"
+          v-if="!props.initialLoading && (hasMoreHistory || historyLoading)"
           class="flex justify-center py-2"
         >
           <button
@@ -119,10 +119,10 @@
           >
             <span class="relative flex h-2 w-2">
               <span
-                class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"
+                class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-75"
               ></span>
               <span
-                class="relative inline-flex rounded-full h-2 w-2 bg-blue-500"
+                class="relative inline-flex rounded-full h-2 w-2 bg-primary"
               ></span>
             </span>
             {{ t('agentChat.loading') }}
@@ -135,6 +135,7 @@
           :msg="msg"
           :bot-avatar="botAvatar"
           :fetch-logs="fetchLogs"
+          :hide-workflow="hideWorkflowMessages"
           @preview-image="previewImage"
           @preview-file="handlePreviewFile"
           @questionnaire-submit="handleQuestionnaireSubmit"
@@ -142,23 +143,33 @@
           @action-view="(data) => emit('action-view', data)"
         />
 
-        <!-- 加载中 -->
-        <div v-if="internalMsgLoading" class="flex justify-start max-w-[85%]">
+        <!-- 加载中：仅在已有消息时展示，避免空列表时"思考中"成为首条 -->
+        <div
+          v-if="
+            (internalMsgLoading || props.sessionRunning) && messages.length > 0
+          "
+          class="flex justify-start max-w-[85%]"
+        >
           <div class="flex items-start gap-3">
             <div
-              class="shrink-0 h-9 w-9 bg-white dark:bg-gray-700 rounded-full flex items-center justify-center border border-gray-100 dark:border-gray-600 mt-1"
+              class="shrink-0 h-9 w-9 bg-white dark:bg-gray-700 rounded-full flex items-center justify-center border border-gray-100 dark:border-gray-600 overflow-hidden mt-1"
             >
-              <Bot class="w-5 h-5 text-blue-500" />
+              <img
+                v-if="botAvatar"
+                :src="botAvatar"
+                class="w-full h-full object-cover"
+              />
+              <Bot v-else class="w-5 h-5 text-blue-500" />
             </div>
             <div
               class="px-4 py-3 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-600 rounded-2xl rounded-tl-none flex items-center gap-2"
             >
               <span class="relative flex h-2 w-2">
                 <span
-                  class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"
+                  class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-75"
                 ></span>
                 <span
-                  class="relative inline-flex rounded-full h-2 w-2 bg-blue-500"
+                  class="relative inline-flex rounded-full h-2 w-2 bg-primary"
                 ></span>
               </span>
               <span class="text-sm text-gray-500 dark:text-gray-400">{{
@@ -175,7 +186,7 @@
     <!-- 底部输入栏 -->
     <InputArea
       ref="inputAreaRef"
-      :loading="isLoading || internalMsgLoading"
+      :loading="isLoading || internalMsgLoading || props.sessionRunning"
       :stoppable="stoppable"
       :placeholder="placeholder"
       :max-file-size="maxFileSize"
@@ -239,10 +250,16 @@ interface Props {
   hasMoreHistory?: boolean
   historyLoading?: boolean
   initialLoading?: boolean
+  hideWorkflowMessages?: boolean
+  /** Whether the current session is running on the backend (driven by WS) */
+  sessionRunning?: boolean
   /** 获取工具日志的函数，由外部（claw）注入 */
-  fetchLogs?: (
-    toolCallId: string
-  ) => Promise<{ items: any[]; status?: string; durationMs?: number }>
+  fetchLogs?: (toolCallId: string) => Promise<{
+    items: any[]
+    process?: any[]
+    status?: string
+    durationMs?: number
+  }>
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -259,6 +276,8 @@ const props = withDefaults(defineProps<Props>(), {
   hasMoreHistory: false,
   historyLoading: false,
   initialLoading: false,
+  hideWorkflowMessages: false,
+  sessionRunning: false,
   fetchLogs: undefined,
 })
 
@@ -298,6 +317,9 @@ const messages = computed({
 
 // State
 const isLoading = computed(() => props.loading)
+const showInitialLoading = computed(
+  () => props.initialLoading && messages.value.length === 0
+)
 const chatContainerEl = ref<HTMLElement | null>(null)
 const getPopupContainer = () => chatContainerEl.value ?? document.body
 const messagesContainer = ref<HTMLElement | null>(null)
@@ -367,9 +389,9 @@ watch(
 watch(
   () => messages.value.length,
   () => {
-    // 有新消息且最后一条是 assistant 消息时，隐藏 loading
+    // 有新消息且最后一条是 assistant 消息（非 stage 中间状态）时，隐藏 loading
     const last = messages.value[messages.value.length - 1]
-    if (last && last.role === 'assistant') {
+    if (last && last.role === 'assistant' && !last.stage) {
       internalMsgLoading.value = false
     }
     if (!prepending) {
@@ -435,9 +457,7 @@ const handleQuestionnaireSubmit = (payload: {
     messages.value[msgIndex].asks = payload.asks
   }
 
-  const content = payload.asks
-    .map((ask) => `${ask.question}\n${ask.optionSelected}`)
-    .join('\n\n')
+  const content = payload.asks.map((ask) => ask.optionSelected).join('\n')
 
   handleSend({
     content,
@@ -466,6 +486,8 @@ defineExpose({
   clearInput: () => {
     inputAreaRef.value?.clearInput()
   },
+  getInputState: () => inputAreaRef.value?.getState(),
+  setInputState: (state: any) => inputAreaRef.value?.setState(state),
 })
 </script>
 

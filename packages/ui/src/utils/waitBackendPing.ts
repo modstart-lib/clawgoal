@@ -26,7 +26,5 @@ export async function waitForBackendPingInDev(): Promise<void> {
     }
     await new Promise((res) => setTimeout(res, 5000))
   }
-  console.warn(
-    '[ClawGoal] 后端在 120s 内未完成初始化（/api/ping 未返回成功），页面将继续加载。'
-  )
+  console.warn('[ClawGoal] Backend not initialized within 120s...')
 }

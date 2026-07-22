@@ -13,10 +13,6 @@ import componentsZhCN from '../components/locale/zh-CN'
 import configEnUS from '../views/Config/locale/en-US'
 import configZhCN from '../views/Config/locale/zh-CN'
 
-// 视图翻译 - Setting
-import settingEnUS from '../views/Setting/locale/en-US'
-import settingZhCN from '../views/Setting/locale/zh-CN'
-
 import { useClawLocales } from '../../../ui-claw/src/locale'
 
 const clawLocales = useClawLocales()
@@ -37,14 +33,12 @@ export const i18n = createI18n({
       ...zhCN,
       ...componentsZhCN,
       ...configZhCN,
-      ...settingZhCN,
       ...clawLocales.zhCN,
     },
     'en-US': {
       ...enUS,
       ...componentsEnUS,
       ...configEnUS,
-      ...settingEnUS,
       ...clawLocales.enUS,
     },
   },

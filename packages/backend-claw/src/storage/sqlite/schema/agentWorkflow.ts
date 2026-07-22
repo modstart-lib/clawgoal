@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS claw_agent_workflow (
   end_at        TEXT,
   -- running | success | error
   status        TEXT     NOT NULL DEFAULT 'running',
-  -- JSON，任意元数据（如 pipelineName、nodeCount 等）
+  -- JSON，任意元数据（如 workflowName、nodeCount 等）
   state         TEXT     NOT NULL DEFAULT '{}'
 );
 

@@ -21,15 +21,15 @@ import { BUNDLED_ROLES } from '../generated/bundledRoles.js'
 import { createLogger } from '../kernel/logger.js'
 import { safeJsonParse } from '../../../backend/src/utils/json.js'
 import { AGENT_DEFAULT_TOOLS } from '../tools/index.js'
-import { skillRegistry } from '../skills/index.js'
 import { mcpManager } from '../mcp/manager.js'
 import { clawDb as agentDb } from '../storage/store/index.js'
-import { clawEventBus } from '../kernel/eventBus.js'
+import { eventBus } from '../event/eventBus.js'
 import type {
   AddAgentOptions,
   Agent,
   AgentConfig,
-  AgentPipelineDefinition,
+  AgentWorkflowInputField,
+  AgentWorkflowDefinition,
   ChatConfig,
   ModelBehaviorConfig,
   ModelRef,
@@ -82,6 +82,37 @@ function normalizeModelSlots(raw: Record<string, unknown>): ModelSlots {
     }
   }
   return result
+}
+
+function parseWorkflowInputFields(raw: unknown): AgentWorkflowInputField[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item): item is Record<string, unknown> => {
+      if (typeof item !== 'object' || item === null) return false
+      return (
+        typeof item['name'] === 'string' &&
+        String(item['name']).trim().length > 0
+      )
+    })
+    .map((item) => {
+      const field = { ...item } as unknown as AgentWorkflowInputField
+      field.name = String(item['name']).trim()
+      field.title =
+        typeof item['title'] === 'string' && item['title'].trim()
+          ? item['title'].trim()
+          : field.name
+      field.dataType =
+        item['dataType'] === 'object' ||
+        item['dataType'] === 'array' ||
+        item['dataType'] === 'boolean'
+          ? item['dataType']
+          : 'string'
+      field.widget =
+        typeof item['widget'] === 'string' && item['widget'].trim()
+          ? item['widget'].trim()
+          : 'input'
+      return field
+    })
 }
 
 /** Parse a raw YAML object into a typed RoleConfig */
@@ -150,7 +181,7 @@ function parseRoleConfig(raw: unknown, roleName: string): RoleConfig {
         const rawSkills = Array.isArray(capsRaw['skills'])
           ? (capsRaw['skills'] as string[])
           : []
-        return rawSkills.flatMap((t) => (t === '*' ? skillRegistry.list() : t))
+        return rawSkills
       })(),
       mcps: (() => {
         const rawMcps = Array.isArray(capsRaw['mcps'])
@@ -168,31 +199,31 @@ function parseRoleConfig(raw: unknown, roleName: string): RoleConfig {
     models: normalizeModelSlots(modelsRaw),
     chats: parseChatsConfig(obj['chats']),
     agent: parseAgentConfig(obj['agent']),
-    intentRouterSlot:
-      typeof obj['intentRouterSlot'] === 'string'
-        ? obj['intentRouterSlot']
-        : undefined,
   }
 
-  // Parse `agents` (plural) — named multi-pipeline definitions
+  // Parse `agents` (plural) — named workflow definitions
   const agentsRaw = obj['agents']
   if (typeof agentsRaw === 'object' && agentsRaw !== null) {
     const agentsObj = agentsRaw as Record<string, unknown>
-    const parsedAgents: Record<string, AgentPipelineDefinition> = {}
-    for (const [key, pipelineRaw] of Object.entries(agentsObj)) {
-      const inner = parseAgentConfig(pipelineRaw)
+    const parsedWorkflows: Record<string, AgentWorkflowDefinition> = {}
+    for (const [key, workflowRaw] of Object.entries(agentsObj)) {
+      const inner = parseAgentConfig(workflowRaw)
       if (inner) {
-        const pObj = pipelineRaw as Record<string, unknown>
-        parsedAgents[key] = {
+        const pObj = workflowRaw as Record<string, unknown>
+        parsedWorkflows[key] = {
           description:
             typeof pObj['description'] === 'string'
               ? pObj['description']
               : undefined,
+          models: normalizeModelSlots(
+            ((pObj['models'] ?? {}) as Record<string, unknown>) ?? {}
+          ),
+          inputFields: parseWorkflowInputFields(pObj['inputFields']),
           graph: inner.graph,
         }
       }
     }
-    if (Object.keys(parsedAgents).length > 0) config.agents = parsedAgents
+    if (Object.keys(parsedWorkflows).length > 0) config.agents = parsedWorkflows
   }
 
   // Parse `param` — role custom parameter field definitions
@@ -320,12 +351,42 @@ function parseAgentConfig(raw: unknown): AgentConfig | undefined {
         | 'parallel'
         | 'subgraph'
         | 'context_router'
+        | 'asks'
         | 'code'
+        | 'promptText'
       return {
         name: String(n['name'] ?? ''),
         type: nodeType,
         modelSlot:
           typeof n['modelSlot'] === 'string' ? n['modelSlot'] : undefined,
+        branches: Array.isArray(n['branches'])
+          ? (n['branches'] as unknown[])
+              .filter(
+                (b): b is Record<string, unknown> =>
+                  typeof b === 'object' && b !== null
+              )
+              .map((b) => ({
+                name: String(b['name'] ?? ''),
+                description:
+                  typeof b['description'] === 'string'
+                    ? b['description']
+                    : undefined,
+              }))
+              .filter((b) => b.name !== '')
+          : undefined,
+        question: typeof n['question'] === 'string' ? n['question'] : undefined,
+        options: Array.isArray(n['options'])
+          ? (n['options'] as unknown[])
+              .filter(
+                (o): o is Record<string, unknown> =>
+                  typeof o === 'object' && o !== null
+              )
+              .map((o) => ({
+                id: String(o['id'] ?? '').trim(),
+                label: String(o['label'] ?? '').trim(),
+              }))
+              .filter((o) => o.id !== '' && o.label !== '')
+          : undefined,
         useTools:
           typeof n['useTools'] === 'boolean' ? n['useTools'] : undefined,
         systemPromptExtra:
@@ -350,6 +411,8 @@ function parseAgentConfig(raw: unknown): AgentConfig | undefined {
         allowTools: Array.isArray(n['allowTools'])
           ? (n['allowTools'] as unknown[]).map(String)
           : undefined,
+        codeTitle:
+          typeof n['codeTitle'] === 'string' ? n['codeTitle'] : undefined,
         codeWorkflow:
           typeof n['codeWorkflow'] === 'string' ? n['codeWorkflow'] : undefined,
         codeFn: typeof n['codeFn'] === 'string' ? n['codeFn'] : undefined,
@@ -375,13 +438,11 @@ function parseAgentConfig(raw: unknown): AgentConfig | undefined {
         .map((b) => ({
           equals: typeof b['equals'] === 'string' ? b['equals'] : undefined,
           next: String(b['next'] ?? '__end__'),
-          loop: b['loop'] === true ? true : undefined,
         }))
 
       return {
         from: String(e['from'] ?? ''),
         to: typeof e['to'] === 'string' ? e['to'] : undefined,
-        loop: e['loop'] === true ? true : undefined,
         condition:
           typeof e['condition'] === 'string' ? e['condition'] : undefined,
         branches: branches.length > 0 ? branches : undefined,
@@ -564,10 +625,17 @@ export function mergeConfig(
             ...Object.keys(baseModels),
             ...Object.keys(overrides.models),
           ]),
-        ].map((key) => [
-          key,
-          { ...(baseModels[key] ?? {}), ...(overrides.models![key] ?? {}) },
-        ])
+        ].map((key) => {
+          const base = baseModels[key]
+          const override = overrides.models![key]
+          const baseObj = typeof base === 'object' && base !== null ? base : {}
+          const overrideObj =
+            typeof override === 'object' && override !== null ? override : {}
+          return [
+            key,
+            { ...(baseObj as any), ...(overrideObj as any) } as ModelRef,
+          ]
+        })
       )
     : baseModels
 
@@ -738,6 +806,11 @@ export class AgentManager {
       }
     }
 
+    // 非 supervisor 角色必须有 projectId
+    if (opts.roleName !== 'supervisor' && !opts.projectId) {
+      throw new Error('Project is required for non-supervisor agents.')
+    }
+
     const config = mergeConfig(baseConfig, opts.overrides, this.defaultModel)
 
     // rawConfig 仅保存 overrides；渠道状态（_telegramToken 等）由渠道层自行写入
@@ -785,11 +858,35 @@ export class AgentManager {
       webhookEnable: false,
       webhookToken: null,
       param: opts.param ?? {},
+      projectId: opts.projectId ?? null,
       createdAt: new Date(),
     }
 
     this.agents.set(member.id, member)
     this.rawConfigs.set(member.id, rawConfig)
+    try {
+      const { getClawWorkflowStore } =
+        await import('../storage/workflowStore.js')
+      const workflowStore = getClawWorkflowStore()
+      for (const workflowKey of Object.keys(member.config.agents ?? {})) {
+        workflowStore.agentWorkflowSetting.upsert({
+          tenantId: member.tenantId,
+          userId: member.userId,
+          agentId: member.id,
+          workflowName: `${member.roleName}.${workflowKey}`,
+          enable: true,
+          presetInputs: {},
+          lockedInputs: [],
+          agentFillInputs: [],
+          modelOverrides: {},
+        })
+      }
+    } catch (err) {
+      logger.warn(
+        { err },
+        `Failed to seed workflow settings for agent ${member.id}`
+      )
+    }
     logger.info(
       `Created agent "${member.title}" (id=${member.id}, role=${opts.roleName})`
     )
@@ -956,7 +1053,12 @@ export class AgentManager {
     if (input.webhookEnable !== undefined)
       agent.webhookEnable = input.webhookEnable
     if ('webhookToken' in input) agent.webhookToken = input.webhookToken ?? null
-    if ('projectId' in input) agent.projectId = input.projectId ?? null
+    if ('projectId' in input) {
+      if (agent.roleName !== 'supervisor' && input.projectId == null) {
+        throw new Error('Non-supervisor agents must have a project.')
+      }
+      agent.projectId = input.projectId ?? null
+    }
 
     try {
       agentDb.update(id, {
@@ -981,7 +1083,7 @@ export class AgentManager {
       )
     }
 
-    void clawEventBus.emit('agent:updated', { agentId: id })
+    void eventBus.emit('claw:agent:updated', { agentId: id })
     return agent
   }
 

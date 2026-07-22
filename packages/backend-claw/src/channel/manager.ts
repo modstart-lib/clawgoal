@@ -4,7 +4,7 @@
  * On init, reads every enabled row from claw_channel, creates the appropriate
  * adapter (Telegram, Feishu, …), connects it, and keeps track of its lifecycle.
  *
- * All state changes are broadcast on clawEventBus:
+ * All state changes are broadcast on eventBus:
  *   channel:connected     — adapter successfully connected
  *   channel:disconnected  — adapter stopped
  *   channel:error         — adapter encountered a runtime error
@@ -15,9 +15,10 @@
  */
 
 import { agentManager } from '../agent'
-import { clawEventBus, type OutgoingMessageEvent } from '../kernel/eventBus.js'
+import { eventBus, type OutgoingMessageEvent } from '../event/eventBus.js'
 import { createLogger } from '../kernel/logger.js'
 import { clawDb } from '../storage/store/index.js'
+import { createNewSession } from '../storage/sessionManager.js'
 import type { AgentContext } from '../types'
 import { clawMessage } from '../types'
 import { getAgentLogger } from '../utils/logger.js'
@@ -44,7 +45,7 @@ export class ChannelManager {
     // When a channel record is created or updated, automatically start/restart/stop
     // the adapter based on the latest enable state — callers only need to emit
     // the event; no direct channelManager calls required.
-    clawEventBus.on('channel:configChanged', ({ channelId }) => {
+    eventBus.on('claw:channel:configChanged', ({ channelId }) => {
       const row = clawDb.findChannelById(channelId)
       if (row?.enable) {
         this.startChannel(channelId).catch((err: unknown) => {
@@ -62,14 +63,14 @@ export class ChannelManager {
     })
 
     // When a channel is deleted, stop the adapter if it is currently running.
-    clawEventBus.on('channel:configDeleted', ({ channelId }) => {
+    eventBus.on('claw:channel:configDeleted', ({ channelId }) => {
       this.stopChannel(channelId).catch(() => {
         /* adapter may not be running */
       })
     })
 
     // Route outgoing messages to the appropriate channel adapter(s)
-    clawEventBus.on('message:outgoing', (evt) => this._dispatchOutgoing(evt))
+    eventBus.on('claw:message:outgoing', (evt) => this._dispatchOutgoing(evt))
   }
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────
@@ -113,7 +114,7 @@ export class ChannelManager {
     await adapter.stop()
     this.adapters.delete(channelId)
 
-    clawEventBus.emit('channel:disconnected', {
+    eventBus.emit('claw:channel:disconnected', {
       channelId,
       channelTitle: adapter.channelTitle,
       channelType: adapter.channelType,
@@ -206,7 +207,7 @@ export class ChannelManager {
       logger.error(
         `Failed to start channel "${row.title}" (id=${channelId}): ${msg}`
       )
-      clawEventBus.emit('channel:error', {
+      eventBus.emit('claw:channel:error', {
         channelId: row.id,
         channelTitle: row.title,
         error: msg,
@@ -219,7 +220,7 @@ export class ChannelManager {
     // Mark channel as connected in the DB
     clawDb.markChannelSuccess(channelId)
 
-    clawEventBus.emit('channel:connected', {
+    eventBus.emit('claw:channel:connected', {
       channelId: row.id,
       channelTitle: row.title,
       channelType: row.type,
@@ -350,16 +351,24 @@ export class ChannelManager {
 
     // DB 持久化由 agentLog.ts 通过 message:outgoing 事件驱动
     // 通过事件总线分发，channel adapter 按 agent 绑定关系路由到对应渠道
+    const sessionId = createNewSession(
+      agent.tenantId,
+      agent.userId,
+      agent.id,
+      0,
+      text.slice(0, 100)
+    )
     const webhookAgentContext: AgentContext = {
-      logger: getAgentLogger(agent.roleName, agent.id, '0'),
+      logger: getAgentLogger(agent.roleName, agent.id, String(sessionId)),
       tenantId: agent.tenantId,
       userId: agent.userId,
       agentId: agent.id,
-      sessionId: 0,
+      sessionId,
     }
-    clawEventBus.emit('message:outgoing', {
+    eventBus.emit('claw:message:outgoing', {
       agentId: agent.id,
       chatId: 0,
+      sessionId: webhookAgentContext.sessionId,
       content: clawMessage.text(text),
       userId: agent.userId,
       source: 'webhook',

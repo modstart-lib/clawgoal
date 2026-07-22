@@ -1,6 +1,7 @@
 /**
  * General utility functions
  */
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'path'
@@ -31,13 +32,14 @@ export function generateTempFile(ext: string, prefix = 'file'): string {
 }
 
 /**
- * Generate a random string
+ * Generate a cryptographically secure random alphanumeric string
  */
 export function generateRandomString(length: number): string {
   const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  const bytes = crypto.randomBytes(length)
   let result = ''
   for (let i = 0; i < length; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length))
+    result += chars[bytes[i] % chars.length]
   }
   return result
 }

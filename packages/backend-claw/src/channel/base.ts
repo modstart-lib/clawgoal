@@ -1,4 +1,4 @@
-import type { OutgoingMessageEvent } from '../kernel/eventBus.js'
+import type { OutgoingMessageEvent } from '../event/eventBus.js'
 
 /**
  * Base interface for channel adapters.

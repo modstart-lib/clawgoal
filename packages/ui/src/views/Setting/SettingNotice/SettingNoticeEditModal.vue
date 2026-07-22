@@ -181,7 +181,8 @@ function handleCancel() {
     :ok-text="$t('common.save')"
     :cancel-text="$t('common.cancel')"
     :confirm-loading="saving"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @ok="handleOk"
     @cancel="handleCancel"
   >

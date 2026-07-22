@@ -16,7 +16,7 @@ import type {
 } from './types'
 import { RoutingIntentAction as IntentActionEnum } from './types'
 import { modelCall } from '../model/model'
-import { getModelConfigList } from '../config'
+import { getModelConfigList } from '../utils/setting.js'
 
 /**
  * Routing configuration interface

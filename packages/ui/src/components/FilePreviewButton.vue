@@ -25,20 +25,19 @@ const visible = ref(false)
 <template>
   <template v-if="fileType">
     <a-button
-      class="inline-flex items-center"
-      size="small"
+      class="inline-flex items-center shrink-0"
       :title="t('filePreviewButton.previewPrefix') + filePath.split('/').pop()"
       @click="visible = true"
     >
-      <Film v-if="fileType === 'video'" class="w-3 h-3" aria-hidden="true" />
+      <Film v-if="fileType === 'video'" class="w-4 h-4" aria-hidden="true" />
       <Eye
         v-else-if="fileType === 'image'"
-        class="w-3 h-3"
+        class="w-4 h-4"
         aria-hidden="true"
       />
       <Music
         v-else-if="fileType === 'audio'"
-        class="w-3 h-3"
+        class="w-4 h-4"
         aria-hidden="true"
       />
     </a-button>
@@ -47,15 +46,15 @@ const visible = ref(false)
       v-model:open="visible"
       :title="filePath.split('/').pop()"
       :footer="null"
-      width="min(860px, 90vw)"
-      :body-style="{ padding: '12px' }"
+      width="var(--modal-width-default)"
+      :body-style="{ padding: '0', overflow: 'hidden' }"
     >
-      <div class="flex justify-center">
+      <div class="flex justify-center bg-black rounded-b-lg">
         <video
           v-if="fileType === 'video'"
           :src="previewUrl"
           controls
-          class="max-h-[70vh] max-w-full"
+          class="w-full aspect-[4/3] max-h-[80vh]"
         />
         <img
           v-else-if="fileType === 'image'"

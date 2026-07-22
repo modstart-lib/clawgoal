@@ -1,7 +1,7 @@
 <template>
   <a-modal
     :open="visible"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :footer="null"
     :closable="true"
     :mask-closable="true"

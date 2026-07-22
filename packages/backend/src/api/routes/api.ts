@@ -19,6 +19,7 @@ import uploadRouter from './upload'
 import reportRouter from './report'
 import tempFileRouter from './userTempFile'
 import userRouter from './user'
+import eventRouter from './event'
 
 const router = express.Router()
 
@@ -87,6 +88,7 @@ router.use(fileRouter)
 router.use(sqliteRouter)
 router.use(tempFileRouter)
 router.use(reportRouter)
+router.use(eventRouter)
 
 if (!APP_TYPE || APP_TYPE === 'claw') {
   const { useClawConfigRouter, useClawRouter } =

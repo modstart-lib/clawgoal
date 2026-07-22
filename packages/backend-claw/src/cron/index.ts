@@ -17,10 +17,8 @@ import { spawn } from 'node:child_process'
 import { createWriteStream, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolvePath } from '../../../backend/src/config/env.js'
-import {
-  config,
-  getModelConfigList,
-} from '../../../backend/src/config/index.js'
+import { config } from '../../../backend/src/config/index.js'
+import { getModelConfigList } from '../../../backend/src/utils/setting.js'
 import { modelCall } from '../../../backend/src/model/model/index.js'
 import { matchesCron } from '../../../backend/src/utils/cron.js'
 import { jsonParse } from '../../../backend/src/utils/json.js'
@@ -31,18 +29,21 @@ import {
   getShellEnvMeta,
 } from '../../../backend/src/utils/shellEnv.js'
 import { agentManager } from '../agent/index.js'
-import { clawEventBus } from '../kernel/eventBus.js'
+import { eventBus } from '../event/eventBus.js'
 import { createLogger } from '../kernel/logger.js'
-import { processMessage } from '../kernel/model.js'
+import { isAgentLoopControl, processMessage } from '../kernel/model.js'
 import type { CronRow, UpdateCronInput } from '../storage/store/index.js'
 import { clawDb } from '../storage/store/index.js'
 import type { AgentContext } from '../types/index.js'
 import { clawMessage } from '../types/index.js'
 import { getAgentLogger } from '../utils/logger.js'
 import { createNewSession } from '../storage/sessionManager.js'
-import { t } from '../locale/index.js'
+import { useLocale } from '../locale/index.js'
 
 const logger = createLogger('cron')
+
+/** Translator for background tasks (no HTTP req available — uses system default lang). */
+const { t: tTask } = useLocale(config.lang)
 
 // ─── Types ─────────────────────────────────────────────────────────────────────────────
 
@@ -226,10 +227,27 @@ export class CronManager {
 
   // ─── Init ────────────────────────────────────────────────────────────────
 
-  /** No-op: tasks are persisted in the DB; just log task count on startup. */
+  /** Load persisted tasks and repair schedulable tasks missing next_run_at. */
   async load(): Promise<void> {
     const tasks = clawDb.findAllEnabledCrons()
+    const now = new Date()
+    let repaired = 0
+    for (const task of tasks) {
+      if (task.next_run_at) continue
+      const nextRunAt = nextRunDateUtc(task.cron, now)
+      if (!nextRunAt) {
+        logger.warn(
+          `Cron task "${task.title}" (id=${task.id}) has no calculable next run time for cron="${task.cron}"`
+        )
+        continue
+      }
+      clawDb.updateCron(task.id, { nextRunAt })
+      repaired++
+    }
     logger.info(`Cron: found ${tasks.length} task(s) in database`)
+    if (repaired > 0) {
+      logger.info(`Cron: repaired ${repaired} task(s) with missing next_run_at`)
+    }
   }
 
   // ─── Scheduler lifecycle ─────────────────────────────────────────────────
@@ -385,59 +403,60 @@ export class CronManager {
 
   /** Called every minute — checks which tasks should run and fires them. */
   private _tick(): void {
-    const nowUtc = new Date()
-    // Adjust to configured timezone so cron expressions match the user's local time.
-    const tzOffsetMs = config.timezone * 60 * 60 * 1000
-    const now = new Date(nowUtc.getTime() + tzOffsetMs)
-    const currentMinute = now.getUTCHours() * 60 + now.getUTCMinutes()
+    try {
+      const nowUtc = new Date()
+      // Adjust to configured timezone so cron expressions match the user's local time.
+      const tzOffsetMs = config.timezone * 60 * 60 * 1000
+      const now = new Date(nowUtc.getTime() + tzOffsetMs)
+      const currentMinute = now.getUTCHours() * 60 + now.getUTCMinutes()
 
-    logger.debug(
-      `Cron tick — utc=${nowUtc.toISOString()} local=${now.toISOString()} ` +
-        `localH=${now.getUTCHours()} localM=${now.getUTCMinutes()} ` +
-        `timezone=+${config.timezone} currentMinute=${currentMinute} lastTickMinute=${this.lastTickMinute}`
-    )
-
-    if (currentMinute === this.lastTickMinute) {
-      logger.debug('Cron tick skipped (same minute as last tick)')
-      return
-    }
-    this.lastTickMinute = currentMinute
-
-    const nowUtcStr = nowUtc.toISOString()
-    const tasks = clawDb.findAllEnabledCrons()
-    logger.debug(`Cron: ${tasks.length} enabled task(s) to evaluate`)
-
-    let fired = 0
-    for (const row of tasks) {
-      // 判断 next_run_at 是否已到期（而不是匹配 cron 表达式），避免 tick 延迟导致任务漏执行
-      const shouldRun = row.next_run_at !== null && row.next_run_at <= nowUtcStr
       logger.debug(
-        `Cron task id=${row.id} title="${row.title}" cron="${row.cron}" enable=${row.enable} runOnce=${row.run_once}` +
-          ` nextRunAt=${row.next_run_at} nowUtc=${nowUtcStr} shouldRun=${shouldRun}` +
-          (row.next_run_at
-            ? ` (diff=${((new Date(row.next_run_at).getTime() - nowUtc.getTime()) / 1000).toFixed(1)}s)`
-            : '')
+        `Cron tick — utc=${nowUtc.toISOString()} local=${now.toISOString()} ` +
+          `localH=${now.getUTCHours()} localM=${now.getUTCMinutes()} ` +
+          `timezone=+${config.timezone} currentMinute=${currentMinute} lastTickMinute=${this.lastTickMinute}`
       )
-      if (shouldRun) {
-        fired++
-        // 立即更新 next_run_at，防止同一 tick 重复触发
-        if (!row.run_once) {
-          // 循环任务：计算下次执行时间
-          const newNextRun = nextRunDateUtc(row.cron, nowUtc)
-          clawDb.updateCron(row.id, { nextRunAt: newNextRun })
-        } else {
-          // 一次性任务：清空下次执行时间，防止重复触发
-          clawDb.updateCron(row.id, { nextRunAt: null })
-        }
-        this._runTask(rowToTask(row), nowUtc).catch((err) =>
-          logger.error(
-            { err },
-            `Cron task "${row.title}" (id=${row.id}) execution failed`
-          )
-        )
+
+      if (currentMinute === this.lastTickMinute) {
+        logger.debug('Cron tick skipped (same minute as last tick)')
+        return
       }
+      this.lastTickMinute = currentMinute
+
+      const nowUtcStr = nowUtc.toISOString()
+      const tasks = clawDb.findAllEnabledCrons()
+      logger.debug(`Cron: ${tasks.length} enabled task(s) to evaluate`)
+
+      let fired = 0
+      for (const row of tasks) {
+        // 跳过已在执行的任务（防止同一任务在进程重启后被重复拉起）
+        if (this.runningCronIds.has(row.id)) continue
+
+        // 判断 next_run_at 是否已到期（而不是匹配 cron 表达式），避免 tick 延迟导致任务漏执行
+        const shouldRun =
+          row.next_run_at !== null && row.next_run_at <= nowUtcStr
+        logger.debug(
+          `Cron task id=${row.id} title="${row.title}" cron="${row.cron}" enable=${row.enable} runOnce=${row.run_once}` +
+            ` nextRunAt=${row.next_run_at} nowUtc=${nowUtcStr} shouldRun=${shouldRun}` +
+            (row.next_run_at
+              ? ` (diff=${((new Date(row.next_run_at).getTime() - nowUtc.getTime()) / 1000).toFixed(1)}s)`
+              : '')
+        )
+        if (shouldRun) {
+          fired++
+          // 不再在此同步更新 next_run_at，改为由 _runTask 在任务完成后更新
+          // 避免进程在任务执行期间重启导致 next_run_at 已更新但任务实际未完成
+          this._runTask(rowToTask(row), nowUtc).catch((err) =>
+            logger.error(
+              { err },
+              `Cron task "${row.title}" (id=${row.id}) execution failed`
+            )
+          )
+        }
+      }
+      logger.debug(`Cron tick done: fired ${fired} / ${tasks.length} task(s)`)
+    } catch (err) {
+      logger.error({ err }, 'Cron tick failed')
     }
-    logger.debug(`Cron tick done: fired ${fired} / ${tasks.length} task(s)`)
   }
 
   /** Execute a single cron task: run shell cmd or send prompt to agent, then summarize with Model. */
@@ -463,7 +482,7 @@ export class CronManager {
 
     try {
       // Notify listeners that the task has started
-      clawEventBus.emit('cron:start', {
+      eventBus.emit('claw:cron:start', {
         cronId: task.id,
         cronTitle: task.title,
         agentId: task.agentId,
@@ -535,10 +554,10 @@ export class CronManager {
                 )
               })
             })
-            logAppend(`[INFO] ${t('claw.cronShellCompleted')}`)
+            logAppend(`[INFO] ${tTask('claw.cronShellCompleted')}`)
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)
-            logAppend(`[ERROR] ${t('claw.cronShellFailed')}: ${msg}`)
+            logAppend(`[ERROR] ${tTask('claw.cronShellFailed')}: ${msg}`)
             taskStatus = 'error'
             statusRemark = msg
           }
@@ -582,7 +601,7 @@ export class CronManager {
             endAt: new Date().toISOString(),
             status: 'error',
             statusRemark: `No active agent for agentId=${task.agentId}`,
-            result: `${t('claw.cronExecFailed')}: No active agent for agentId=${task.agentId}`,
+            result: `${tTask('claw.cronExecFailed')}: No active agent for agentId=${task.agentId}`,
           })
           return
         }
@@ -621,7 +640,7 @@ export class CronManager {
               `Triggered at: ${now.toISOString()}\n\n${prompt}`
 
             // 通过 message:incoming 事件持久化用户消息（由 agentLog.ts 写 DB）
-            clawEventBus.emit('message:incoming', {
+            eventBus.emit('claw:message:incoming', {
               agentId: agent.id,
               chatId: cronChatId,
               content: clawMessage.text(augmentedPrompt),
@@ -644,18 +663,24 @@ export class CronManager {
               task.id,
               cronAgentContext
             )
+            const replyText = isAgentLoopControl(reply)
+              ? reply.type === 'paused'
+                ? `Workflow paused: ${reply.reason}`
+                : 'Workflow aborted'
+              : String(typeof reply === 'string' ? reply : reply.text)
             logger.info(
-              `Cron task "${task.title}": processMessage returned replyLen=${reply.length}`
+              `Cron task "${task.title}": processMessage returned replyLen=${String(replyText).length}`
             )
             logAppend(
-              `[INFO] reply received (${reply.length} chars): ${reply.slice(0, 200)}${reply.length > 200 ? '...' : ''}`
+              `[INFO] reply received (${String(replyText).length} chars): ${String(replyText).slice(0, 200)}${String(replyText).length > 200 ? '...' : ''}`
             )
 
             // DB 持久化由 agentLog.ts 通过 message:outgoing 事件驱动
-            clawEventBus.emit('message:outgoing', {
+            eventBus.emit('claw:message:outgoing', {
               agentId: agent.id,
               chatId: cronChatId,
-              content: clawMessage.text(reply),
+              sessionId: cronSessionId,
+              content: clawMessage.text(replyText),
               userId: agent.userId,
               source: 'cron',
               agentContext: cronAgentContext,
@@ -670,9 +695,10 @@ export class CronManager {
             statusRemark = msg
             const errorText = `⚠️ Cron task "${task.title}" failed: ${msg}`
             // DB 持久化由 agentLog.ts 通过 message:outgoing 事件驱动
-            clawEventBus.emit('message:outgoing', {
+            eventBus.emit('claw:message:outgoing', {
               agentId: agent.id,
               chatId: cronChatId,
+              sessionId: cronSessionId,
               content: clawMessage.text(errorText),
               userId: agent.userId,
               isError: true,
@@ -793,8 +819,14 @@ export class CronManager {
         `Cron task "${task.title}" (id=${task.id}) finished: status=${taskStatus}`
       )
 
+      // 更新循环任务的下次执行时间（任务完成后才更新，防止进程重启导致任务丢失）
+      if (!task.runOnce) {
+        const newNextRun = nextRunDateUtc(task.cron, new Date())
+        clawDb.updateCron(task.id, { nextRunAt: newNextRun })
+      }
+
       // Notify listeners that the task has finished
-      clawEventBus.emit('cron:end', {
+      eventBus.emit('claw:cron:end', {
         cronId: task.id,
         cronTitle: task.title,
         agentId: task.agentId,

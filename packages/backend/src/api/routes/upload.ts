@@ -1,9 +1,9 @@
 import { Router } from 'express'
 import multer from 'multer'
-import { config, isAllowedExtension, isAllowedSize } from '../../config'
 import { useI18n } from '../../locale'
 import { apiHandler } from '../../utils/api'
 import { error, success } from '../../utils/response'
+import { getCurrentUploadSetting } from '../../utils/setting.js'
 import { getFileUrl, getStorage } from '../../utils/storage'
 import { generateFilePath } from '../../utils/utils'
 import type { AuthRequest } from '../middlewares/auth.js'
@@ -14,9 +14,21 @@ const router = Router()
 const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: config.upload.limitSize,
+    fileSize: getCurrentUploadSetting().limitSize,
   },
 })
+
+function isAllowedExtension(filename: string): boolean {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? ''
+  return getCurrentUploadSetting()
+    .limitExt.split(',')
+    .map((e) => e.trim().toLowerCase())
+    .includes(ext)
+}
+
+function isAllowedSize(size: number): boolean {
+  return size <= getCurrentUploadSetting().limitSize
+}
 
 /**
  * @Api /api/upload/image
@@ -37,7 +49,7 @@ router.post(
     }
 
     if (!isAllowedExtension(file.originalname)) {
-      const allowedExts = config.upload.limitExt
+      const allowedExts = getCurrentUploadSetting().limitExt
       return error(
         res,
         ResponseCodes.DEFAULT_ERROR,
@@ -46,7 +58,11 @@ router.post(
     }
 
     if (!isAllowedSize(file.size)) {
-      const limitMB = (config.upload.limitSize / 1024 / 1024).toFixed(2)
+      const limitMB = (
+        getCurrentUploadSetting().limitSize /
+        1024 /
+        1024
+      ).toFixed(2)
       return error(
         res,
         ResponseCodes.DEFAULT_ERROR,
@@ -93,7 +109,7 @@ router.post(
 
     for (const file of files) {
       if (!isAllowedExtension(file.originalname)) {
-        const allowedExts = config.upload.limitExt
+        const allowedExts = getCurrentUploadSetting().limitExt
         return error(
           res,
           ResponseCodes.DEFAULT_ERROR,
@@ -102,7 +118,11 @@ router.post(
       }
 
       if (!isAllowedSize(file.size)) {
-        const limitMB = (config.upload.limitSize / 1024 / 1024).toFixed(2)
+        const limitMB = (
+          getCurrentUploadSetting().limitSize /
+          1024 /
+          1024
+        ).toFixed(2)
         return error(
           res,
           ResponseCodes.DEFAULT_ERROR,

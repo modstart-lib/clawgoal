@@ -4,7 +4,7 @@
     :mask-closable="true"
     :open="open"
     :title="item?.title"
-    width="min(700px, 90vw)"
+    width="var(--modal-width-default)"
     :footer="null"
     @cancel="$emit('update:open', false)"
   >
@@ -74,10 +74,8 @@
         >
           {{ t('claw.backlog.detailTitle') }}
         </div>
-        <div
-          class="text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap"
-        >
-          {{ item.detail }}
+        <div class="text-sm text-gray-700 dark:text-gray-300">
+          <MarkdownViewer :content="item.detail" />
         </div>
       </div>
 
@@ -116,6 +114,7 @@
 <script setup lang="ts">
 import type { BacklogItem } from '@/claw/api/backlog'
 import DatetimeViewer from '@/components/DatetimeViewer.vue'
+import MarkdownViewer from '@/components/MarkdownViewer.vue'
 import MetaViewer from '@/components/MetaViewer.vue'
 import { useI18n } from 'vue-i18n'
 

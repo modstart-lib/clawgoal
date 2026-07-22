@@ -5,14 +5,13 @@ import type {
   WorkflowExecuteContext,
   WorkflowSchedule,
 } from '../../../../backend/src/workflow/type.js'
-import { ASKS_SENTINEL } from '../../kernel/model.js'
 import {
   createClawgoal,
   loadWorkflowModule,
   type ClawgoalInternalState,
   type WorkflowDefinition,
 } from '../../kernel/dynamicCode.js'
-import type { AgentGraphSharedContext } from '../types.js'
+import type { WorkflowSharedContext } from '../types.js'
 
 /**
  * AgentCode node — executes a code node via one of two modes:
@@ -38,7 +37,7 @@ export default {
     param: NodeRunParam,
     _ctx: WorkflowExecuteContext
   ): Promise<NodeRunResult> {
-    const shared = param.sharedContext as AgentGraphSharedContext
+    const shared = param.sharedContext as WorkflowSharedContext
     const { agent, agentContext } = shared
     const state = shared.state
 
@@ -60,6 +59,7 @@ export default {
       _next: null,
       _asks: null,
       _stop: false,
+      _nodeMeta: {},
     }
 
     const clawgoal = createClawgoal(
@@ -130,12 +130,22 @@ export default {
       }
     }
 
+    // Write accumulated node meta to node properties (if any)
+    if (Object.keys(internalState._nodeMeta).length > 0) {
+      _controller.updateNodeData(
+        param.node.id,
+        { meta: internalState._nodeMeta },
+        true
+      )
+    }
+
     // Handle askUser() — pause the workflow
     if (internalState._asks !== null) {
+      state.control = { type: 'paused', reason: 'asks' }
       return {
         status: 'success',
         statusMsg: 'asks_pause',
-        runOutputs: { Text: ASKS_SENTINEL },
+        runOutputs: { Text: '' },
       }
     }
 

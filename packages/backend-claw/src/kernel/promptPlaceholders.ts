@@ -3,7 +3,9 @@
  *
  * Supported placeholders (case-insensitive, format: `{{placeholder_name}}`):
  *
- *   {{project_list_simple}} — One-line-per-project summary for awareness only.
+ *   {{project_list_simple}} — Current project for normal agents, all projects for supervisor.
+ *   {{current_project_id}}   — Current agent project ID.
+ *   {{current_project_simple}} — One-line current project summary.
  *   {{user_lang}}           — The user's conversation language (e.g. "Chinese(简体中文)").
  *
  * Usage in a role's config.yaml systemPrompt:
@@ -25,6 +27,14 @@ import { clawDb } from '../storage/store/index.js'
 
 /** Runtime context passed to every placeholder handler. */
 export interface PlaceholderContext {
+  /** Agent role name, used to keep supervisor global and normal agents project-scoped. */
+  agentRoleName?: string
+  /** Current agent's tenant id. */
+  tenantId?: number
+  /** Current agent's user id. */
+  userId?: number
+  /** Current agent's owning project id. */
+  agentProjectId?: number | null
   /** The user's preferred language; defaults to `'en-US'` when omitted. */
   language?: LocaleKey
   /** Agent's user-configured param values, keyed by param name. */
@@ -38,26 +48,43 @@ type PlaceholderHandler = (ctx: PlaceholderContext) => string | Promise<string>
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────
 
+const STATUS_LABEL: Record<string, string> = {
+  planning: '规划中',
+  active: '进行中',
+  paused: '已暂停',
+  done: '已完成',
+}
+
+function formatProjectLine(p: { id: number; title: string; status: string }) {
+  return `- ${p.title} (ID=${p.id},${STATUS_LABEL[p.status] ?? p.status})`
+}
+
 /**
- * {{project_list_simple}} — one-line-per-project summary for awareness only.
+ * {{project_list_simple}} — current project for normal agents, all projects for supervisor.
  * Format: `- [id] title (status)`
  */
-function buildProjectListSimple(): string {
-  const projects = clawDb.findAllProjects(1, 1)
+function buildProjectListSimple(ctx: PlaceholderContext): string {
+  if (ctx.agentRoleName && ctx.agentRoleName !== 'supervisor') {
+    return buildCurrentProjectSimple(ctx)
+  }
+
+  const projects = clawDb.findAllProjects(ctx.tenantId ?? 1, ctx.userId ?? 1)
   if (projects.length === 0) {
     return '（暂无项目）'
   }
-  const STATUS_LABEL: Record<string, string> = {
-    planning: '规划中',
-    active: '进行中',
-    paused: '已暂停',
-    done: '已完成',
-  }
-  return projects
-    .map(
-      (p) => `- ${p.title} (ID=${p.id},${STATUS_LABEL[p.status] ?? p.status})`
-    )
-    .join('\n')
+  return projects.map(formatProjectLine).join('\n')
+}
+
+function buildCurrentProjectId(ctx: PlaceholderContext): string {
+  return ctx.agentProjectId != null ? String(ctx.agentProjectId) : ''
+}
+
+function buildCurrentProjectSimple(ctx: PlaceholderContext): string {
+  if (ctx.agentProjectId == null) return '（当前 Agent 未绑定项目）'
+  const project = clawDb.findProjectById(ctx.agentProjectId)
+  return project
+    ? formatProjectLine(project)
+    : `（当前项目不存在：ID=${ctx.agentProjectId}）`
 }
 
 /**
@@ -76,6 +103,8 @@ function buildUserLang(ctx: PlaceholderContext): string {
  */
 const PLACEHOLDER_REGISTRY: Record<string, PlaceholderHandler> = {
   project_list_simple: buildProjectListSimple,
+  current_project_id: buildCurrentProjectId,
+  current_project_simple: buildCurrentProjectSimple,
   user_lang: buildUserLang,
 }
 

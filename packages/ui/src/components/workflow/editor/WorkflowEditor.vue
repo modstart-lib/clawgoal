@@ -7,13 +7,19 @@ import {
   getNodeNewTitle,
   setNodePropertiesById,
 } from './core/global'
-import { initEditor, builtinNodes, userNodes } from './base'
+import { initEditor, builtinNodes, nativeNodes, userNodes } from './base'
 import FloatingToolbar from './components/FloatingToolbar.vue'
 import NodeConfigPanel from './components/NodeConfigPanel.vue'
 import NodeSelector from './components/NodeSelector.vue'
 import NodeContextMenu from './components/NodeContextMenu.vue'
 
-const props = defineProps<{ viewOnly?: boolean; runMode?: boolean }>()
+const props = defineProps<{
+  viewOnly?: boolean
+  runMode?: boolean
+  hideToolbar?: boolean
+}>()
+
+const MAX_AUTO_ZOOM = 1.5 // 自动缩放最大倍率，防止节点过少时显示过大
 
 const containerRef = ref<HTMLElement | null>(null)
 const zoomLevel = ref(1)
@@ -23,11 +29,29 @@ const nodeSelectorRef = ref<InstanceType<typeof NodeSelector> | null>(null)
 const contextMenuRef = ref<InstanceType<typeof NodeContextMenu> | null>(null)
 let lf: LogicFlow | null = null
 let ignoreHistoryChange = false
+let pendingData: any = null
+
+type NodeActionDetail = {
+  action: 'runToHere' | 'clearNodeRunData' | 'clearAllRunData' | 'deleteNode'
+  nodeId: string
+  nodeType: string
+}
 
 const emit = defineEmits<{ change: [data: any]; runToNode: [nodeId: string] }>()
 
 onMounted(() => {
-  if (!containerRef.value) return
+  if (!containerRef.value) {
+    console.warn(
+      '[WorkflowEditor] onMounted: containerRef is null, cannot init'
+    )
+    return
+  }
+  console.log('[WorkflowEditor] onMounted: container size', {
+    offsetWidth: containerRef.value.offsetWidth,
+    offsetHeight: containerRef.value.offsetHeight,
+    clientWidth: containerRef.value.clientWidth,
+    clientHeight: containerRef.value.clientHeight,
+  })
   lf = new LogicFlow({
     container: containerRef.value,
     grid: {
@@ -46,7 +70,13 @@ onMounted(() => {
   })
   setEditor(lf)
   initEditor(lf)
+  console.log('[WorkflowEditor] initEditor done, rendering empty graph')
   lf.render({})
+  if (pendingData) {
+    const data = pendingData
+    pendingData = null
+    requestAnimationFrame(() => setData(data))
+  }
 
   if (props.viewOnly) {
     lf.updateEditConfig({
@@ -65,6 +95,11 @@ onMounted(() => {
       edgeTextEdit: false,
     })
   }
+  lf.updateEditConfig({
+    hoverOutline: false,
+    nodeSelectedOutline: false,
+    edgeSelectedOutline: false,
+  })
 
   watch(
     () => props.runMode,
@@ -87,12 +122,15 @@ onMounted(() => {
   )
 
   lf.on('node:click', ({ data }: any) => {
-    selectedNodeId.value = data.id
-    selectedNodeProperties.value = { ...data.properties, type: data.type }
+    selectNode(data.id, data.properties, data.type)
   })
-  lf.on('blank:click', () => {
+  lf.on('edge:click', () => {
+    clearSelectedNodeState()
     selectedNodeId.value = null
     selectedNodeProperties.value = null
+  })
+  lf.on('blank:click', () => {
+    clearSelectedNode()
   })
   lf.on('node:contextmenu', ({ data, e }: any) => {
     if (props.viewOnly) return
@@ -116,11 +154,22 @@ onMounted(() => {
   lf.on('history:change', () => {
     if (!ignoreHistoryChange) emit('change', lf!.getGraphData())
   })
+  window.addEventListener('workflow-node-action', onNodeAction as any)
 })
 
 onBeforeUnmount(() => {
+  console.log('[WorkflowEditor] onBeforeUnmount: destroying lf', {
+    hasLf: !!lf,
+    containerSize: containerRef.value
+      ? {
+          w: containerRef.value.offsetWidth,
+          h: containerRef.value.offsetHeight,
+        }
+      : null,
+  })
   lf?.destroy?.()
   lf = null
+  window.removeEventListener('workflow-node-action', onNodeAction as any)
 })
 
 function getData() {
@@ -131,6 +180,8 @@ function getData() {
       if (node.properties) {
         delete node.properties.width
         delete node.properties.height
+        delete node.properties.selectedNode
+        delete node.properties.nodeActionsEnabled
       }
     })
     // 保存视口信息
@@ -143,13 +194,31 @@ function getData() {
   }
   return data
 }
+
+function withTransientNodeProperties(data: any) {
+  if (!data?.nodes) return data
+  return {
+    ...data,
+    nodes: data.nodes.map((node: any) => ({
+      ...node,
+      properties: {
+        ...(node.properties || {}),
+        nodeActionsEnabled: !props.viewOnly,
+      },
+    })),
+  }
+}
+
 function computeAutoLayout(data: any): any {
   const nodes: any[] = data?.nodes || []
   const edges: any[] = data?.edges || []
   if (!nodes.length) return data
 
-  // 如果所有节点都已有位置信息，跳过
-  if (nodes.every((n) => n.x != null && n.y != null)) return data
+  // 如果所有节点都已有有效的非零位置信息，跳过自动排版
+  // (x:0,y:0 是 workflowBuilder 的默认值，不代表真实位置)
+  const allHavePos = nodes.every((n) => n.x != null && n.y != null)
+  const allAtOrigin = nodes.every((n) => n.x === 0 && n.y === 0)
+  if (allHavePos && !allAtOrigin) return data
 
   // 构建邻接表
   const children = new Map<string, string[]>()
@@ -201,7 +270,8 @@ function computeAutoLayout(data: any): any {
     return (
       base +
       fields.reduce(
-        (sum: number, f: any) => sum + (f.type === 'textarea' ? 64 : 24),
+        (sum: number, f: any) =>
+          sum + (f.widget === 'textarea' || f.type === 'textarea' ? 64 : 24),
         0
       )
     )
@@ -266,43 +336,211 @@ function computeAutoLayout(data: any): any {
   }
 }
 
+function normalizeEdgeAnchors(data: any): any {
+  const nodes: any[] = data?.nodes || []
+  const edges: any[] = data?.edges || []
+  const nodeMap = new Map(nodes.map((node) => [node.id, node]))
+
+  const normalizedEdges = edges.map((edge) => {
+    const sourceAnchorId =
+      edge.sourceAnchorId === 'output' ? 'out' : edge.sourceAnchorId || 'out'
+    const targetAnchorId =
+      edge.targetAnchorId === 'input' ? 'in' : edge.targetAnchorId || 'in'
+    return {
+      ...edge,
+      sourceAnchorId,
+      targetAnchorId,
+    }
+  })
+
+  const requiredOutputs = new Map<string, Set<string>>()
+  normalizedEdges.forEach((edge) => {
+    if (!edge.sourceNodeId) return
+    const set = requiredOutputs.get(edge.sourceNodeId) ?? new Set<string>()
+    set.add(edge.sourceAnchorId || 'out')
+    requiredOutputs.set(edge.sourceNodeId, set)
+  })
+
+  const normalizedNodes = nodes.map((node) => {
+    const outputs = Array.isArray(node.properties?.outputs)
+      ? [...node.properties.outputs]
+      : []
+    const outputIds = new Set(outputs.map((item: any) => String(item.id)))
+    for (const outputId of requiredOutputs.get(node.id) ?? []) {
+      if (!outputIds.has(outputId)) {
+        outputs.push({ id: outputId, type: 'default' })
+        outputIds.add(outputId)
+      }
+    }
+    const fallbackOutputs =
+      outputs.length > 0 || nodeMap.has(node.id) ? outputs : [{ id: 'out' }]
+    return {
+      ...node,
+      properties: {
+        ...(node.properties || {}),
+        outputs: fallbackOutputs,
+      },
+    }
+  })
+
+  return {
+    ...data,
+    nodes: normalizedNodes,
+    edges: normalizedEdges,
+  }
+}
+
 function setData(data: any) {
   if (data && lf) {
+    // 清理残留的 End 类型节点（历史脏数据），避免 LogicFlow 报未注册节点错误
+    const endNodeIds = new Set<string>()
+    const cleanNodes = (data.nodes || []).filter((n: any) => {
+      if (n.type === 'End') {
+        endNodeIds.add(n.id)
+        return false
+      }
+      return true
+    })
+    const cleanEdges = (data.edges || []).filter(
+      (e: any) =>
+        !endNodeIds.has(e.targetNodeId) && !endNodeIds.has(e.sourceNodeId)
+    )
+    const cleanData = normalizeEdgeAnchors({
+      ...data,
+      nodes: cleanNodes,
+      edges: cleanEdges,
+    })
+    console.log('[WorkflowEditor] setData called', {
+      nodeCount: data.nodes?.length,
+      edgeCount: data.edges?.length,
+      filteredEnd: endNodeIds.size,
+      cleanNodeCount: cleanNodes.length,
+      cleanEdgeCount: cleanEdges.length,
+    })
+    // Normalize edge types: unrecognized types (e.g. 'default' from agentGraphBuilder)
+    // are mapped to 'default-edge' to avoid LogicFlow "找不到xx对应的边" errors
+    const VALID_EDGE_TYPES = new Set([
+      'default-edge',
+      'loop-edge',
+      'flow',
+      'default',
+    ])
+    ;(cleanData.edges || []).forEach((edge: any) => {
+      if (!VALID_EDGE_TYPES.has(edge.type)) {
+        console.warn('[WorkflowEditor] setData: normalizing edge type', {
+          edgeId: edge.id,
+          fromType: edge.type,
+          toType: 'default-edge',
+        })
+        edge.type = 'default-edge'
+      }
+    })
     ignoreHistoryChange = true
-    const layoutedData = computeAutoLayout(data)
+    const layoutedData = computeAutoLayout(
+      withTransientNodeProperties(cleanData)
+    )
+    console.log('[WorkflowEditor] computeAutoLayout result', {
+      nodeCount: layoutedData.nodes?.length,
+      edgeCount: layoutedData.edges?.length,
+      sampleNode: layoutedData.nodes?.[0]
+        ? {
+            id: layoutedData.nodes[0].id,
+            x: layoutedData.nodes[0].x,
+            y: layoutedData.nodes[0].y,
+          }
+        : null,
+    })
     if (containerRef.value) containerRef.value.style.opacity = '0'
     lf.render(layoutedData)
+    console.log('[WorkflowEditor] lf.render() completed, checking graphModel', {
+      nodeModelCount: lf.graphModel.nodes.length,
+      edgeModelCount: lf.graphModel.edges.length,
+      containerOpacity: containerRef.value?.style.opacity,
+    })
     const hasViewport =
       data.viewPositionX !== undefined &&
       data.viewPositionY !== undefined &&
       data.viewScale !== undefined
-    // 延迟 500ms，让 HTML 节点有足够时间通过 ResizeObserver 更新尺寸，再执行 fitView
-    const fitDelay = props.viewOnly ? 500 : 300
-    setTimeout(() => {
-      if (!lf) return
+
+    // 使用 requestAnimationFrame 轮询等待容器就绪后执行 fitView / 恢复视口，
+    // 替代固定 setTimeout（解决 Modal 场景下容器尺寸未就绪时 fitView 计算错误导致节点显示不全的问题）
+    let attempts = 0
+    const maxAttempts = 60 // ~1s, 足够 Modal 动画完成
+
+    function onContainerReady() {
+      if (!lf) {
+        console.warn('[WorkflowEditor] onContainerReady: lf is null, aborting')
+        return
+      }
+      attempts++
+
       if (hasViewport) {
+        // 保存的视口：立即恢复，不需要等容器尺寸
         const tm = lf.graphModel.transformModel as any
         tm.TRANSLATE_X = data.viewPositionX
         tm.TRANSLATE_Y = data.viewPositionY
         tm.SCALE_X = data.viewScale
         tm.SCALE_Y = data.viewScale
         zoomLevel.value = data.viewScale
-        // 触发画布重绘
         lf.graphModel.transformModel.translate(0, 0)
-      } else {
-        // 同步容器尺寸后再 fitView
-        if (containerRef.value) {
-          const { offsetWidth, offsetHeight } = containerRef.value
-          if (offsetWidth > 0 && offsetHeight > 0) {
-            ;(lf.graphModel as any).width = offsetWidth
-            ;(lf.graphModel as any).height = offsetHeight
-          }
-        }
-        lf.fitView()
+        if (containerRef.value) containerRef.value.style.opacity = '1'
+        ignoreHistoryChange = false
+        return
       }
-      if (containerRef.value) containerRef.value.style.opacity = '1'
-      ignoreHistoryChange = false
-    }, fitDelay)
+
+      // 容器无视口数据：等待容器尺寸非零后再 fitView
+      if (!containerRef.value) {
+        console.warn('[WorkflowEditor] onContainerReady: containerRef is null')
+        return
+      }
+      const { offsetWidth, offsetHeight } = containerRef.value
+      if (offsetWidth > 0 && offsetHeight > 0) {
+        console.log(
+          '[WorkflowEditor] onContainerReady: container ready, executing fitView',
+          {
+            offsetWidth,
+            offsetHeight,
+            attempts,
+          }
+        )
+        ;(lf.graphModel as any).width = offsetWidth
+        ;(lf.graphModel as any).height = offsetHeight
+        lf.fitView()
+        // 限制最大缩放，避免节点过少时显示过大
+        const curScale = (lf.graphModel.transformModel as any).SCALE_X
+        if (curScale > MAX_AUTO_ZOOM) {
+          const cx = offsetWidth / 2
+          const cy = offsetHeight / 2
+          lf.zoom(MAX_AUTO_ZOOM, [cx, cy])
+        }
+        if (containerRef.value) containerRef.value.style.opacity = '1'
+        ignoreHistoryChange = false
+      } else if (attempts < maxAttempts) {
+        console.log(
+          '[WorkflowEditor] onContainerReady: container size zero, retrying',
+          {
+            attempts,
+            offsetWidth,
+            offsetHeight,
+          }
+        )
+        requestAnimationFrame(onContainerReady)
+      } else {
+        console.warn(
+          '[WorkflowEditor] onContainerReady: container size still zero after max attempts, showing anyway'
+        )
+        if (containerRef.value) containerRef.value.style.opacity = '1'
+        ignoreHistoryChange = false
+      }
+    }
+
+    requestAnimationFrame(onContainerReady)
+  } else {
+    if (data && !lf) pendingData = data
+    console.warn('[WorkflowEditor] setData skipped:', {
+      hasData: !!data,
+      hasLf: !!lf,
+    })
   }
 }
 function clearRunData() {
@@ -314,7 +552,12 @@ function clearRunData() {
       statusMsg: '',
       runInputs: {},
       runOutputs: {},
+      runData: {},
     })
+  })
+  lf.graphModel.edges.forEach((edge: any) => {
+    const p = edge.getProperties()
+    if (p?.status) edge.setProperties({ ...p, status: undefined })
   })
 }
 function enterRunMode() {
@@ -395,22 +638,94 @@ function onFitView() {
     ;(lf.graphModel as any).height = offsetHeight
   }
   lf.fitView()
+  // 限制最大缩放，避免节点过少时显示过大
+  const curScale = (lf.graphModel.transformModel as any).SCALE_X
+  if (curScale > MAX_AUTO_ZOOM) {
+    lf.zoom(MAX_AUTO_ZOOM)
+  }
+  // 计算节点包围盒并居中画布
+  centerGraphContent()
+}
+
+/** 计算所有节点包围盒，将视口平移到容器中心 */
+function centerGraphContent() {
+  if (!lf || !containerRef.value) return
+  const { offsetWidth, offsetHeight } = containerRef.value
+  if (offsetWidth <= 0 || offsetHeight <= 0) return
+  const nodes = lf.graphModel.nodes
+  if (nodes.length === 0) return
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  nodes.forEach((node: any) => {
+    if (node.x < minX) minX = node.x
+    if (node.x > maxX) maxX = node.x
+    if (node.y < minY) minY = node.y
+    if (node.y > maxY) maxY = node.y
+  })
+  const scale = (lf.graphModel.transformModel as any).SCALE_X
+  const centerX = (minX + maxX) / 2
+  const centerY = (minY + maxY) / 2
+  const tm = lf.graphModel.transformModel as any
+  tm.TRANSLATE_X = offsetWidth / 2 - centerX * scale
+  tm.TRANSLATE_Y = offsetHeight / 2 - centerY * scale
+  lf.graphModel.transformModel.translate(0, 0)
 }
 function onAddNode() {
   nodeSelectorRef.value?.show()
 }
 
+function clearNodeRunData(nodeId: string) {
+  if (!lf) return
+  const node = lf.getNodeModelById(nodeId)
+  if (!node) return
+  node.setProperties({
+    ...node.getProperties(),
+    status: 'idle',
+    statusMsg: '',
+    runInputs: {},
+    runOutputs: {},
+    runData: {},
+  })
+}
+
+function onNodeAction(event: CustomEvent<NodeActionDetail>) {
+  const detail = event.detail
+  if (!detail?.nodeId || !lf) return
+  if (props.viewOnly) return
+  if (detail.action === 'runToHere') {
+    emit('runToNode', detail.nodeId)
+    return
+  }
+  if (detail.action === 'clearNodeRunData') {
+    clearNodeRunData(detail.nodeId)
+    return
+  }
+  if (detail.action === 'clearAllRunData') {
+    clearRunData()
+    return
+  }
+  if (detail.action === 'deleteNode') {
+    if (detail.nodeType === 'Start') return
+    lf.deleteNode(detail.nodeId)
+    if (selectedNodeId.value === detail.nodeId) clearSelectedNode()
+  }
+}
+
 function onSelectNodeType(type: string) {
   if (!lf) return
   // Build title map from all node defs
-  const allNodes = [...builtinNodes, ...userNodes]
-  const nodeDef = allNodes.find((n) => n.type === type)
+  const allNodes = [...builtinNodes, ...nativeNodes, ...userNodes]
+  const nodeDef = allNodes.find((n) => n.type === type) as any
   const title = getNodeNewTitle(nodeDef?.title || type)
-  const inputFields = (nodeDef?.inputFields || []).map((f) => ({ ...f }))
-  const outputFields = (nodeDef?.outputFields || []).map((f) => ({ ...f }))
+  const inputFields = (nodeDef?.inputFields || []).map((f: any) => ({ ...f }))
+  const outputFields = (nodeDef?.outputFields || []).map((f: any) => ({
+    ...f,
+  }))
   const outputs =
     outputFields.length > 0
-      ? outputFields.map((f) => ({ id: f.name }))
+      ? outputFields.map((f: any) => ({ id: f.name }))
       : [{ id: 'out' }]
   const { graphModel } = lf
   const x =
@@ -421,8 +736,9 @@ function onSelectNodeType(type: string) {
     graphModel.transformModel.TRANSLATE_Y / graphModel.transformModel.SCALE_X
   // userNodes 使用 FunctionCall 类型，data.functionCallName 标识具体子类型
   const isUserNode = userNodes.some((n) => n.type === type)
+  const isNativeNode = nativeNodes.some((n) => n.type === type)
   lf.addNode({
-    type: isUserNode ? 'FunctionCall' : type,
+    type: isUserNode && !isNativeNode ? 'FunctionCall' : type,
     x,
     y,
     properties: {
@@ -431,14 +747,75 @@ function onSelectNodeType(type: string) {
       inputFields,
       outputFields,
       outputs,
-      data: isUserNode ? { functionCallName: type } : {},
+      nodeActionsEnabled: !props.viewOnly,
+      data:
+        isUserNode && !isNativeNode
+          ? { functionCallName: type, ...(nodeDef?.defaultData ?? {}) }
+          : { ...(nodeDef?.defaultData ?? {}) },
     },
   })
 }
 
 function closePanel() {
+  clearSelectedNode()
+}
+
+function clearLogicFlowSelection() {
+  const editor = lf as any
+  editor?.clearSelectElements?.()
+  editor?.graphModel?.clearSelectElements?.()
+  editor?.graphModel?.selectElements?.clear?.()
+  editor?.graphModel?.nodes?.forEach((node: any) => {
+    node.setSelected?.(false)
+    if ('isSelected' in node) node.isSelected = false
+  })
+}
+
+function clearSelectedNodeState() {
+  if (!lf) return
+  lf.graphModel.nodes.forEach((node: any) => {
+    const p = node.getProperties()
+    if (p?.selectedNode) {
+      node.setProperties({ ...p, selectedNode: false })
+    }
+  })
+}
+
+function selectLogicFlowNode(nodeId: string) {
+  clearLogicFlowSelection()
+  clearSelectedNodeState()
+  const node = lf?.getNodeModelById(nodeId) as any
+  node?.setProperties?.({ ...node.getProperties(), selectedNode: true })
+}
+
+function selectNode(nodeId: string, properties: any, type: string) {
+  selectedNodeId.value = nodeId
+  selectedNodeProperties.value = { ...properties, type }
+  selectLogicFlowNode(nodeId)
+}
+
+function clearSelectedNode() {
+  clearLogicFlowSelection()
+  clearSelectedNodeState()
   selectedNodeId.value = null
   selectedNodeProperties.value = null
+}
+
+function selectFirstNode() {
+  if (!lf) return
+  const node = lf.graphModel.nodes[0]
+  if (!node) return
+  const properties = node.getProperties()
+  selectNode(node.id, properties, node.type)
+}
+
+function selectNodeByType(type: string) {
+  if (!lf) return false
+  const node = lf.graphModel.nodes.find((item: any) => item.type === type)
+  if (!node) return false
+  const properties = node.getProperties()
+  selectNode(node.id, properties, node.type)
+  return true
 }
 
 function stopRunModeEdges() {
@@ -459,7 +836,13 @@ defineExpose({
   exitRunMode,
   setNodeStatus,
   stopRunModeEdges,
+  selectFirstNode,
+  selectNodeByType,
+  clearSelectedNode,
   fitView: onFitView,
+  zoomIn: onZoomIn,
+  zoomOut: onZoomOut,
+  resetZoom: onResetZoom,
 })
 </script>
 
@@ -473,6 +856,7 @@ defineExpose({
       ]"
     />
     <FloatingToolbar
+      v-if="!props.hideToolbar"
       :zoom-level="zoomLevel"
       :view-only="props.viewOnly"
       @zoom-in="onZoomIn"
@@ -515,6 +899,10 @@ defineExpose({
 .lf-bezier-adjust-line {
   display: none !important;
 }
+/* 隐藏选中/hover 时的灰色虚线轮廓（SVG OutlineOverlay） */
+.lf-outline {
+  display: none !important;
+}
 /* 运行中节点高亮 */
 [data-node-status='running'] > * {
   outline: 2px solid #3b82f6;
@@ -532,6 +920,13 @@ defineExpose({
 }
 [data-node-status='running'] > * {
   animation: node-running-glow 1.2s ease-in-out infinite;
+}
+/* 节点选中态只改变卡片边框，取消选中后恢复节点自身灰色边框 */
+[data-selected-node='true'] > * {
+  border-color: #f97316 !important;
+}
+[data-selected-node=''] > * {
+  border-color: #e5e7eb;
 }
 /* 运行中虚线边流动动画（仅 running-mode 状态） */
 .lf-graph .edge-running-mode path {

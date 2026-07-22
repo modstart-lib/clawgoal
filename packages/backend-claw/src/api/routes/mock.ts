@@ -4,7 +4,7 @@
  * direct HTTP testing of agent role conversation and workflow paths.
  *
  * Routes:
- *   POST /claw/mock/chat        — send a message to an agent (mock LLM)
+ *   POST /claw/mock/chat        — send a message to an agent
  *   POST /claw/mock/testAgent   — send a message to an agent by roleName (real LLM)
  */
 
@@ -16,10 +16,9 @@ import { error, success } from '../../../../backend/src/utils/response'
 import { safeJsonParse } from '../../../../backend/src/utils/json.js'
 import { agentManager } from '../../agent/index.js'
 import { clawMessage } from '../../types/index.js'
-import { runAgentMessage } from '../../kernel/agent.js'
+import { handleAgentTurn } from '../../kernel/agentTurnService.js'
 import { createLogger } from '../../kernel/logger.js'
 import { createNewSession } from '../../storage/sessionManager.js'
-import type { AgentContext } from '../../../../backend/src/model/types.js'
 import { clawDb } from '../../storage/store/index.js'
 import { useI18n } from '../../locale/index.js'
 
@@ -47,8 +46,9 @@ async function fetchImageAsBase64(
  * @BodyParam agentId number Agent ID
  * @BodyParam text string User message text
  * @BodyParam sessionId? number Existing session ID (auto-created if omitted)
- * @BodyParam pipelineKey? string Run named pipeline directly, bypassing intent router
- * @ReturnDataExample {"reply":"[mock response]","sessionId":1}
+ * @BodyParam taskId? number Task ID for task session resume
+ * @BodyParam workflowName? string Run named workflow directly, bypassing intent router
+ * @ReturnDataExample {"reply":"...","sessionId":1,"status":"completed"}
  */
 router.post(
   '/claw/mock/chat',
@@ -68,7 +68,8 @@ router.post(
       agentId,
       text,
       sessionId: rawSessionId,
-      pipelineKey,
+      taskId: rawTaskId,
+      workflowName,
     } = req.body ?? {}
 
     const agentIdNum = parseInt(String(agentId ?? 0), 10)
@@ -93,23 +94,39 @@ router.post(
       ? parseInt(String(rawSessionId), 10)
       : createNewSession(tenantId, userId, agentIdNum, 0)
 
-    const agentContext: AgentContext = {
-      tenantId,
-      userId,
-      agentId: agentIdNum,
-      sessionId,
-      logger,
-    }
+    const taskId = rawTaskId ? parseInt(String(rawTaskId), 10) : undefined
 
     const content = clawMessage.text(String(text).trim())
 
-    const reply = await runAgentMessage(agent, agentContext, content, {
-      chatId: 0,
+    const result = await handleAgentTurn({
+      source: 'api',
+      tenantId,
+      userId,
+      agentId: agent.id,
       sessionId,
-      pipelineKey: pipelineKey ? String(pipelineKey) : undefined,
+      taskId,
+      content,
+      workflowName: workflowName ? String(workflowName) : undefined,
     })
+    const reply =
+      result.type === 'completed'
+        ? result.text
+        : result.type === 'aborted'
+          ? result.text
+          : result.type === 'failed'
+            ? result.error
+            : result.reason === 'asks'
+              ? '工作流已暂停，等待用户输入。'
+              : result.reason === 'review'
+                ? '工作流已暂停，等待审核。'
+                : '工作流已暂停，等待继续执行。'
 
-    return success(res, { reply, sessionId })
+    return success(res, {
+      reply,
+      sessionId,
+      status: result.type,
+      reason: result.type === 'paused' ? result.reason : undefined,
+    })
   })
 )
 
@@ -119,7 +136,7 @@ router.post(
  * @BodyParam roleName string Agent role name (writer/programer/researcher/sparkCatcher/supervisor)
  * @BodyParam text string User message text
  * @BodyParam imageUrl? string Image URL to send alongside the text (triggers image message type)
- * @BodyParam pipelineKey? string Run named pipeline directly, bypassing intent router
+ * @BodyParam workflowName? string Run named workflow directly, bypassing intent router
  * @BodyParam sessionId? number Existing session ID (auto-created if omitted)
  * @ReturnDataExample {"reply":"...","sessionId":1,"steps":{"workflow":null,"nodes":[],"rawMessages":[]}}
  */
@@ -141,7 +158,7 @@ router.post(
       roleName,
       text,
       imageUrl,
-      pipelineKey,
+      workflowName,
       sessionId: rawSessionId,
     } = req.body ?? {}
 
@@ -169,13 +186,6 @@ router.post(
       ? parseInt(String(rawSessionId), 10)
       : createNewSession(tenantId, userId, agentId, 0)
 
-    const agentContext: AgentContext = {
-      tenantId,
-      userId,
-      agentId,
-      sessionId,
-      logger,
-    }
     let content
     if (imageUrl) {
       const imgUrl = String(imageUrl).trim()
@@ -200,34 +210,42 @@ router.post(
       `${'▶'.repeat(60)} [TEST] roleName=${roleName}  sessionId=${sessionId}  text="${String(text).trim().slice(0, 60)}"${imageUrl ? `  imageUrl=${String(imageUrl).trim().slice(0, 80)}` : ''}`
     )
 
-    const reply = await runAgentMessage(agent, agentContext, content, {
-      chatId: 0,
+    const result = await handleAgentTurn({
+      source: 'api',
+      tenantId,
+      userId,
+      agentId,
       sessionId,
-      pipelineKey: pipelineKey ? String(pipelineKey) : undefined,
+      content,
+      workflowName: workflowName ? String(workflowName) : undefined,
     })
+    const reply =
+      result.type === 'completed'
+        ? result.text
+        : result.type === 'aborted'
+          ? result.text
+          : result.type === 'failed'
+            ? result.error
+            : result.reason === 'asks'
+              ? '工作流已暂停，等待用户输入。'
+              : result.reason === 'review'
+                ? '工作流已暂停，等待审核。'
+                : '工作流已暂停，等待继续执行。'
 
     const durationMs = Date.now() - startedAt
 
     // ─── Collect execution steps from DB for test visibility ──────────────
     const steps = collectSteps(tenantId, userId, agentId, sessionId, durationMs)
 
-    return success(res, { reply, sessionId, steps })
+    return success(res, {
+      reply,
+      sessionId,
+      steps,
+      status: result.type,
+      reason: result.type === 'paused' ? result.reason : undefined,
+    })
   })
 )
-
-/** Count visible (human + AI-text) messages in a raw message array. */
-function countVisibleRaw(msgs: any[]): number {
-  return msgs.filter((m) => {
-    if (m.type === 'human') return true
-    if (m.type === 'ai') {
-      const hasCalls = Array.isArray(m.tool_calls) && m.tool_calls.length > 0
-      const text = typeof m.content === 'string' ? m.content.trim() : ''
-      // 仅计入纯文本 AI 消息（与 renderNodeMessages 客户端显示逻辑保持一致）
-      return !hasCalls && !!text
-    }
-    return false
-  }).length
-}
 
 /** Collect workflow execution steps from DB after a run. */
 function collectSteps(
@@ -252,20 +270,26 @@ function collectSteps(
     )
     const wf = workflows[0]
     if (wf) {
-      const wfState = safeJsonParse(wf.state, {}, 'mock.wfState')
+      const wfState = safeJsonParse(wf.state, {}, 'mock.wfState') as Record<
+        string,
+        any
+      >
       const wfDuration =
         wf.end_at && wf.start_at
           ? new Date(wf.end_at).getTime() - new Date(wf.start_at).getTime()
           : durationMs
       steps.workflow = {
         id: wf.id,
-        pipeline: wfState.pipeline ?? '',
+        workflow: wfState.workflow ?? '',
         status: wf.status,
         durationMs: wfDuration,
       }
       const nodeRows = clawDb.listAgentWorkflowNodes(wf.id)
       steps.nodes = nodeRows.map((n) => {
-        const ns = safeJsonParse(n.state, {}, 'mock.nodeState')
+        const ns = safeJsonParse(n.state, {}, 'mock.nodeState') as Record<
+          string,
+          any
+        >
         const nd =
           n.end_at && n.start_at
             ? new Date(n.end_at).getTime() - new Date(n.start_at).getTime()

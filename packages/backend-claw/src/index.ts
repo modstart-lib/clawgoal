@@ -1,10 +1,10 @@
 import express, { type Router } from 'express'
-import { config } from '../../backend/src/config/index.js'
+import { getCurrentModelSetting } from '../../backend/src/utils/setting.js'
 import { logger } from '../../backend/src/utils/logger.js'
 import agentRouter from './api/routes/agent.js'
 import channelConfigRouter from './api/routes/channel.js'
 import clawConfigRouter from './api/routes/config.js'
-import runtimeRouter from './api/routes/runtime.js'
+import workspaceHostRouter from './api/routes/workspaceHost.js'
 import cronRouter from './api/routes/cron.js'
 import hookRouter from './api/routes/hook.js'
 import mcpRouter from './api/routes/mcp.js'
@@ -23,27 +23,45 @@ import clawTaskRouter from './api/routes/task.js'
 import toolsRouter from './api/routes/tools.js'
 import agentSessionRouter from './api/routes/agentSession.js'
 import agentWorkflowRouter from './api/routes/agentWorkflow.js'
+import workflowRouter from './api/routes/workflow.js'
+import workflowLogRouter from './api/routes/workflowLog.js'
+import agentWorkflowSettingRouter from './api/routes/agentWorkflowSetting.js'
 import mockRouter from './api/routes/mock.js'
 import { agentManager } from './agent/index.js'
 import { channelManager } from './channel/manager.js'
 import { createChannelWebhookRouter } from './channel/webhookRouter.js'
-import { initRuntimeListener } from './connect/listener.js'
+import { initWorkspaceHostListener } from './workspaceHost/listener.js'
 import { cronManager } from './cron/index.js'
 import { initCronListener } from './cron/listener.js'
 import { startTaskExecutor } from './cron/taskExecutor.js'
 import { initWikiSync } from './cron/wikiSync.js'
+import { startWorkflowScheduler } from './kernel/workflowScheduler.js'
 import { mcpManager } from './mcp/manager.js'
-import { localRuntimeController } from './runtime/localController.js'
+import { localWorkspaceHostController } from './workspaceHost/localController.js'
 import { skillRegistry } from './skills/index.js'
 import { initAgentLog } from './storage/store/agentLog.js'
+import { initAuditEventListener } from './kernel/auditEventListener.js'
+import { initWorkflowTaskStatusBridge } from './kernel/workflowTaskStatusBridge.js'
 import { clawDb } from './storage/store/index.js'
 import { seedSetup } from './storage/store/setupSeed.js'
 import { autoClawSeedIfNeeded } from './storage/seed/index.js'
-import { seedBuiltinSkills } from './kernel/main.js'
-import { clawEventBus } from './kernel/eventBus.js'
+import { eventBus } from './event/eventBus.js'
+import { botGateway } from './kernel/gateway.js'
 import { paramDb } from '../../backend/src/storage/store/userParam.js'
 import { AgentWebsocketService } from './channel/web/server.js'
-import { RuntimeWebsocketService } from './websocket/runtime.js'
+import { WorkspaceHostWebsocketService } from './websocket/workspaceHost.js'
+import { registerFlowNodes } from './workflow/functionCalls/index.js'
+import { registerAgentNodes } from './nodes/index.js'
+import {
+  useClawWorkflowWebSocket,
+  type ClawWorkflowWebsocketService,
+} from './websocket/workflow.js'
+import type { SystemWebsocketService } from '../../backend/src/websocket/system.js'
+import {
+  getCurrentClawSetting,
+  refreshClawSettingCache,
+  seedClawSettingFromEnvFile,
+} from './utils/setting.js'
 
 export function useClawDb() {
   return clawDb
@@ -58,23 +76,31 @@ export function useClawAutoSeed() {
 
 export function useClaw() {
   async function initClaw() {
-    const defaultModel = config.model['claw']?.[0]?.nameRef ?? 'default'
+    await seedClawSettingFromEnvFile()
+    await refreshClawSettingCache()
+    skillRegistry.setSkillDirs(getCurrentClawSetting().skillDirs)
+    const defaultModel =
+      getCurrentModelSetting().claw?.[0]?.nameRef ?? 'default'
 
     // Open SQLite store before any storage operations
     await clawDb.open()
-    clawDb.resetAllRuntimesToOffline()
+    clawDb.resetAllWorkspaceHostsToOffline()
     initAgentLog()
+    initAuditEventListener()
+    initWorkflowTaskStatusBridge()
 
     // Open param store so getParam/setParam work within the claw bundle
     await paramDb.open()
+    void botGateway
 
-    // 扫描本机可用 runner（需在 paramDb.open() 之后）
-    await localRuntimeController.init()
+    // 扫描本机可用 aiExecutor（需在 paramDb.open() 之后）
+    await localWorkspaceHostController.init()
 
-    // Seed built-in skills into data/skills/ (full overwrite on every startup)
-    await seedBuiltinSkills()
+    // Register Claw workflow nodes copied from flow.
+    registerFlowNodes()
+    registerAgentNodes()
 
-    // Load skills from data/skills/
+    // Load user-installed skills from configured skill directories
     await skillRegistry.loadAll()
 
     // Initialize MCP server connections defined in DB
@@ -104,11 +130,12 @@ export function useClaw() {
 
     // Start schedulers
     initCronListener()
-    initRuntimeListener()
+    initWorkspaceHostListener()
     await cronManager.load()
     cronManager.start()
     initWikiSync()
     startTaskExecutor()
+    startWorkflowScheduler()
 
     logger.info('Claw module initialized')
     for (const line of channelManager.healthReport().split('\n')) {
@@ -129,7 +156,7 @@ export function useClawRouter(): Router {
   clawRouter.use(cronRouter)
   clawRouter.use(skillsRouter)
   clawRouter.use(mcpRouter)
-  clawRouter.use(runtimeRouter)
+  clawRouter.use(workspaceHostRouter)
   clawRouter.use(objectiveRouter)
   clawRouter.use(projectRouter)
   clawRouter.use(eventRouter)
@@ -141,6 +168,9 @@ export function useClawRouter(): Router {
   clawRouter.use(clawConfigRouter)
   clawRouter.use(agentSessionRouter)
   clawRouter.use(agentWorkflowRouter)
+  clawRouter.use(workflowRouter)
+  clawRouter.use(workflowLogRouter)
+  clawRouter.use(agentWorkflowSettingRouter)
   clawRouter.use(mockRouter)
   clawRouter.use(agentAuditRouter)
   clawRouter.use(agentToolRouter)
@@ -153,13 +183,15 @@ export function useClawRouter(): Router {
 
 let _clawWs: {
   agent: AgentWebsocketService
-  runtime: RuntimeWebsocketService
+  workspaceHost: WorkspaceHostWebsocketService
+  workflow: ClawWorkflowWebsocketService
 } | null = null
 export function useClawWebSocket() {
   if (!_clawWs)
     _clawWs = {
       agent: new AgentWebsocketService(),
-      runtime: getClawRuntimeWs(),
+      workspaceHost: getClawWorkspaceHostWs(),
+      workflow: useClawWorkflowWebSocket(),
     }
   return _clawWs
 }
@@ -174,31 +206,35 @@ export function useClawConfigRouter(): Router {
   return router
 }
 
-let _runtimeWs: RuntimeWebsocketService | null = null
+let _workspaceHostWs: WorkspaceHostWebsocketService | null = null
 
-export function getClawRuntimeWs(): RuntimeWebsocketService {
-  if (!_runtimeWs) _runtimeWs = new RuntimeWebsocketService()
-  return _runtimeWs
+export function getClawWorkspaceHostWs(): WorkspaceHostWebsocketService {
+  if (!_workspaceHostWs) _workspaceHostWs = new WorkspaceHostWebsocketService()
+  return _workspaceHostWs
 }
 
-export function initClawSystemEvents(system: {
-  broadcastEvent: (name: string, data?: Record<string, unknown>) => void
-}): void {
-  clawEventBus.on('runtime:connected', (evt) => {
-    system.broadcastEvent('claw:runtime:updated', { runtimeId: evt.runtimeId })
-  })
-  clawEventBus.on('runtime:disconnected', (evt) => {
-    system.broadcastEvent('claw:runtime:updated', { runtimeId: evt.runtimeId })
-  })
-  clawEventBus.on('runtime:runnersChanged', (evt) => {
-    system.broadcastEvent('claw:runtime:runnersUpdated', {
-      runtimeId: evt.runtimeId,
+export function initClawSystemEvents(system: SystemWebsocketService): void {
+  useClawWorkflowWebSocket().registerSystem(system)
+
+  eventBus.on('claw:workspaceHost:connected', (evt) => {
+    system.broadcastEvent('claw:workspaceHost:updated', {
+      workspaceHostId: evt.workspaceHostId,
     })
   })
-  clawEventBus.on('mcp:connected', (evt) => {
+  eventBus.on('claw:workspaceHost:disconnected', (evt) => {
+    system.broadcastEvent('claw:workspaceHost:updated', {
+      workspaceHostId: evt.workspaceHostId,
+    })
+  })
+  eventBus.on('claw:workspaceHost:aiExecutorsChanged', (evt) => {
+    system.broadcastEvent('claw:workspaceHost:aiExecutorsUpdated', {
+      workspaceHostId: evt.workspaceHostId,
+    })
+  })
+  eventBus.on('claw:mcp:connected', (evt) => {
     system.broadcastEvent('claw:mcp:updated', { mcpId: evt.mcpId })
   })
-  clawEventBus.on('mcp:disconnected', (evt) => {
+  eventBus.on('claw:mcp:disconnected', (evt) => {
     system.broadcastEvent('claw:mcp:updated', { mcpId: evt.mcpId })
   })
 
@@ -215,11 +251,15 @@ export function initClawSystemEvents(system: {
     broadcastTimers.set(key, timer)
   }
 
-  clawEventBus.on('agent:updated', (evt) => {
+  eventBus.on('claw:project:updated', (evt) => {
+    debouncedBroadcast('claw:project:updated', { projectId: evt.projectId })
+  })
+
+  eventBus.on('claw:agent:updated', (evt) => {
     debouncedBroadcast('claw:agent:updated', { agentId: evt.agentId })
   })
 
-  clawEventBus.on('task:updated', (evt) => {
+  eventBus.on('claw:task:updated', (evt) => {
     const payload = {
       taskId: evt.taskId,
       status: evt.status,

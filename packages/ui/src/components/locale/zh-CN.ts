@@ -12,4 +12,20 @@ export default {
   'mainLayout.wsConnecting': '连接中',
   'mainLayout.wsDisconnected': '已断开',
   'mainLayout.communityEdition': '社区版',
+  'mainLayout.serverRestartTitle': '系统已更新',
+  'mainLayout.serverRestartContent':
+    '检测到系统已重新启动，是否需要刷新页面以加载最新版本？',
+  'mainLayout.restartConfirm': '确认刷新',
+  'mainLayout.restartLater': '稍后再说',
+  'modelPromptEditor.edit': '编辑',
+  'modelPromptEditor.editTooltip': '编辑提示词',
+  'modelPromptEditor.editTitle': '编辑{title}',
+  'modelPromptEditor.notConfigured': '尚未配置提示词，点击编辑按钮进行配置',
+  'modelPromptEditor.editorPlaceholder': '请输入提示词，支持 Markdown 语法...',
+  'modelPromptEditor.placeholderVarsHint':
+    '点击以下占位变量将其插入到提示词中：',
+  'modelPromptEditor.userInputFieldsHint':
+    '用户输入会作为单独的结构化 user message 发送，包含字段：',
+  'modelPromptEditor.resetDefault': '恢复默认',
+  'modelPromptEditor.save': '保存',
 } as const

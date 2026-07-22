@@ -8,7 +8,8 @@
         ? metric.title + ' · ' + t('claw.metric.dataManage')
         : t('claw.metric.dataManage')
     "
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @cancel="emit('update:open', false)"
   >
@@ -79,7 +80,7 @@
     :ok-text="t('common.confirm')"
     :cancel-text="t('common.cancel')"
     :confirm-loading="saving"
-    width="min(480px, 90vw)"
+    width="var(--modal-width-default)"
     @ok="saveEdit"
     @cancel="showEditModal = false"
   >

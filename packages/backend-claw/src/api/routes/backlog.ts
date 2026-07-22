@@ -1,15 +1,23 @@
 /**
  * Project Backlog API routes（需求池）
  *
- * POST /backlog/list       — 查询项目需求池列表 (body: { projectId, status?, priority?, sortBy? })
- * POST /backlog/types      — 查询项目已有需求类型 (body: { projectId })
- * POST /backlog/add        — 新增需求 (body: { projectId, title, status?, priority?, type?, source?, reason?, detail?, dueAt? })
- * POST /backlog/edit       — 编辑需求 (body: { id, title?, status?, priority?, type?, source?, reason?, detail?, dueAt? })
- * POST /backlog/delete     — 删除需求 (body: { id })
- * POST /backlog/status     — 快速更新状态 (body: { id, status, reason? })
- * POST /backlog/getBySource— 按来源查询需求 (body: { source, projectId? })
+ * POST /backlog/list        — 查询项目需求池列表 (body: { projectId, status?, priority?, sortBy? })
+ * POST /backlog/types       — 查询项目已有需求类型 (body: { projectId })
+ * POST /backlog/add         — 新增需求 (body: { projectId, title, status?, priority?, type?, source?, reason?, detail?, dueAt? })
+ * POST /backlog/edit        — 编辑需求 (body: { id, title?, status?, priority?, type?, source?, reason?, detail?, dueAt? })
+ * POST /backlog/delete      — 删除需求 (body: { id })
+ * POST /backlog/status      — 快速更新状态 (body: { id, status, reason? })
+ * POST /backlog/getBySource — 按来源查询需求 (body: { source, projectId? })
+ * POST /backlog/generateTitle — 根据描述生成需求标题 (body: { description })
  */
 import { Router } from 'express'
+import {
+  modelCall,
+  resolveModelConfigListByParamName,
+} from '../../../../backend/src/model/model/index.js'
+import { paramDb } from '../../../../backend/src/storage/store/userParam.js'
+import { PROMPT_BACKLOG_TITLE, promptI18n } from '../prompts.js'
+import type { AuthRequest } from '../../../../backend/src/api/middlewares/auth.js'
 import { ResponseCodes } from '../../../../backend/src/api/types/constants'
 import { apiHandler } from '../../../../backend/src/utils/api'
 import { error, success } from '../../../../backend/src/utils/response'
@@ -381,6 +389,53 @@ router.post(
       projectId ? Number(projectId) : undefined
     )
     return success(res, { records: records.map(formatBacklog) })
+  })
+)
+
+/**
+ * @Api /api/claw/backlog/generateTitle
+ * @Summary Generate a concise title from description using AI
+ * @BodyParam description string Backlog description text
+ * @ReturnDataExample {"title":"Generated Title"}
+ */
+router.post(
+  '/claw/backlog/generateTitle',
+  apiHandler(async (req, res) => {
+    const { description } = req.body
+    const authReq = req as unknown as AuthRequest
+    const userId = authReq.user.userId
+    const tenantId = authReq.user.tenantId
+    const { t: _t, locale } = useI18n(req)
+
+    const desc = String(description ?? '').trim()
+    if (!desc) {
+      return error(res, ResponseCodes.DEFAULT_ERROR, 'Description is required')
+    }
+
+    const modelConfigList = await resolveModelConfigListByParamName(
+      paramDb,
+      tenantId,
+      userId,
+      'BacklogTitleModel'
+    )
+
+    const systemPrompt = promptI18n(PROMPT_BACKLOG_TITLE, locale)
+
+    const result = await modelCall({
+      tenantId,
+      userId,
+      biz: 'BacklogTitleGenerate',
+      bizId: '0',
+      modelConfigList,
+      systemPrompt,
+      userPrompt: desc.slice(0, 500),
+      temperature: 0.3,
+      maxRetry: 1,
+    })
+
+    const title =
+      result.type === 'text' ? result.content.trim().slice(0, 50) : ''
+    return success(res, { title })
   })
 )
 

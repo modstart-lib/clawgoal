@@ -12,7 +12,7 @@ export interface AgentWorkflowRow {
   start_at: string | null
   end_at: string | null
   status: AgentWorkflowStatus
-  /** JSON: 任意元数据（如 pipelineName、nodeCount 等） */
+  /** JSON: 任意元数据（如 workflowName、nodeCount 等） */
   state: string
 }
 
@@ -70,25 +70,4 @@ export interface UpdateAgentWorkflowNodeInput {
   output?: Record<string, any>
   state?: Record<string, any>
   logs?: string[]
-}
-
-// ─── Workflow Message ─────────────────────────────────────────────────────────
-
-export interface AgentWorkflowMessageRow {
-  id: number
-  created_at: string
-  updated_at: string
-  tenant_id: number
-  user_id: number
-  workflow_id: number
-  session_id: number
-  message: string
-}
-
-export interface InsertAgentWorkflowMessageInput {
-  tenantId: number
-  userId: number
-  workflowId: number
-  sessionId: number
-  message: string
 }

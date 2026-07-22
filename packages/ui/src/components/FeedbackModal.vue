@@ -53,7 +53,7 @@ onBeforeUnmount(() => window.removeEventListener('message', handleMessage))
 <template>
   <a-modal
     :title="$t('mainLayout.feedback')"
-    width="min(700px, 90vw)"
+    width="var(--modal-width-default)"
     :open="open"
     :footer="null"
     :keyboard="true"

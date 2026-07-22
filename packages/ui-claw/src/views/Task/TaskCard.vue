@@ -11,7 +11,7 @@ import AgentViewer from '@/claw/views/Agent/AgentViewer.vue'
 import TaskDetailModal from '@/claw/views/Task/TaskDetailModal.vue'
 import TaskEditModal from '@/claw/views/Task/TaskEditModal.vue'
 import TaskAddModal from '@/claw/views/Task/TaskAddModal.vue'
-import { TASK_STATUS_OPTIONS } from '@/claw/views/Task/constant'
+import { TASK_STATUS_OPTIONS, canEditTask } from '@/claw/views/Task/constant'
 import DatetimeViewer from '@/components/DatetimeViewer.vue'
 import LabelViewer from '@/components/LabelViewer.vue'
 import TextHighlight from '@/components/TextHighlight.vue'
@@ -29,6 +29,7 @@ import MousePointerClick from '~icons/lucide/mouse-pointer-click'
 import Pencil from '~icons/lucide/pencil'
 import Plus from '~icons/lucide/plus'
 import Ban from '~icons/lucide/ban'
+import Copy from '~icons/lucide/copy'
 import Play from '~icons/lucide/play'
 import RotateCcw from '~icons/lucide/rotate-ccw'
 import Target from '~icons/lucide/target'
@@ -50,6 +51,7 @@ interface TaskItem {
   source?: string
   dueAt?: string
   estimatedHours?: number | null
+  projectId?: number | null
   /** 接口返回的后代任务列表 */
   descendants?: Task[]
 }
@@ -62,6 +64,7 @@ const emit = defineEmits<{ refresh: [] }>()
 const operating = ref(false)
 const taskDetailOpen = ref(false)
 const taskEditOpen = ref(false)
+const copyTaskVisible = ref(false)
 const subtaskVisible = ref(false)
 const addSubtaskVisible = ref(false)
 const subtreeViewerRef = ref<InstanceType<typeof TaskSubtreeViewer>>()
@@ -81,12 +84,16 @@ onMounted(() => {
   testActionSet('card.addSubtask', () => {
     addSubtaskVisible.value = true
   })
+  testActionSet('card.copy', () => {
+    copyTaskVisible.value = true
+  })
 })
 onUnmounted(() => {
   systemWs.off(`claw:task:${props.task.id}:changed`, onTaskChanged)
   testActionUnset('card.openDetail')
   testActionUnset('card.openEdit')
   testActionUnset('card.addSubtask')
+  testActionUnset('card.copy')
 })
 
 const handleStop = async () => {
@@ -179,14 +186,6 @@ const confirmDelete = () => {
 
       <!-- AgentViewer + 状态 -->
       <div class="flex items-center gap-2 flex-wrap">
-        <div class="grow">
-          <AgentViewer
-            v-if="task.agentTitle"
-            :agent-id="task.agentId"
-            :agent-title="task.agentTitle"
-            :agent-avatar="task.agentAvatar"
-          />
-        </div>
         <span
           v-if="task.source === 'objective'"
           class="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/50"
@@ -201,6 +200,12 @@ const confirmDelete = () => {
             t('claw.task.sourceManual')
           }}</span
         >
+        <AgentViewer
+          v-if="task.agentTitle"
+          :agent-id="task.agentId"
+          :agent-title="task.agentTitle"
+          :agent-avatar="task.agentAvatar"
+        />
       </div>
 
       <!-- ID + 关联目标/关键结果 -->
@@ -284,6 +289,7 @@ const confirmDelete = () => {
           <a-dropdown :trigger="['hover']" placement="bottomRight">
             <a-button
               :loading="operating"
+              type="text"
               class="text-gray-500 inline-flex items-center justify-center"
               @click.stop
             >
@@ -296,12 +302,14 @@ const confirmDelete = () => {
             <template #overlay>
               <a-menu>
                 <!-- 详情 -->
-                <a-menu-item @click="taskDetailOpen = true">
-                  <div class="flex items-center gap-2">
-                    <Info class="w-3.5 h-3.5" aria-hidden="true" />
-                    {{ t('claw.task.detail') }}
-                  </div>
-                </a-menu-item>
+                <a-tooltip :title="$t('claw.task.detailTip')" placement="left">
+                  <a-menu-item @click="taskDetailOpen = true">
+                    <div class="flex items-center gap-2">
+                      <Info class="w-3.5 h-3.5" aria-hidden="true" />
+                      {{ t('claw.task.detail') }}
+                    </div>
+                  </a-menu-item>
+                </a-tooltip>
                 <!-- 放入队列：draft -->
                 <a-menu-item
                   v-if="task.status === 'draft'"
@@ -341,10 +349,19 @@ const confirmDelete = () => {
                     {{ t('claw.task.retry') }}
                   </div>
                 </a-menu-item>
-                <a-menu-item @click="taskEditOpen = true">
+                <a-menu-item
+                  v-if="canEditTask(task.status)"
+                  @click="taskEditOpen = true"
+                >
                   <div class="flex items-center gap-2">
                     <Pencil class="w-3.5 h-3.5" aria-hidden="true" />
                     {{ t('common.edit') }}
+                  </div>
+                </a-menu-item>
+                <a-menu-item @click="copyTaskVisible = true">
+                  <div class="flex items-center gap-2">
+                    <Copy class="w-3.5 h-3.5" aria-hidden="true" />
+                    {{ t('claw.task.copy') }}
                   </div>
                 </a-menu-item>
                 <a-menu-item
@@ -386,6 +403,19 @@ const confirmDelete = () => {
       v-model:open="addSubtaskVisible"
       :parent-id="task.id"
       :parent-title="task.title"
+      @created="emit('refresh')"
+    />
+    <!-- 复制任务弹窗 -->
+    <TaskAddModal
+      v-model:open="copyTaskVisible"
+      :copy-from="{
+        title: task.title,
+        description: task.description,
+        agentId: task.agentId,
+        dueAt: task.dueAt,
+        estimatedHours: task.estimatedHours,
+      }"
+      :project-id="task.projectId ?? undefined"
       @created="emit('refresh')"
     />
   </div>

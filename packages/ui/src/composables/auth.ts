@@ -119,7 +119,7 @@ export const useAuth = defineStore('auth', () => {
         ) {
           logout()
         } else {
-          console.error('[Auth] Token 刷新失败:', msg)
+          console.error('[Auth] Token refresh failed:', msg)
         }
         return {
           success: false,
@@ -127,7 +127,7 @@ export const useAuth = defineStore('auth', () => {
         }
       }
     } catch (error: any) {
-      console.error('[Auth] Token 刷新异常:', error)
+      console.error('[Auth] Token refresh error:', error)
       if (
         error.response?.data?.code === 1001 ||
         error.response?.data?.code === 1000
@@ -258,7 +258,7 @@ export const useAuth = defineStore('auth', () => {
     if (refreshTimer) {
       clearInterval(refreshTimer)
       refreshTimer = null
-      console.log('[Auth] 停止自动刷新定时器')
+      console.log('[Auth] Stop auto-refresh timer')
     }
   }
 

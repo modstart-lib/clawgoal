@@ -65,7 +65,7 @@ async function handleOk() {
 
 <template>
   <a-modal
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :keyboard="false"
     :mask-closable="false"
     :open="open"

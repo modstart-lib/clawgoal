@@ -47,10 +47,18 @@ export function listAllVariables(nodeId: string): VariableItem[] {
     const node = nodes.find((n: any) => n.id === id)
     if (!node || !node.properties) return
     const props = node.properties as any
-    if ((node.type as string) === 'Variable') {
+    if ((node as any).type === 'Variable') {
+      const configuredVariables = Array.isArray(props.data?.variables)
+        ? props.data.variables
+        : []
+      configuredVariables.forEach((item: { name?: string }) => {
+        if (item.name) variables.push({ node: '', name: item.name })
+      })
       if (props.runData?.variables) {
         Object.keys(props.runData.variables).forEach((varName: string) => {
-          variables.push({ node: '', name: varName })
+          if (!variables.some((item) => !item.node && item.name === varName)) {
+            variables.push({ node: '', name: varName })
+          }
         })
       }
     } else if (props.outputFields?.length) {

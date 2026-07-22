@@ -27,7 +27,6 @@ export interface SystemStats {
   }
   connections: {
     manage: number
-    extension: number
     connector: number
     agent: number
   }

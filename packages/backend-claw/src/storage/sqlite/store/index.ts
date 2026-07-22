@@ -27,7 +27,9 @@ import type {
   AddCronInput,
   AddFileInput,
   AddMcpInput,
-  AddRuntimeInput,
+  AddToolCallLogInput,
+  AddWorkspaceHostInput,
+  AddWorkspaceHostExecuteLogInput,
   AddBacklogInput,
   AddEventInput,
   AddProjectInput,
@@ -44,14 +46,20 @@ import type {
   CronLogRow,
   CronRow,
   DeleteMetricItemInput,
-  RunnerInfo,
+  AiExecutorInfo,
   FileRow,
   InsertAgentMessageInput,
   InsertClawTaskInput,
   InsertCronLogInput,
   InsertWikiSyncLogInput,
   McpRow,
-  RuntimeRow,
+  PaginateExecuteLogInput,
+  PaginateToolCallLogInput,
+  UpdateWorkspaceHostExecuteLogInput,
+  WorkspaceHostExecuteLogRow,
+  ToolCallLogRow,
+  WorkspaceHostRow,
+  WorkspaceHostSystemInfoInput,
   BacklogRow,
   EventRow,
   MetricItemRow,
@@ -66,7 +74,7 @@ import type {
   UpdateCronInput,
   UpdateFileInput,
   UpdateMcpInput,
-  UpdateRuntimeInput,
+  UpdateWorkspaceHostInput,
   UpdateBacklogInput,
   UpdateEventInput,
   UpdateProjectInput,
@@ -90,10 +98,8 @@ import type {
 import type {
   AgentWorkflowRow,
   AgentWorkflowNodeRow,
-  AgentWorkflowMessageRow,
   InsertAgentWorkflowInput,
   InsertAgentWorkflowNodeInput,
-  InsertAgentWorkflowMessageInput,
   UpdateAgentWorkflowInput,
   UpdateAgentWorkflowNodeInput,
 } from '../../store/agentWorkflow.js'
@@ -120,7 +126,8 @@ import { SqliteClawFileStore } from './file.js'
 import { SqliteClawMetricStore } from './metric.js'
 import { SqliteClawMcpStore } from './mcp.js'
 import { SqliteClawNoteStore } from './note.js'
-import { SqliteClawRuntimeStore } from './runtime.js'
+import { SqliteClawWorkspaceHostStore } from './workspaceHost.js'
+import { SqliteClawWorkspaceHostExecuteLogStore } from './workspaceHostExecuteLog.js'
 import { SqliteClawObjectiveStore } from './objective.js'
 import { SqliteClawProjectStore } from './project.js'
 import { SqliteClawWikiStore } from './wiki.js'
@@ -129,6 +136,7 @@ import { SqliteAgentMessageRawStore } from './agentMessageRaw.js'
 import { SqliteAgentWorkflowStore } from './agentWorkflow.js'
 import { SqliteAgentAuditStore } from './agentAudit.js'
 import { SqliteAgentToolStore } from './agentTool.js'
+import { SqliteClawToolCallLogStore } from './toolCallLog.js'
 
 const logger = createLogger('claw-db')
 
@@ -139,7 +147,8 @@ class SqliteClawStoreImpl implements IClawStore {
   private agentMessage!: SqliteAgentMessageStore
   private agentMessageRaw!: SqliteAgentMessageRawStore
   private chatSession!: SqliteAgentSessionStore
-  private runtime!: SqliteClawRuntimeStore
+  private workspaceHost!: SqliteClawWorkspaceHostStore
+  private workspaceHostExecuteLog!: SqliteClawWorkspaceHostExecuteLogStore
   private cron!: SqliteClawCronStore
   private file!: SqliteClawFileStore
   private mcp!: SqliteClawMcpStore
@@ -154,6 +163,7 @@ class SqliteClawStoreImpl implements IClawStore {
   private agentWorkflow!: SqliteAgentWorkflowStore
   private agentAudit!: SqliteAgentAuditStore
   private agentTool!: SqliteAgentToolStore
+  private toolCallLog!: SqliteClawToolCallLogStore
 
   async open(): Promise<void> {
     this.db = getSharedDb()
@@ -165,7 +175,10 @@ class SqliteClawStoreImpl implements IClawStore {
     this.agentMessage = new SqliteAgentMessageStore(this.db)
     this.agentMessageRaw = new SqliteAgentMessageRawStore(this.db)
     this.chatSession = new SqliteAgentSessionStore(this.db)
-    this.runtime = new SqliteClawRuntimeStore(this.db)
+    this.workspaceHost = new SqliteClawWorkspaceHostStore(this.db)
+    this.workspaceHostExecuteLog = new SqliteClawWorkspaceHostExecuteLogStore(
+      this.db
+    )
     this.cron = new SqliteClawCronStore(this.db)
     this.file = new SqliteClawFileStore(this.db)
     this.mcp = new SqliteClawMcpStore(this.db)
@@ -180,6 +193,7 @@ class SqliteClawStoreImpl implements IClawStore {
     this.agentWorkflow = new SqliteAgentWorkflowStore(this.db)
     this.agentAudit = new SqliteAgentAuditStore(this.db)
     this.agentTool = new SqliteAgentToolStore(this.db)
+    this.toolCallLog = new SqliteClawToolCallLogStore(this.db)
 
     logger.info(`Claw DB opened at ${getDbPath()}`)
   }
@@ -191,7 +205,11 @@ class SqliteClawStoreImpl implements IClawStore {
   // ─── Agent ──────────────────────────────────────────────────────────────
 
   findAll(tenantId: number, userId: number, onlyEnabled?: boolean): AgentRow[] {
-    return this.agent.findAll(tenantId, userId, onlyEnabled)
+    return this.agent.findAll(
+      tenantId,
+      userId,
+      onlyEnabled !== undefined ? { onlyEnabled } : undefined
+    )
   }
   findById(id: number): AgentRow | undefined {
     return this.agent.findById(id)
@@ -627,45 +645,79 @@ class SqliteClawStoreImpl implements IClawStore {
   checkAndPromoteQueuedSiblings(completedTaskId: number): number[] {
     return this.task.checkAndPromoteQueuedSiblings(completedTaskId)
   }
-  checkAndAutoCompleteParent(taskId: number): void {
+  checkAndAutoCompleteParent(taskId: number): number | null {
     return this.task.checkAndAutoCompleteParent(taskId)
   }
 
-  // ─── Runtime ─────────────────────────────────────────────────────────────
+  // ─── WorkspaceHost ─────────────────────────────────────────────────────────────
 
-  findAllRuntimes(tenantId: number, userId: number): RuntimeRow[] {
-    return this.runtime.findAllRuntimes(tenantId, userId)
+  findAllWorkspaceHosts(tenantId: number, userId: number): WorkspaceHostRow[] {
+    return this.workspaceHost.findAllWorkspaceHosts(tenantId, userId)
   }
-  findRuntimeById(id: number): RuntimeRow | undefined {
-    return this.runtime.findRuntimeById(id)
+  findWorkspaceHostById(id: number): WorkspaceHostRow | undefined {
+    return this.workspaceHost.findWorkspaceHostById(id)
   }
-  findRuntimeByToken(token: string): RuntimeRow | undefined {
-    return this.runtime.findRuntimeByToken(token)
+  findWorkspaceHostByToken(token: string): WorkspaceHostRow | undefined {
+    return this.workspaceHost.findWorkspaceHostByToken(token)
   }
-  findRuntimeByName(
+  findWorkspaceHostByName(
     tenantId: number,
     userId: number,
     name: string
-  ): RuntimeRow | undefined {
-    return this.runtime.findRuntimeByName(tenantId, userId, name)
+  ): WorkspaceHostRow | undefined {
+    return this.workspaceHost.findWorkspaceHostByName(tenantId, userId, name)
   }
-  insertRuntime(input: AddRuntimeInput): RuntimeRow {
-    return this.runtime.insertRuntime(input)
+  insertWorkspaceHost(input: AddWorkspaceHostInput): WorkspaceHostRow {
+    return this.workspaceHost.insertWorkspaceHost(input)
   }
-  updateRuntime(id: number, input: UpdateRuntimeInput): void {
-    return this.runtime.updateRuntime(id, input)
+  updateWorkspaceHost(id: number, input: UpdateWorkspaceHostInput): void {
+    return this.workspaceHost.updateWorkspaceHost(id, input)
   }
-  setRuntimeStatus(id: number, status: 'online' | 'offline'): void {
-    return this.runtime.setRuntimeStatus(id, status)
+  setWorkspaceHostStatus(id: number, status: 'online' | 'offline'): void {
+    return this.workspaceHost.setWorkspaceHostStatus(id, status)
   }
-  resetAllRuntimesToOffline(): void {
-    return this.runtime.resetAllRuntimesToOffline()
+  resetAllWorkspaceHostsToOffline(): void {
+    return this.workspaceHost.resetAllWorkspaceHostsToOffline()
   }
-  setRuntimeRunners(id: number, runners: RunnerInfo[]): void {
-    return this.runtime.setRuntimeRunners(id, runners)
+  setWorkspaceHostAiExecutors(id: number, aiExecutors: AiExecutorInfo[]): void {
+    return this.workspaceHost.setWorkspaceHostAiExecutors(id, aiExecutors)
   }
-  deleteRuntime(id: number): boolean {
-    return this.runtime.deleteRuntime(id)
+  setWorkspaceHostSystemInfo(
+    id: number,
+    input: WorkspaceHostSystemInfoInput
+  ): void {
+    return this.workspaceHost.setWorkspaceHostSystemInfo(id, input)
+  }
+  deleteWorkspaceHost(id: number): boolean {
+    return this.workspaceHost.deleteWorkspaceHost(id)
+  }
+
+  // ─── WorkspaceHost Execute Log ───────────────────────────────────────────
+
+  insertWorkspaceHostExecuteLog(
+    input: AddWorkspaceHostExecuteLogInput
+  ): WorkspaceHostExecuteLogRow {
+    return this.workspaceHostExecuteLog.insert(input)
+  }
+  findWorkspaceHostExecuteLogById(
+    id: number
+  ): WorkspaceHostExecuteLogRow | undefined {
+    return this.workspaceHostExecuteLog.findById(id)
+  }
+  updateWorkspaceHostExecuteLog(
+    id: number,
+    input: UpdateWorkspaceHostExecuteLogInput
+  ): void {
+    return this.workspaceHostExecuteLog.update(id, input)
+  }
+  paginateWorkspaceHostExecuteLogs(input: PaginateExecuteLogInput): {
+    records: WorkspaceHostExecuteLogRow[]
+    total: number
+  } {
+    return this.workspaceHostExecuteLog.paginate(input)
+  }
+  deleteWorkspaceHostExecuteLog(id: number): boolean {
+    return this.workspaceHostExecuteLog.delete(id)
   }
 
   // ─── Objective ────────────────────────────────────────────────────────────
@@ -1047,6 +1099,16 @@ class SqliteClawStoreImpl implements IClawStore {
     this.chatSession.upsertAgenticData(input.sessionId, input.data)
   }
 
+  getAgentic(sessionId: number): ChatSessionRow | undefined {
+    const data = this.chatSession.getAgenticData(sessionId)
+    if (!data) return undefined
+    return this.chatSession.findChatSessionById(sessionId)
+  }
+
+  clearAgentic(sessionId: number): void {
+    this.chatSession.clearAgenticData(sessionId)
+  }
+
   popAgentic(sessionId: number): ChatSessionRow | undefined {
     const data = this.chatSession.getAgenticData(sessionId)
     if (!data) return undefined
@@ -1093,33 +1155,6 @@ class SqliteClawStoreImpl implements IClawStore {
   }
   listAgentWorkflowNodes(workflowId: number): AgentWorkflowNodeRow[] {
     return this.agentWorkflow.listWorkflowNodes(workflowId)
-  }
-
-  insertWorkflowMessage(input: InsertAgentWorkflowMessageInput): void {
-    try {
-      this.db
-        .prepare(
-          `INSERT INTO claw_agent_workflow_message (tenant_id, user_id, workflow_id, session_id, message)
-           VALUES (?, ?, ?, ?, ?)`
-        )
-        .run(
-          input.tenantId,
-          input.userId,
-          input.workflowId,
-          input.sessionId,
-          input.message
-        )
-    } catch {
-      // non-blocking
-    }
-  }
-
-  listWorkflowMessages(workflowId: number): AgentWorkflowMessageRow[] {
-    return this.db
-      .prepare(
-        `SELECT * FROM claw_agent_workflow_message WHERE workflow_id = ? ORDER BY id ASC`
-      )
-      .all(workflowId) as AgentWorkflowMessageRow[]
   }
 
   // ─── Agent Audit ──────────────────────────────────────────────────────────
@@ -1187,6 +1222,24 @@ class SqliteClawStoreImpl implements IClawStore {
   }
   hasRunningTaskForAgent(agentId: number): boolean {
     return this.task.hasRunningTaskForAgent(agentId)
+  }
+
+  // ─── Tool Call Log ───────────────────────────────────────────────────────────
+
+  insertToolCallLog(input: AddToolCallLogInput): ToolCallLogRow {
+    return this.toolCallLog.insert(input)
+  }
+  findToolCallLogById(id: number): ToolCallLogRow | undefined {
+    return this.toolCallLog.findById(id)
+  }
+  paginateToolCallLogs(input: PaginateToolCallLogInput): {
+    records: ToolCallLogRow[]
+    total: number
+  } {
+    return this.toolCallLog.paginate(input)
+  }
+  deleteToolCallLog(id: number): boolean {
+    return this.toolCallLog.delete(id)
   }
 }
 

@@ -61,7 +61,7 @@ function handleOk() {
     :open="open"
     :title="t('searchReplaceButton.title')"
     :footer="null"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :keyboard="false"
     @cancel="handleCancel"
   >

@@ -1,10 +1,6 @@
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
-import {
-  useIsCreator,
-  useIsSupervisor,
-  useIsDatabaseMode,
-} from '@/composables/setting'
+import { useIsCreator, useIsSupervisor } from '@/composables/setting'
 import ConfigEmbeddingModel from '@/views/Config/ConfigEmbeddingModel.vue'
 import ConfigModelProvider from '@/views/Config/ConfigModelProvider.vue'
 import ConfigRuntime from '@/views/Config/ConfigRuntime.vue'
@@ -17,7 +13,7 @@ import Plug from '~icons/lucide/plug'
 import UserRound from '~icons/lucide/user-round'
 import Channel from './Config/Channel.vue'
 import ConfigUser from '@/views/Config/User.vue'
-import ConfigBasic from './Config/ParamForm.vue'
+import ConfigBasic from './Config/ConfigBasic.vue'
 import { testActionSet, testActionUnset } from '@/utils/test'
 
 const route = useRoute()
@@ -27,8 +23,7 @@ watch(activeTab, (val) => {
   router.replace({ query: { ...route.query, tab: val } })
 })
 const { isSupervisor } = useIsSupervisor()
-const { isCreator } = useIsCreator()
-const { isDatabaseMode } = useIsDatabaseMode()
+const { authType } = useIsCreator()
 
 onMounted(() => {
   testActionSet('page.ready', () => {})
@@ -67,7 +62,7 @@ onUnmounted(() => {
         <Channel />
       </a-tab-pane>
 
-      <a-tab-pane v-if="isDatabaseMode && isCreator" key="user">
+      <a-tab-pane v-if="authType === 'database'" key="user">
         <template #tab>
           <span class="inline-flex items-center gap-1.5">
             <UserRound class="w-4 h-4" />

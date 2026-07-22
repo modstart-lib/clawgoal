@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { builtinNodes, userNodes } from '../base'
+import { builtinNodes, nativeNodes, userNodes } from '../base'
 import { nodeIconMap, DefaultNodeIcon } from '../core/nodeIconMap'
 
 const emit = defineEmits<{ select: [type: string] }>()
@@ -10,9 +10,10 @@ const visible = ref(false)
 const keyword = ref('')
 
 const filteredBuiltinNodes = computed(() => {
-  if (!keyword.value) return builtinNodes
+  const nodes = [...builtinNodes, ...nativeNodes]
+  if (!keyword.value) return nodes
   const kw = keyword.value.toLowerCase()
-  return builtinNodes.filter(
+  return nodes.filter(
     (n) =>
       n.title.toLowerCase().includes(kw) ||
       n.description.toLowerCase().includes(kw) ||
@@ -48,7 +49,8 @@ defineExpose({ show })
     v-model:open="visible"
     :title="t('workflowEditor.addNode')"
     :footer="null"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
   >
     <div class="py-2 space-y-4">
       <!-- 搜索框 -->

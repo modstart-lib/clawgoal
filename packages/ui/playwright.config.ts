@@ -1,6 +1,16 @@
 import { defineConfig, devices } from '@playwright/test'
+import {
+  getBrowserSlowMo,
+  getFrontendTestMatch,
+  resolveFrontendTestKind,
+  shouldShowBrowser,
+} from './test/frontendTestPlan'
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:53000'
+const SHOW_BROWSER = shouldShowBrowser()
+const FRONTEND_TEST_KIND = resolveFrontendTestKind(
+  process.env.FRONTEND_TEST_KIND
+)
 
 // UI_SCOPE 控制运行哪些测试：
 //   ''      → 全部（所有 ui-xxx/test，不含 ui/test）
@@ -9,17 +19,9 @@ const BASE_URL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:53000'
 //   ... 其他模块同理
 const UI_SCOPE = process.env.UI_SCOPE ?? ''
 
-function getTestMatch(): string[] {
-  if (UI_SCOPE) {
-    return [`**/ui-${UI_SCOPE}/test/**/*.test.ts`]
-  }
-  // 默认：运行所有 ui-xxx/test（不含 ui/test，ui/test 只有 helpers）
-  return ['**/ui-*/test/**/*.test.ts']
-}
-
 export default defineConfig({
   testDir: '../',
-  testMatch: getTestMatch(),
+  testMatch: getFrontendTestMatch(UI_SCOPE, FRONTEND_TEST_KIND),
   // 整个套件启动前执行一次登录，保存 storageState
   // 路径相对于 playwright.config.ts 所在目录（packages/ui/）
   globalSetup: './test/globalSetup.ts',
@@ -32,13 +34,13 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   use: {
     baseURL: BASE_URL,
-    headless: false,
+    headless: !SHOW_BROWSER,
     screenshot: 'only-on-failure',
     video: 'off',
     locale: 'zh-CN',
     // slowMo 800ms：每次操作后停顿，确保人眼可以看清每一步
     launchOptions: {
-      slowMo: 800,
+      slowMo: getBrowserSlowMo(SHOW_BROWSER),
     },
     actionTimeout: 20_000,
     navigationTimeout: 30_000,

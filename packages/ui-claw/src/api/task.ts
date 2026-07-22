@@ -20,6 +20,7 @@ export interface Task {
     | 'ready'
     | 'asking'
     | 'running'
+    | 'completed'
     | 'success'
     | 'failed'
     | 'canceled'
@@ -38,6 +39,7 @@ export interface Task {
   estimatedHours: number | null
   statusRemark: string
   result: string
+  logs: string[]
   createdAt: string
   updatedAt: string
   source: string
@@ -241,6 +243,26 @@ export interface BatchAddTaskItem {
   dueAt?: string
   estimatedHours?: number
   needs?: string[]
+}
+
+/** Generate a task title from description using AI */
+export const generateTaskTitle = async (
+  description: string
+): Promise<string> => {
+  const res = await apiClient.post('/claw/task/generateTitle', { description })
+  return res.data.data?.title || ''
+}
+
+/** Generate estimated hours from description (and optional title) using AI */
+export const generateEstimatedHours = async (
+  title: string,
+  description: string
+): Promise<number> => {
+  const res = await apiClient.post('/claw/task/generateEstimatedHours', {
+    title,
+    description,
+  })
+  return res.data.data?.estimatedHours || 0
 }
 
 export const batchAddTasks = async (

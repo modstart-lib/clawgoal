@@ -15,7 +15,7 @@ import { getUserAgent } from '../../../../backend/src/utils/utils.js'
 import { getByUserId } from '../../../../backend/src/utils/tenant.js'
 import { config } from '../../../../backend/src/config/index.js'
 import { safeJsonParse } from '../../../../backend/src/utils/json.js'
-import { clawEventBus } from '../../kernel/eventBus.js'
+import { eventBus } from '../../event/eventBus.js'
 import { createLogger } from '../../kernel/logger.js'
 import { clawDb } from '../../storage/store/index.js'
 import type { ChannelRow } from '../../storage/store/index.js'
@@ -141,6 +141,7 @@ export class SlackChannelAdapter extends ChannelAdapterBase {
       userId: this.userId,
       agentId: effectiveAgentId,
       channelId: this.channelId,
+      chatId: channelId,
       text,
     })
     if (sessionResult.isCommand) return {}
@@ -149,7 +150,7 @@ export class SlackChannelAdapter extends ChannelAdapterBase {
       `[channel:${this.channelId}] Slack 消息 channel=${channelId} user=${userId} → agent=${effectiveAgentId}: ${text.slice(0, 60)}`
     )
 
-    clawEventBus.emit('message:incoming', {
+    eventBus.emit('claw:message:incoming', {
       agentId: effectiveAgentId,
       chatId: numericChatId,
       content: clawMessage.text(text),

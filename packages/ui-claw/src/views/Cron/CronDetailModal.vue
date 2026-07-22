@@ -5,6 +5,7 @@ import {
   type CronLog,
   type CronTask,
 } from '@/claw/api/cron'
+import LiveLogViewer from '@/components/LiveLogViewer.vue'
 import DatetimeViewer from '@/components/DatetimeViewer.vue'
 import ListerTop from '@/components/ListerTop.vue'
 import LoadingState from '@/components/LoadingState.vue'
@@ -37,53 +38,29 @@ const emit = defineEmits<{
   'update:open': [val: boolean]
 }>()
 
-const liveLogContent = ref('')
 const liveLogVisible = ref(false)
-let pollTimer: ReturnType<typeof setTimeout> | null = null
+const liveLogKey = ref(0)
 
-function stopPolling() {
-  if (pollTimer) {
-    clearTimeout(pollTimer)
-    pollTimer = null
+/** 实时日志获取函数工厂 — offset 增量拉取 */
+function makeLiveLogFetcher(taskId: number) {
+  return async (startOffset: number) => {
+    const result = await getCronLiveLog(taskId, startOffset)
+    return {
+      content: result.content || '',
+      done: !result.isRunning || result.done,
+    }
   }
 }
 
-async function pollLiveLog() {
-  if (!props.task?.isRunning || !props.task) return
-  try {
-    const result = await getCronLiveLog(props.task.id)
-    if (result.isRunning && result.content) {
-      liveLogContent.value = result.content
-    }
-    if (result.isRunning) {
-      pollTimer = setTimeout(pollLiveLog, 3000)
-    } else {
-      if (props.open && props.task) {
-        logs.value = await getCronLogs(props.task.id, buildLogOptions())
-      }
-    }
-  } catch {
-    // ignore
-  }
-}
-
-async function openLiveLog() {
-  liveLogContent.value = t('claw.cron.fetchingLiveLog')
+function openLiveLog() {
+  liveLogKey.value = Date.now() // force re-create LiveLogViewer each open
   liveLogVisible.value = true
-  if (props.task) {
-    const result = await getCronLiveLog(props.task.id)
-    liveLogContent.value = result.content || t('claw.cron.noLogContent')
-    if (result.isRunning) {
-      pollTimer = setTimeout(pollLiveLog, 3000)
-    }
-  }
 }
 
 onMounted(() => {
   testActionSet('list.refresh', () => loadLogs(true))
 })
 onUnmounted(() => {
-  stopPolling()
   testActionUnset('list.refresh')
 })
 const configTypeLabel = computed(() =>
@@ -120,7 +97,6 @@ function buildLogOptions() {
 async function loadLogs(showToast = false) {
   if (!props.task) return
   logsLoading.value = true
-  stopPolling()
   try {
     logs.value = await getCronLogs(props.task.id, buildLogOptions())
     if (showToast) message.success(t('claw.cron.dataRefreshed'))
@@ -137,7 +113,6 @@ watch(
     if (val && props.task) {
       await loadLogs()
     } else {
-      stopPolling()
       liveLogVisible.value = false
     }
   }
@@ -150,7 +125,8 @@ watch(
     :mask-closable="false"
     :open="open"
     :title="$t('claw.cron.detailTitle')"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @cancel="emit('update:open', false)"
   >
@@ -356,28 +332,25 @@ watch(
     </template>
   </a-modal>
 
-  <!-- 实时日志弹窗 -->
+  <!-- 实时日志弹窗（使用 LiveLogViewer 支持折叠 + 增量拉取） -->
   <a-modal
     v-model:open="liveLogVisible"
     :title="$t('claw.cron.liveLogTitle')"
-    width="95vw"
+    width="var(--modal-width-large)"
+    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     :keyboard="false"
     :mask-closable="false"
-    @cancel="stopPolling"
   >
     <div class="mt-2">
-      <div
-        v-if="task?.isRunning"
-        class="flex items-center gap-2 text-xs text-blue-500 mb-2"
-      >
-        <Loader2 class="w-3.5 h-3.5 animate-spin" />
-        <span>{{ $t('claw.cron.liveLogRefreshing') }}</span>
-      </div>
-      <pre
-        class="bg-gray-900 text-gray-100 text-xs font-mono rounded-lg p-4 overflow-auto max-h-[70vh] whitespace-pre-wrap break-all"
-        >{{ liveLogContent || $t('claw.cron.noLogContent') }}</pre
-      >
+      <LiveLogViewer
+        v-if="task"
+        :key="`live-${task.id}-${liveLogKey}`"
+        :fetch-fn="makeLiveLogFetcher(task.id)"
+        :active="!!task.isRunning"
+        max-height="65vh"
+        :placeholder="$t('claw.cron.noLogContent')"
+      />
     </div>
   </a-modal>
 </template>

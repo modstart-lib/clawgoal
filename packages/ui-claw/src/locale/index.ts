@@ -28,6 +28,8 @@ import configEnUS from '../views/Config/locale/en-US'
 import configZhCN from '../views/Config/locale/zh-CN'
 import settingEnUS from '../views/Setting/locale/en-US'
 import settingZhCN from '../views/Setting/locale/zh-CN'
+import workflowEnUS from '../views/Workflow/locale/en-US'
+import workflowZhCN from '../views/Workflow/locale/zh-CN'
 
 export const useClawLocales = () => ({
   zhCN: {
@@ -39,8 +41,17 @@ export const useClawLocales = () => ({
     'claw.compAuditDiffViewer.noChanges': '暂无变更',
     'claw.compAuditDiffViewer.noChangesContent': '没有检测到代码差异',
     'claw.compAuditDiffViewer.noDiff': '暂无差异',
-    'claw.compAuditViewModal.approve': '通过',
+    'claw.compAuditViewModal.actionHint': '审核后会继续当前工作流',
+    'claw.compAuditViewModal.approve': '审核合并',
     'claw.compAuditViewModal.cancelMerge': '取消合并',
+    'claw.compAuditViewModal.continueCancel': '取消',
+    'claw.compAuditViewModal.continueInfo':
+      '提交后会切回当前开发分支，并基于你的建议继续修改，完成后重新计算 diff 供审核。',
+    'claw.compAuditViewModal.continueModify': '继续修改',
+    'claw.compAuditViewModal.continuePlaceholder':
+      '请输入修改建议，例如：补充接口异常分支测试，并把按钮文案改为动词。',
+    'claw.compAuditViewModal.continueSubmit': '提交修改建议',
+    'claw.compAuditViewModal.continueTitle': '继续修改',
     'claw.compAuditViewModal.loadFailed': '加载失败',
     'claw.compAuditViewModal.reject': '拒绝',
     'claw.compAuditViewModal.rejectPlaceholder': '请输入拒绝原因',
@@ -63,6 +74,8 @@ export const useClawLocales = () => ({
     'claw.compChannelSelector.typeWecom': '企业微信',
     'claw.compChannelViewer.empty': '未选择渠道',
     'claw.compProjectMultiSelector.placeholder': '选择项目',
+    'claw.compProjectDropdown.searchPlaceholder': '搜索项目名称或ID...',
+    'claw.compProjectDropdown.noMatch': '无匹配项目',
     'claw.compProjectSelector.placeholder': '选择项目',
     'claw.compTextTemplateSelector.selectTemplate': '选择模板',
     'claw.objective.statusCanceled': '已取消',
@@ -70,6 +83,7 @@ export const useClawLocales = () => ({
     'claw.nav.office': '工作空间',
     'claw.nav.agent': '智能体',
     'claw.nav.project': '项目',
+    'claw.nav.workflow': '工作流',
     'claw.nav.cron': '定时任务',
     'claw.nav.resource': '资源',
     'claw.nav.channel': '消息渠道',
@@ -80,6 +94,8 @@ export const useClawLocales = () => ({
     'claw.routerTitleOffice': '办公空间',
     'claw.routerTitleProject': '项目',
     'claw.routerTitleProjectDetail': '项目详情',
+    'claw.routerTitleWorkflow': '工作流',
+    'claw.routerTitleWorkflowEdit': '工作流编辑',
     'claw.routerTitleAgent': '智能体',
     'claw.routerTitleAgentDetail': '智能体详情',
     'claw.routerTitleResource': '资源',
@@ -101,6 +117,7 @@ export const useClawLocales = () => ({
     ...metricZhCN,
     ...configZhCN,
     ...settingZhCN,
+    ...workflowZhCN,
   },
   enUS: {
     'agentSelector.placeholder': 'Select agent',
@@ -111,8 +128,18 @@ export const useClawLocales = () => ({
     'claw.compAuditDiffViewer.noChanges': 'No changes',
     'claw.compAuditDiffViewer.noChangesContent': 'No code differences detected',
     'claw.compAuditDiffViewer.noDiff': 'No diff',
-    'claw.compAuditViewModal.approve': 'Approve',
+    'claw.compAuditViewModal.actionHint':
+      'Review action will resume the current workflow',
+    'claw.compAuditViewModal.approve': 'Review and merge',
     'claw.compAuditViewModal.cancelMerge': 'Cancel merge',
+    'claw.compAuditViewModal.continueCancel': 'Cancel',
+    'claw.compAuditViewModal.continueInfo':
+      'After submission, the agent will return to the current development branch, continue from your feedback, then recalculate the diff for review.',
+    'claw.compAuditViewModal.continueModify': 'Continue editing',
+    'claw.compAuditViewModal.continuePlaceholder':
+      'Enter feedback, for example: add API error-path tests and change button labels to verbs.',
+    'claw.compAuditViewModal.continueSubmit': 'Submit feedback',
+    'claw.compAuditViewModal.continueTitle': 'Continue editing',
     'claw.compAuditViewModal.loadFailed': 'Load Failed',
     'claw.compAuditViewModal.reject': 'Reject',
     'claw.compAuditViewModal.rejectPlaceholder': 'Enter rejection reason',
@@ -135,6 +162,8 @@ export const useClawLocales = () => ({
     'claw.compChannelSelector.typeWecom': 'WeCom',
     'claw.compChannelViewer.empty': 'No channel selected',
     'claw.compProjectMultiSelector.placeholder': 'Select project',
+    'claw.compProjectDropdown.searchPlaceholder': 'Search by name or ID...',
+    'claw.compProjectDropdown.noMatch': 'No matching project',
     'claw.compProjectSelector.placeholder': 'Select project',
     'claw.compTextTemplateSelector.selectTemplate': 'Select template',
     'claw.objective.statusCanceled': 'Canceled',
@@ -142,6 +171,7 @@ export const useClawLocales = () => ({
     'claw.nav.office': 'Office',
     'claw.nav.agent': 'My Agents',
     'claw.nav.project': 'Projects',
+    'claw.nav.workflow': 'Workflow',
     'claw.nav.cron': 'Cron',
     'claw.nav.resource': 'Resources',
     'claw.nav.channel': 'Channel',
@@ -153,6 +183,8 @@ export const useClawLocales = () => ({
     'claw.routerTitleOffice': 'Office',
     'claw.routerTitleProject': 'Project',
     'claw.routerTitleProjectDetail': 'Project Detail',
+    'claw.routerTitleWorkflow': 'Workflow',
+    'claw.routerTitleWorkflowEdit': 'Workflow Edit',
     'claw.routerTitleAgent': 'Agent',
     'claw.routerTitleAgentDetail': 'Agent Detail',
     'claw.routerTitleResource': 'Resource',
@@ -174,5 +206,6 @@ export const useClawLocales = () => ({
     ...metricEnUS,
     ...configEnUS,
     ...settingEnUS,
+    ...workflowEnUS,
   },
 })

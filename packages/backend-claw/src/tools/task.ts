@@ -2,7 +2,6 @@
  * Task management tools.
  */
 
-import { config } from '../../../backend/src/config/index.js'
 import { safeJsonParse } from '../../../backend/src/utils/json.js'
 import { clawDb } from '../storage/store/index.js'
 import type { ToolContext, ToolDefinition, ToolResult } from '../types/index.js'
@@ -12,8 +11,9 @@ const STATUS_LABELS: Record<string, string> = {
   ready: '就绪',
   asking: '待反馈',
   running: '进行中',
+  completed: '已完成',
   success: '成功',
-  fail: '失败',
+  failed: '失败',
   canceled: '已取消',
 }
 
@@ -331,7 +331,7 @@ export const taskListDefinition: ToolDefinition = {
       status: {
         type: 'string',
         description:
-          'Filter by status: draft / ready / asking / running / success / fail / canceled',
+          'Filter by status: draft / ready / running / asking / completed / success / failed / canceled',
       },
       limit: {
         type: 'number',

@@ -127,14 +127,32 @@ function parseRouteDocs(content: string, filePath: string): RouteDoc[] {
       queryParams.push({ name: name.replace(/\?$/, ''), type: rawType, description, required })
     }
 
-    // 提取 @ReturnDataExample
-    const returnMatch = commentBlock.match(/@ReturnDataExample\s+(\{[\s\S]*?\})(?=\s*\n\s*\*|\s*$)/)
+    // 提取 @ReturnDataExample（用括号计数法支持任意深度嵌套 JSON）
+    function extractReturnExampleJson(text: string): string | null {
+      const tag = '@ReturnDataExample'
+      const tagIdx = text.indexOf(tag)
+      if (tagIdx === -1) return null
+      const openIdx = text.indexOf('{', tagIdx + tag.length)
+      if (openIdx === -1) return null
+      let depth = 0
+      let closeIdx = -1
+      for (let i = openIdx; i < text.length; i++) {
+        if (text[i] === '{') depth++
+        else if (text[i] === '}') {
+          depth--
+          if (depth === 0) { closeIdx = i; break }
+        }
+      }
+      if (closeIdx === -1) return null
+      return text.slice(openIdx, closeIdx + 1)
+    }
+    const returnJson = extractReturnExampleJson(commentBlock)
     let returnExample: unknown = null
-    if (returnMatch) {
+    if (returnJson) {
       try {
-        returnExample = safeJsonParse(returnMatch[1].trim(), {}, 'genApiDoc.returnExample')
+        returnExample = safeJsonParse(returnJson, {}, 'genApiDoc.returnExample')
       } catch {
-        returnExample = returnMatch[1].trim()
+        returnExample = returnJson
       }
     }
 

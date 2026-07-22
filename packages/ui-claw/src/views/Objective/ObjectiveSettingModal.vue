@@ -4,7 +4,7 @@
     :mask-closable="false"
     :open="open"
     :title="$t('claw.objective.settingTitle')"
-    width="min(600px, 90vw)"
+    width="var(--modal-width-default)"
     :confirm-loading="saving"
     @cancel="$emit('update:open', false)"
     @ok="handleSave"

@@ -25,7 +25,7 @@ import {
 import { resolveRoleLocale } from '../../agent/locale/index.js'
 import { agentManager } from '../../agent/index.js'
 import { cronManager } from '../../cron/index.js'
-import { clawEventBus } from '../../kernel/eventBus.js'
+import { eventBus } from '../../event/eventBus.js'
 import { createLogger } from '../../kernel/logger.js'
 import type { ChannelRow } from '../../storage/store/index.js'
 import { clawDb } from '../../storage/store/index.js'
@@ -129,7 +129,7 @@ export class TelegramChannelAdapter extends ChannelAdapterBase {
       logger.warn(
         `[channel:${this.channelId}] "${this.channelTitle}" launch failed: ${err.message || err}`
       )
-      clawEventBus.emit('channel:error', {
+      eventBus.emit('claw:channel:error', {
         channelId: this.channelId,
         channelTitle: this.channelTitle,
         error: err instanceof Error ? err.message : String(err),
@@ -697,10 +697,11 @@ This bot is bound to a dedicated agent.`
             }
           )
           .catch(() => {})
-        clawEventBus.emit('agent:continueRounds', {
+        eventBus.emit('claw:agent:continueRounds', {
           agentId,
           chatId,
           channelId: this.channelId,
+          sessionId: 0,
         })
       } else {
         await ctx.answerCbQuery()
@@ -760,7 +761,7 @@ This bot is bound to a dedicated agent.`
       const results = await Promise.all(deleteJobs)
       const deletedCount = results.filter(Boolean).length
       const effectiveAgentId = this._getEffectiveAgentId()
-      clawEventBus.emit('session:clear', {
+      eventBus.emit('claw:session:clear', {
         agentId: effectiveAgentId,
         sessionId: 0,
       })
@@ -786,7 +787,7 @@ This bot is bound to a dedicated agent.`
     // /new — reset session history for the effective agent
     this.bot.command('new', async (ctx) => {
       const effectiveAgentId = this._getEffectiveAgentId()
-      clawEventBus.emit('session:clear', {
+      eventBus.emit('claw:session:clear', {
         agentId: effectiveAgentId,
         sessionId: 0,
       })
@@ -815,7 +816,7 @@ This bot is bound to a dedicated agent.`
         { err },
         `[channel:${this.channelId}] Error in chat ${ctx.chat?.id}`
       )
-      clawEventBus.emit('channel:error', {
+      eventBus.emit('claw:channel:error', {
         channelId: this.channelId,
         channelTitle: this.channelTitle,
         error: err instanceof Error ? err.message : String(err),
@@ -879,10 +880,11 @@ This bot is bound to a dedicated agent.`
             userId: this.userId,
             agentId: target.id,
             channelId: this.channelId,
+            chatId,
             text: routedText,
           })
           if (!routeSession.isCommand) {
-            clawEventBus.emit('message:incoming', {
+            eventBus.emit('claw:message:incoming', {
               agentId: target.id,
               chatId,
               content: clawMessage.text(routedText),
@@ -939,6 +941,7 @@ This bot is bound to a dedicated agent.`
       userId: this.userId,
       agentId: effectiveAgentId,
       channelId: this.channelId,
+      chatId,
       text,
     })
 
@@ -996,7 +999,7 @@ Send /session <id> to switch`
       }, 10000)
     }
 
-    clawEventBus.emit('message:incoming', {
+    eventBus.emit('claw:message:incoming', {
       agentId: effectiveAgentId,
       chatId,
       content: clawMessage.text(text),
@@ -1061,6 +1064,7 @@ Send /session <id> to switch`
       userId: this.userId,
       agentId: effectiveAgentId,
       channelId: this.channelId,
+      chatId,
     })
 
     // Agent 正忙时，10 秒后仍在处理则先发送占线提示
@@ -1077,7 +1081,7 @@ Send /session <id> to switch`
       }, 10000)
     }
 
-    clawEventBus.emit('message:incoming', {
+    eventBus.emit('claw:message:incoming', {
       agentId: effectiveAgentId,
       chatId,
       content: clawMessage.image({ url: imageUrl, caption }),

@@ -406,25 +406,43 @@ watch(
 onMounted(() => {
   loadWikis()
   testActionSet('list.refresh', () => loadWikis())
+  testActionSet('claw.wiki.refresh', () => loadWikis())
   testActionSet('list.search', (kw: string) => {
     searchKeyword.value = kw ?? ''
     currentPage.value = 1
     loadWikis()
   })
+  testActionSet('claw.wiki.search', (kw: string) => {
+    searchKeyword.value = kw ?? ''
+    currentPage.value = 1
+    loadWikis()
+  })
   testActionSet('list.add', () => openAddModal())
+  testActionSet('claw.wiki.add', () => openAddModal())
   testActionSet('wiki.openBatchSync', () => {
     batchSyncVisible.value = true
   })
+  testActionSet('claw.wiki.openBatchSync', () => {
+    batchSyncVisible.value = true
+  })
   testActionSet('wiki.openSyncHistory', () => {
+    syncHistoryVisible.value = true
+  })
+  testActionSet('claw.wiki.openSyncHistory', () => {
     syncHistoryVisible.value = true
   })
 })
 
 onUnmounted(() => {
   testActionUnset('list.refresh')
+  testActionUnset('claw.wiki.refresh')
   testActionUnset('list.search')
+  testActionUnset('claw.wiki.search')
   testActionUnset('list.add')
+  testActionUnset('claw.wiki.add')
   testActionUnset('wiki.openBatchSync')
+  testActionUnset('claw.wiki.openBatchSync')
   testActionUnset('wiki.openSyncHistory')
+  testActionUnset('claw.wiki.openSyncHistory')
 })
 </script>

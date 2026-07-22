@@ -15,7 +15,7 @@ export default {
   'claw.sparkCatcher.quickCaptureAction.fields.idea': '灵感描述',
   'claw.sparkCatcher.quickCaptureAction.fields.source': '参考资料（可选）',
   'claw.sparkCatcher.quickCaptureAction.template':
-    '记录这条灵感到“灵感”项目笔记中，如果是图片消息，请根据图片内容提取出灵感并记录。\n\n灵感描述：\n{{idea}}\n\n参考资料：\n{{source}}',
+    '记录这条灵感到当前项目笔记中，如果是图片消息，请根据图片内容提取出灵感并记录。\n\n灵感描述：\n{{idea}}\n\n参考资料：\n{{source}}',
   'claw.supervisor.title': '超级管理员',
   'claw.supervisor.description':
     '拥有完整工具访问权限，负责协调管理整个团队的系统管理员。',

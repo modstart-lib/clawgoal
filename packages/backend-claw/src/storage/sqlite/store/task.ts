@@ -163,9 +163,9 @@ export class SqliteClawTaskStore {
     const fields: string[] = ["updated_at = datetime('now', 'localtime')"]
     const params: Record<string, unknown> = { id }
 
-    if (input.agentId != null) {
+    if (input.agentId !== undefined) {
       fields.push('agent_id = $agentId')
-      params.agentId = input.agentId
+      params.agentId = input.agentId ?? null
     }
     if (input.startAt != null) {
       fields.push('start_at = $startAt')
@@ -187,9 +187,9 @@ export class SqliteClawTaskStore {
       fields.push('title = $title')
       params.title = input.title
     }
-    if (input.description != null) {
+    if (input.description !== undefined) {
       fields.push('description = $description')
-      params.description = input.description
+      params.description = input.description ?? null
     }
     if (input.processing !== undefined) {
       fields.push('processing = $processing')
@@ -371,14 +371,14 @@ export class SqliteClawTaskStore {
   }
 
   /**
-   * 检查一个任务的依赖是否全部完成（status = success）
+   * 检查一个任务的依赖是否全部完成（status = completed/success）
    */
   isTaskNeedsMet(task: ClawTaskRow): boolean {
     const needs = this.parseNeeds(task.needs)
     if (needs.length === 0) return true
     for (const depIdStr of needs) {
       const dep = this.findTaskById(Number(depIdStr))
-      if (!dep || dep.status !== 'success') return false
+      if (!dep || !['completed', 'success'].includes(dep.status)) return false
     }
     return true
   }
@@ -412,7 +412,7 @@ export class SqliteClawTaskStore {
       task.parent_id > 0
         ? this.findChildTasks(task.parent_id)
         : (this.sql(
-            "SELECT * FROM claw_task WHERE parent_id = 0 AND tenant_id = ? AND user_id = ? AND status = 'queue'"
+            "SELECT * FROM claw_task WHERE parent_id = 0 AND tenant_id = ? AND user_id = ? AND status = 'queue' ORDER BY id DESC"
           ).all(task.tenant_id, task.user_id) as ClawTaskRow[])
     const promoted: number[] = []
     for (const sibling of siblings) {
@@ -428,8 +428,7 @@ export class SqliteClawTaskStore {
 
   /**
    * 当子任务完成后，检查父任务：
-   * 1. 如果所有子任务均 success → 父任务也自动设为 success，并向上级联
-   * 2. 如果父任务处于 pending 且所有子任务 success → 笔升为 ready
+   * 如果所有子任务均 completed/success → 父任务自动设为 completed，并向上级联
    * @returns 状态发生变化的父任务 ID，没有则返回 null
    */
   checkAndAutoCompleteParent(taskId: number): number | null {
@@ -440,11 +439,13 @@ export class SqliteClawTaskStore {
     if (!parent) return null
 
     const siblings = this.findChildTasks(parent.id)
-    const allSuccess = siblings.every((s) => s.status === 'success')
+    const allSuccess = siblings.every((s) =>
+      ['completed', 'success'].includes(s.status)
+    )
     if (!allSuccess) return null
 
     // 所有子任务均完成→父任务自动完成
-    this.updateTaskStatus(parent.id, 'success', null)
+    this.updateTaskStatus(parent.id, 'completed', null)
     // 向上级联
     this.checkAndAutoCompleteParent(parent.id)
     return parent.id

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { copyText } from '@/utils/utils'
 import Check from '~icons/lucide/check'
@@ -21,6 +21,13 @@ const props = defineProps<{
   maxHeight?: string
   /** 无日志时的占位文本 */
   placeholder?: string
+  /**
+   * 前端显示折叠阈值（行数），超过此行数时只显示开头和末尾部分。
+   * 0 表示不折叠。默认 0。
+   * 注意：后端 `truncateLogLines` 已在存储时折叠超长日志（首尾各 5000 行），
+   * 从 DB 拉取的日志无需前端再次折叠。此选项仅用于实时日志（未经过后端折叠）的显示优化。
+   */
+  foldLines?: number
 }>()
 
 const content = ref('')
@@ -31,9 +38,43 @@ const copied = ref(false)
 const autoScroll = ref(true)
 const wordWrap = ref(true)
 
+/** 行数 */
+const lineCount = computed(() => {
+  if (!content.value) return 0
+  // count newlines + 1, but handle trailing newline
+  const nl = content.value.split('\n').length
+  return content.value.endsWith('\n') ? nl - 1 : nl
+})
+
+/** 是否启用折叠模式 */
+const isFolded = computed(() => {
+  const threshold = props.foldLines ?? 0
+  if (threshold <= 0) return false
+  return lineCount.value > threshold
+})
+
+/** 展示用的文本（折叠后的 / 完整）。
+ *  折叠模式下只显示头尾各一半行数，中间折叠为一行摘要。
+ *  当新内容追加到尾部时，Vue 响应式自动驱动此 computed 重新计算，
+ *  但折叠后的 DOM 大小始终受 threshold 限制，不会随完整日志增长。 */
+const displayContent = computed(() => {
+  if (!isFolded.value) return content.value
+  const threshold = props.foldLines ?? 0
+  const lines = content.value.split('\n')
+  const headCount = Math.floor(threshold / 2)
+  const tailCount = threshold - headCount
+  const head = lines.slice(0, headCount)
+  const tail = lines.slice(-tailCount)
+  const truncatedCount = lines.length - threshold
+  return [...head, `... (${truncatedCount} lines truncated) ...`, ...tail].join(
+    '\n'
+  )
+})
+
 async function fetchMore() {
   try {
     const result = await props.fetchFn(offset.value)
+    // 无新内容 → 跳过，避免空字符串追加和 DOM 重绘
     if (result.content) {
       content.value += result.content
       offset.value += result.content.length
@@ -136,7 +177,7 @@ onUnmounted(stopPoll)
         whiteSpace: wordWrap ? 'pre-wrap' : 'pre',
       }"
     >
-      <pre v-if="content" class="log-content">{{ content }}</pre>
+      <pre v-if="content" class="log-content">{{ displayContent }}</pre>
       <pre v-else class="log-empty">{{
         placeholder || t('logViewer.noLogs')
       }}</pre>

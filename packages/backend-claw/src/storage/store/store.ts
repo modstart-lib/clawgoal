@@ -22,7 +22,8 @@ import type {
   AddCronInput,
   AddFileInput,
   AddMcpInput,
-  AddRuntimeInput,
+  AddWorkspaceHostInput,
+  AddWorkspaceHostExecuteLogInput,
   AddBacklogInput,
   AddEventInput,
   AddProjectInput,
@@ -39,14 +40,18 @@ import type {
   CronLogRow,
   CronRow,
   DeleteMetricItemInput,
-  RunnerInfo,
+  AiExecutorInfo,
   FileRow,
   InsertAgentMessageInput,
   InsertClawTaskInput,
   InsertCronLogInput,
   InsertWikiSyncLogInput,
   McpRow,
-  RuntimeRow,
+  PaginateExecuteLogInput,
+  UpdateWorkspaceHostExecuteLogInput,
+  WorkspaceHostExecuteLogRow,
+  WorkspaceHostRow,
+  WorkspaceHostSystemInfoInput,
   BacklogRow,
   EventRow,
   MetricItemRow,
@@ -61,7 +66,7 @@ import type {
   UpdateCronInput,
   UpdateFileInput,
   UpdateMcpInput,
-  UpdateRuntimeInput,
+  UpdateWorkspaceHostInput,
   UpdateBacklogInput,
   UpdateEventInput,
   UpdateProjectInput,
@@ -84,10 +89,8 @@ import type {
 import type {
   AgentWorkflowRow,
   AgentWorkflowNodeRow,
-  AgentWorkflowMessageRow,
   InsertAgentWorkflowInput,
   InsertAgentWorkflowNodeInput,
-  InsertAgentWorkflowMessageInput,
   UpdateAgentWorkflowInput,
   UpdateAgentWorkflowNodeInput,
 } from './agentWorkflow.js'
@@ -101,6 +104,11 @@ import type {
   InsertAgentToolInput,
   UpdateAgentToolInput,
 } from './agentTool.js'
+import type {
+  AddToolCallLogInput,
+  PaginateToolCallLogInput,
+  ToolCallLogRow,
+} from './toolCallLog.js'
 
 /**
  * Claw 存储后端接口。
@@ -306,6 +314,7 @@ export interface IClawStore {
       agentId?: number
       limit?: number
       source?: string
+      projectId?: number
     }
   ): ClawTaskRow[]
   paginateTasks(
@@ -355,27 +364,50 @@ export interface IClawStore {
   isTaskNeedsMet(task: ClawTaskRow): boolean
   checkAndPromoteQueuedChildren(parentId: number): number[]
   checkAndPromoteQueuedSiblings(completedTaskId: number): number[]
-  checkAndAutoCompleteParent(taskId: number): void
+  checkAndAutoCompleteParent(taskId: number): number | null
 
-  // ─── Runtime ───────────────────────────────
+  // ─── WorkspaceHost ───────────────────────────────
 
-  findAllRuntimes(tenantId: number, userId: number): RuntimeRow[]
-  findRuntimeById(id: number): RuntimeRow | undefined
-  findRuntimeByToken(token: string): RuntimeRow | undefined
-  findRuntimeByName(
+  findAllWorkspaceHosts(tenantId: number, userId: number): WorkspaceHostRow[]
+  findWorkspaceHostById(id: number): WorkspaceHostRow | undefined
+  findWorkspaceHostByToken(token: string): WorkspaceHostRow | undefined
+  findWorkspaceHostByName(
     tenantId: number,
     userId: number,
     name: string
-  ): RuntimeRow | undefined
-  insertRuntime(input: AddRuntimeInput): RuntimeRow
-  updateRuntime(id: number, input: UpdateRuntimeInput): void
+  ): WorkspaceHostRow | undefined
+  insertWorkspaceHost(input: AddWorkspaceHostInput): WorkspaceHostRow
+  updateWorkspaceHost(id: number, input: UpdateWorkspaceHostInput): void
   /** 更新连接状态；online 时同步更新 active_at，offline 时仅改状态 */
-  setRuntimeStatus(id: number, status: 'online' | 'offline'): void
-  /** 服务启动时将所有 runtime 重置为 offline */
-  resetAllRuntimesToOffline(): void
-  /** 更新 Runner 工具列表 */
-  setRuntimeRunners(id: number, runners: RunnerInfo[]): void
-  deleteRuntime(id: number): boolean
+  setWorkspaceHostStatus(id: number, status: 'online' | 'offline'): void
+  /** 服务启动时将所有 workspaceHost 重置为 offline */
+  resetAllWorkspaceHostsToOffline(): void
+  /** 更新 AiExecutor 工具列表 */
+  setWorkspaceHostAiExecutors(id: number, aiExecutors: AiExecutorInfo[]): void
+  /** 更新 workspace host 操作系统信息 */
+  setWorkspaceHostSystemInfo(
+    id: number,
+    input: WorkspaceHostSystemInfoInput
+  ): void
+  deleteWorkspaceHost(id: number): boolean
+
+  // ─── WorkspaceHost Execute Log ───────────────────────────────────────────
+
+  insertWorkspaceHostExecuteLog(
+    input: AddWorkspaceHostExecuteLogInput
+  ): WorkspaceHostExecuteLogRow
+  findWorkspaceHostExecuteLogById(
+    id: number
+  ): WorkspaceHostExecuteLogRow | undefined
+  updateWorkspaceHostExecuteLog(
+    id: number,
+    input: UpdateWorkspaceHostExecuteLogInput
+  ): void
+  paginateWorkspaceHostExecuteLogs(input: PaginateExecuteLogInput): {
+    records: WorkspaceHostExecuteLogRow[]
+    total: number
+  }
+  deleteWorkspaceHostExecuteLog(id: number): boolean
 
   // ─── Objective ────────────────────────────────────────────────────────────
 
@@ -618,8 +650,12 @@ export interface IClawStore {
 
   // ─── Agentic ─────────────────────────────────────────────────────
 
-  /** 将 asks 工具暂停时的 agentic loop 状态持久化（session_id 唯一，已存则更新） */
+  /** 将 agentic loop 暂停状态持久化（session_id 唯一，已存则更新） */
   upsertAgentic(input: UpsertAgenticInput): void
+  /** 读取指定会话的暂停状态，不删除 */
+  getAgentic(sessionId: number): ChatSessionRow | undefined
+  /** 清除指定会话的暂停状态 */
+  clearAgentic(sessionId: number): void
   /** 下发并删除指定会话的暂停状态，不存在时返回 undefined */
   popAgentic(sessionId: number): ChatSessionRow | undefined
 
@@ -641,9 +677,6 @@ export interface IClawStore {
   ): AgentWorkflowNodeRow
   updateAgentWorkflowNode(id: number, input: UpdateAgentWorkflowNodeInput): void
   listAgentWorkflowNodes(workflowId: number): AgentWorkflowNodeRow[]
-
-  insertWorkflowMessage(input: InsertAgentWorkflowMessageInput): void
-  listWorkflowMessages(workflowId: number): AgentWorkflowMessageRow[]
 
   // ─── Agent Audit ──────────────────────────────────────────────────────────
 
@@ -683,4 +716,14 @@ export interface IClawStore {
   clearTaskLogs(id: number): void
   hasRunningTaskForProject(projectId: number): boolean
   hasRunningTaskForAgent(agentId: number): boolean
+
+  // ─── Tool Call Log ───────────────────────────────────────────────────────────
+
+  insertToolCallLog(input: AddToolCallLogInput): ToolCallLogRow
+  findToolCallLogById(id: number): ToolCallLogRow | undefined
+  paginateToolCallLogs(input: PaginateToolCallLogInput): {
+    records: ToolCallLogRow[]
+    total: number
+  }
+  deleteToolCallLog(id: number): boolean
 }

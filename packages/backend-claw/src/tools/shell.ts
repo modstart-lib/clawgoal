@@ -26,16 +26,47 @@ const TIMEOUT_MS = 30_000
  */
 async function execToFile(
   command: string,
-  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number },
+  options: {
+    cwd?: string
+    env?: NodeJS.ProcessEnv
+    timeoutMs?: number
+    abortSignal?: AbortSignal
+  },
   logPath: string
 ): Promise<{ exitCode: number }> {
   return new Promise((resolve, reject) => {
     const outStream = createWriteStream(logPath)
+    let settled = false
+    const finish = (
+      fn: (
+        value: { exitCode: number } | PromiseLike<{ exitCode: number }>
+      ) => void,
+      value: { exitCode: number }
+    ) => {
+      if (settled) return
+      settled = true
+      fn(value)
+    }
+    const fail = (err: Error) => {
+      if (settled) return
+      settled = true
+      reject(err)
+    }
     const child = spawn('sh', ['-c', command], {
       cwd: options.cwd,
       env: options.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
+
+    const abortHandler = () => {
+      child.kill()
+      outStream.end('\n[aborted]', () => fail(new Error('Command aborted')))
+    }
+    if (options.abortSignal?.aborted) {
+      abortHandler()
+      return
+    }
+    options.abortSignal?.addEventListener('abort', abortHandler, { once: true })
 
     child.stdout.on('data', (chunk: Buffer) => outStream.write(chunk))
     child.stderr.on('data', (chunk: Buffer) => outStream.write(chunk))
@@ -45,7 +76,7 @@ async function execToFile(
       timer = setTimeout(() => {
         child.kill()
         outStream.end(`\n[timed out after ${options.timeoutMs! / 1000}s]`, () =>
-          reject(
+          fail(
             new Error(`Command timed out after ${options.timeoutMs! / 1000}s`)
           )
         )
@@ -54,13 +85,15 @@ async function execToFile(
 
     child.on('error', (err) => {
       if (timer) clearTimeout(timer)
-      outStream.end(`\n[spawn error: ${err.message}]`, () => reject(err))
+      options.abortSignal?.removeEventListener('abort', abortHandler)
+      outStream.end(`\n[spawn error: ${err.message}]`, () => fail(err))
     })
 
     child.on('close', (code) => {
       if (timer) clearTimeout(timer)
+      options.abortSignal?.removeEventListener('abort', abortHandler)
       const exitNote = code !== 0 ? `\n[exit code: ${code}]` : ''
-      outStream.end(exitNote, () => resolve({ exitCode: code ?? 0 }))
+      outStream.end(exitNote, () => finish(resolve, { exitCode: code ?? 0 }))
     })
   })
 }
@@ -124,7 +157,12 @@ export async function shellExec(
     const logPath = generateTempFile(tmpDir)
     const { exitCode } = await execToFile(
       args.command,
-      { cwd: args.cwd, env: shellEnv, timeoutMs: TIMEOUT_MS },
+      {
+        cwd: args.cwd,
+        env: shellEnv,
+        timeoutMs: TIMEOUT_MS,
+        abortSignal: context?.abortSignal,
+      },
       logPath
     )
 

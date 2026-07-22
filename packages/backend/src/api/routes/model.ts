@@ -3,7 +3,11 @@
  */
 import { AIMessage, BaseMessage, HumanMessage } from '@langchain/core/messages'
 import { Router } from 'express'
-import { getModelConfigList, config } from '../../config'
+import { AppConfig } from '../../config.js'
+import {
+  getCurrentModelProvidersSetting,
+  getModelConfigList,
+} from '../../utils/setting.js'
 import { useI18n } from '../../locale'
 import { modelCall, modelStream } from '../../model/model'
 import { apiHandler } from '../../utils/api'
@@ -13,7 +17,6 @@ import { error, success } from '../../utils/response'
 import type { AuthRequest } from '../middlewares/auth'
 import { ResponseCodes } from '../types/constants'
 import { userDb } from '../../storage/sqlite/store/user.js'
-import { AppConfig } from '../../config.js'
 import { getUserAgent } from '../../utils/utils.js'
 import { buildUserAgent } from '../../utils/platform.js'
 import {
@@ -56,7 +59,7 @@ router.post(
     const { userId, tenantId } = authReq.user
 
     // 自定义提供商（来自 config.yaml）
-    const customProviders = config.modelProviders.map((p) => ({
+    const customProviders = getCurrentModelProvidersSetting().map((p) => ({
       name: p.name,
       provider: p.provider,
       format: p.format,
@@ -123,7 +126,7 @@ router.post(
     const defaultList = await getModelConfigList(userId, tenantId, 'default')
     const models: Array<{ nameRef: string; provider: string; model: string }> =
       []
-    for (const provider of config.modelProviders) {
+    for (const provider of getCurrentModelProvidersSetting()) {
       for (const modelEntry of provider.models) {
         const modelName =
           typeof modelEntry === 'string'

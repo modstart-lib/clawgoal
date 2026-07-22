@@ -38,11 +38,9 @@ const parts = computed((): TextPart[] => {
 <template>
   <span>
     <template v-for="(part, i) in parts" :key="i">
-      <mark
-        v-if="part.highlight"
-        class="bg-red-100 text-red-600 not-italic px-0"
-        >{{ part.text }}</mark
-      >
+      <span v-if="part.highlight" class="bg-red-100 text-red-600">{{
+        part.text
+      }}</span>
       <span v-else>{{ part.text }}</span>
     </template>
   </span>

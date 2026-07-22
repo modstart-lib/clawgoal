@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import AgentDetailChat from '@/claw/views/Agent/AgentDetail/AgentDetailChat.vue'
-import AgentDetailChatSessionModal from '@/claw/views/Agent/AgentDetail/AgentDetailChatSessionModal.vue'
+import AgentSessionList from '@/claw/components/AgentSessionList.vue'
 import Bot from '~icons/lucide/bot'
-import History from '~icons/lucide/history'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { testActionSet, testActionUnset } from '@/utils/test'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     visible: boolean
     /** Modal 标题，通常为 "agentTitle · taskTitle" */
@@ -16,15 +15,15 @@ withDefaults(
     agentAvatar?: string | null
     /** 初始显示的会话 ID，0 表示使用最近一个会话 */
     sessionId?: number
-    /** 聊天区域高度，默认 520px */
-    chatHeight?: number | string
-    /** Modal 宽度，默认 720 */
+    /** 只显示指定 session 的对话，不展示左侧会话列表 */
+    singleSession?: boolean
+    /** Modal 宽度，未设置时根据 singleSession 自动选择 */
     width?: number | string
   }>(),
   {
     sessionId: 0,
-    chatHeight: 520,
-    width: 720,
+    singleSession: false,
+    width: undefined,
     title: undefined,
     agentAvatar: null,
   }
@@ -34,19 +33,32 @@ const emit = defineEmits<{
   (e: 'update:visible', value: boolean): void
 }>()
 
-const showSessionModal = ref(false)
 const chatRef = ref<InstanceType<typeof AgentDetailChat>>()
+const sessionListRef = ref<InstanceType<typeof AgentSessionList>>()
+
+const chatPanelHeight = computed(() => '80vh')
+
+const modalWidth = computed(() => {
+  if (props.width) return props.width
+  return props.singleSession
+    ? 'var(--modal-width-default)'
+    : 'var(--modal-width-large)'
+})
+
+const currentSessionId = computed(
+  () => chatRef.value?.currentSessionId ?? props.sessionId ?? 0
+)
 
 const handleClose = () => emit('update:visible', false)
 
 const handleSwitchSession = (sessionId: number) => {
+  if (sessionId === currentSessionId.value) return
   chatRef.value?.handleSwitchSession(sessionId)
-  showSessionModal.value = false
 }
 
 onMounted(() => {
   testActionSet('modal.openSessions', () => {
-    showSessionModal.value = true
+    sessionListRef.value?.refresh()
   })
   testActionSet('modal.close', () => handleClose())
 })
@@ -62,7 +74,7 @@ onUnmounted(() => {
     :mask-closable="false"
     :open="visible"
     :footer="null"
-    :width="width"
+    :width="modalWidth"
     :body-style="{ padding: '0' }"
     destroy-on-close
     @cancel="handleClose"
@@ -83,32 +95,39 @@ onUnmounted(() => {
           />
           <span class="truncate">{{ title ?? agentTitle }}</span>
         </div>
-        <a-button
-          class="inline-flex items-center shrink-0"
-          @click.stop="showSessionModal = true"
-        >
-          <History class="w-4 h-4 text-gray-500" aria-hidden="true" />
-        </a-button>
       </div>
     </template>
-    <AgentDetailChat
+    <div
       v-if="visible"
-      ref="chatRef"
-      :agent-id="agentId"
-      :agent-title="agentTitle"
-      :agent-avatar="agentAvatar"
-      :session-id="sessionId"
-      :show-header="false"
-      :style="{
-        height: typeof chatHeight === 'number' ? `${chatHeight}px` : chatHeight,
-      }"
-    />
+      class="flex rounded-lg overflow-hidden"
+      style="margin: 0 -20px -20px -20px"
+    >
+      <aside
+        v-if="!singleSession"
+        class="w-72 max-w-72 shrink-0 overflow-hidden border-r border-gray-100 dark:border-gray-700"
+        :style="{ height: chatPanelHeight }"
+      >
+        <AgentSessionList
+          ref="sessionListRef"
+          :agent-id="agentId"
+          :current-session-id="currentSessionId"
+          :active="visible && !singleSession"
+          @switch="handleSwitchSession"
+          @new-session="chatRef?.newSession()"
+        />
+      </aside>
+      <AgentDetailChat
+        ref="chatRef"
+        class="min-w-0 flex-1"
+        :agent-id="agentId"
+        :agent-title="agentTitle"
+        :agent-avatar="agentAvatar"
+        :session-id="sessionId"
+        :show-header="false"
+        :style="{ height: chatPanelHeight }"
+        @session-created="sessionListRef?.refresh()"
+        @session-title-updated="sessionListRef?.refresh()"
+      />
+    </div>
   </a-modal>
-
-  <AgentDetailChatSessionModal
-    v-model:open="showSessionModal"
-    :agent-id="agentId"
-    :current-session-id="chatRef?.currentSessionId ?? 0"
-    @switch="handleSwitchSession"
-  />
 </template>

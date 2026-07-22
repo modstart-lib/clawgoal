@@ -6,15 +6,15 @@
  * - Start / stop individual member bots
  * - Route proactive messages to the right adapter
  * - Monitor overall system health
- * - Publish lifecycle and message events on clawEventBus
+ * - Publish lifecycle and message events on eventBus
  * - Resolve and own session lifecycle for all incoming messages
  *
  * Event-driven flow:
- *   clawEventBus 'message:incoming'  ─► (gateway) calls processMessage()
- *   gateway                         ─► emits 'message:typing'  (adapter sends typing action)
- *   gateway                         ─► emits 'message:outgoing' (adapter sends the reply)
- *   gateway                         ─► emits 'agent:started' / 'agent:stopped'
- *   gateway                         ─► emits 'bot:error'
+ *   eventBus 'claw:message:incoming'  ─► (gateway) calls processMessage()
+ *   gateway                         ─► emits 'claw:message:typing'  (adapter sends typing action)
+ *   gateway                         ─► emits 'claw:message:outgoing' (adapter sends the reply)
+ *   gateway                         ─► emits 'claw:agent:started' / 'claw:agent:stopped'
+ *   gateway                         ─► emits 'claw:bot:error'
  */
 
 import { TelegramAdapter } from '../channel/telegram/index.js'
@@ -28,42 +28,19 @@ import { clawMessage } from '../types/index.js'
 import { agentManager } from '../agent/index.js'
 import { getAgentLogger } from '../utils/logger.js'
 import {
-  clawEventBus,
+  eventBus,
   type IncomingMessageEvent,
   type OutgoingMessageEvent,
   type TypingEvent,
-  type TaskPausedEvent,
-} from './eventBus.js'
-import {
-  MAX_ROUNDS_SENTINEL,
-  ABORT_SENTINEL,
-  ASKS_SENTINEL,
-  popPendingAsksState,
-  resumeFromAsks,
-  processMessage,
-} from './model.js'
+} from '../event/eventBus.js'
 import {
   abortAgentLoop,
   hasPendingRounds,
   isAgentLoopRunning,
 } from './model.js'
 import { getUserLang } from '../../../backend/src/locale/index.js'
-import {
-  runAgentMessage,
-  AgentAgentRunner,
-  agentHasAgentGraph,
-} from './agent.js'
 import { createLogger } from './logger.js'
-import {
-  getSessionWorkflow,
-  setWorkflowIdle,
-  pushWorkflowStack,
-  popWorkflowStack,
-  findPausedWorkflowSession,
-} from './sessionWorkflow.js'
-import { detectIntent } from './intentDetector.js'
-import { clawDb } from '../storage/store/index.js'
-import type { WorkflowPausedContext } from './sessionWorkflow.js'
+import { handleAgentTurn } from './agentTurnService.js'
 
 import {
   detectCancelIntent,
@@ -78,10 +55,10 @@ export class BotGateway {
 
   constructor() {
     // Subscribe to incoming messages emitted by channel adapters
-    clawEventBus.on('message:incoming', (evt) => this._handleIncoming(evt))
+    eventBus.on('claw:message:incoming', (evt) => this._handleIncoming(evt))
     // Route outgoing messages and typing indicators to the correct per-agent adapter
-    clawEventBus.on('message:outgoing', (evt) => this._dispatchOutgoing(evt))
-    clawEventBus.on('message:typing', (evt) => this._dispatchTyping(evt))
+    eventBus.on('claw:message:outgoing', (evt) => this._dispatchOutgoing(evt))
+    eventBus.on('claw:message:typing', (evt) => this._dispatchTyping(evt))
   }
 
   // ─── Incoming message handler ─────────────────────────────────────────────
@@ -103,10 +80,9 @@ export class BotGateway {
    * Source is propagated from the incoming event so each channel listener can filter its own replies.
    */
   private async _handleIncoming(evt: IncomingMessageEvent): Promise<void> {
-    // cron, agent_call sources manage their own processMessage calls;
+    // cron、task_job、agent_call 来源自行调用 AgentTurnService；
     // if they emit message:incoming it is only for DB persistence via agentLog.ts.
-    // task_job is handled below (goes through the full agent loop).
-    if (evt.source === 'cron' || evt.source === 'agent_call') {
+    if (['cron', 'task_job', 'agent_call'].includes(evt.source ?? '')) {
       return
     }
 
@@ -137,7 +113,7 @@ export class BotGateway {
     // if the original agent was not found and we routed to supervisor).
     const effectiveAgentId = agent.id
 
-    // Create agent logger early so intent detection logs go to logs/agent/ as well.
+    // Create agent logger early so intent detection logs go to logs/session/ as well.
     const sessionId = evt.sessionId ?? 0
     const agentLogger = getAgentLogger(
       agent.roleName,
@@ -151,7 +127,7 @@ export class BotGateway {
       const text = evt.content.text ?? ''
 
       // Only detect continue intent when there are actually pending rounds to resume.
-      if (hasPendingRounds(effectiveAgentId, chatId)) {
+      if (hasPendingRounds(effectiveAgentId, chatId, sessionId)) {
         const continueResult = await detectContinueIntent(
           text,
           evt.source === 'web' ? evt.userId : agent.userId,
@@ -159,10 +135,11 @@ export class BotGateway {
           { logger: agentLogger }
         )
         if (continueResult.shouldContinue) {
-          clawEventBus.emit('agent:continueRounds', {
+          eventBus.emit('claw:agent:continueRounds', {
             agentId: effectiveAgentId,
             chatId,
             channelId,
+            sessionId,
           })
           return
         }
@@ -191,7 +168,7 @@ export class BotGateway {
 
     // Signal typing immediately (non-blocking) — skip for background task_job
     if (evt.source !== 'task_job') {
-      clawEventBus.emit('message:typing', {
+      eventBus.emit('claw:message:typing', {
         agentId: effectiveAgentId,
         chatId,
         channelId,
@@ -215,76 +192,47 @@ export class BotGateway {
     // Run the agentic loop asynchronously — fire-and-forget; replies surface via message:outgoing
     ;(async () => {
       try {
-        let response: string
+        const result = await handleAgentTurn({
+          source: evt.source === 'task_job' ? 'task' : 'session',
+          tenantId: agent.tenantId,
+          userId: contextUserId,
+          agentId: effectiveAgentId,
+          sessionId,
+          taskId: evt.taskId,
+          channelId,
+          chatId,
+          content,
+        })
 
-        if (evt.source === 'task_job' && (evt.taskId ?? 0) > 0) {
-          // Task-job: check for pending asks state (resume) or start fresh
-          const taskId = evt.taskId!
-          const pendingAsks = popPendingAsksState(sessionId)
-          if (pendingAsks) {
-            response = await resumeFromAsks(
-              pendingAsks,
-              content.text ?? '',
-              agentContext
-            )
-          } else {
-            response = await processMessage(
-              agent,
-              chatId,
-              content,
-              'default',
-              channelId,
-              taskId,
-              sessionId,
-              agentContext
-            )
-          }
-        } else {
-          // ── Intent-based routing for non-task messages ──────────────────────
-          response = await _routeByIntent(
-            agent,
-            agentContext,
-            content,
-            chatId,
-            channelId,
-            sessionId,
-            source
-          )
-        }
-
-        // MAX_ROUNDS: processMessage already emits 'agent:maxRoundsReached'.
-        // Reply will come later via 'agent:continueRounds'. Do not emit outgoing.
-        if (response === MAX_ROUNDS_SENTINEL) return
-        // ASKS_SENTINEL: workflow paused — suppress outgoing (asks message already emitted by tool).
-        if (response === ASKS_SENTINEL) {
+        if (result.type === 'paused') {
           if (evt.source === 'task_job' && (evt.taskId ?? 0) > 0) {
-            void clawEventBus.emit('task:paused', {
+            eventBus.emit('claw:task:paused', {
               taskId: evt.taskId!,
               agentId: effectiveAgentId,
-              sessionId,
-            } satisfies TaskPausedEvent)
+              sessionId: result.sessionId,
+            })
           }
           return
         }
-        // ABORT: translate sentinel to a user-facing message before persisting / routing.
-        const userLang = await getUserLang(agent.tenantId, contextUserId)
-        const isZh = userLang !== 'en-US'
+
         const replyText =
-          response === ABORT_SENTINEL
-            ? isZh
-              ? '⏹️ 任务已被用户中止'
-              : '⏹️ Task aborted by user'
-            : response
-        clawEventBus.emit('message:outgoing', {
+          result.type === 'aborted'
+            ? result.text
+            : result.type === 'failed'
+              ? result.error
+              : result.text
+        eventBus.emit('claw:message:outgoing', {
           agentId: effectiveAgentId,
           chatId,
           content: clawMessage.text(replyText),
           userId,
+          isError: result.type === 'failed',
           channelId,
           source,
           correlationId,
-          sessionId,
+          sessionId: result.sessionId,
           agentContext,
+          dbContent: result.type === 'completed' ? result.dbContent : undefined,
         })
       } catch (err) {
         const rawErrorMsg = err instanceof Error ? err.message : String(err)
@@ -304,12 +252,12 @@ export class BotGateway {
           { err },
           `processMessage failed for ${agent.title} chat=${chatId}`
         )
-        clawEventBus.emit('bot:error', {
+        eventBus.emit('claw:bot:error', {
           agentId: effectiveAgentId,
           chatId,
           error: errorMsg,
         })
-        clawEventBus.emit('message:outgoing', {
+        eventBus.emit('claw:message:outgoing', {
           agentId: effectiveAgentId,
           chatId,
           content: clawMessage.text(errorMsg),
@@ -356,7 +304,7 @@ export class BotGateway {
     this.adapters.set(agent.id, adapter)
     agentManager.setActive(agent.id, true)
 
-    clawEventBus.emit('agent:started', {
+    eventBus.emit('claw:agent:started', {
       agentId: agent.id,
       agentTitle: agent.title,
     })
@@ -380,7 +328,7 @@ export class BotGateway {
     this.adapters.delete(agentId)
     agentManager.setActive(agentId, false)
 
-    clawEventBus.emit('agent:stopped', {
+    eventBus.emit('claw:agent:stopped', {
       agentId: agentId,
       agentTitle: agentTitle,
     })
@@ -419,7 +367,7 @@ export class BotGateway {
 
   /**
    * Send a proactive message to a specific chat through a member's bot.
-   * For reactive replies triggered by the Model loop use clawEventBus 'message:outgoing' instead.
+   * For reactive replies triggered by the Model loop use eventBus 'claw:message:outgoing' instead.
    */
   async sendMessage(
     agentId: number,
@@ -442,9 +390,10 @@ export class BotGateway {
       agentId: agent.id,
       sessionId: 0,
     }
-    clawEventBus.emit('message:outgoing', {
+    eventBus.emit('claw:message:outgoing', {
       agentId,
       chatId,
+      sessionId: agentContext.sessionId,
       content,
       userId: agent.userId,
       source: 'channel',
@@ -483,253 +432,3 @@ export class BotGateway {
 
 /** Singleton gateway */
 export const botGateway = new BotGateway()
-
-// ─── Intent-based routing ─────────────────────────────────────────────────────
-
-/**
- * Route a non-task_job message based on the current session workflow state and intent detection.
- *
- * Routing table:
- *   chat                      → processMessage (standard LLM chat)
- *   start_workflow            → pushWorkflowStack + AgentAgentRunner._runGraph
- *   continue_workflow         → resumeWorkflow from paused state
- *   terminate_workflow        → clear state + processMessage with context
- *   restore_previous_workflow → pop stack + resumeWorkflow
- */
-async function _routeByIntent(
-  agent: Agent,
-  agentContext: AgentContext,
-  content: ClawMessage,
-  chatId: number,
-  channelId: number | undefined,
-  sessionId: number,
-  source: string
-): Promise<string> {
-  const log = agentContext.logger
-
-  // Agents without a workflow graph always use chat mode
-  if (!agentHasAgentGraph(agent)) {
-    return processMessage(
-      agent,
-      chatId,
-      content,
-      'default',
-      channelId,
-      undefined,
-      sessionId,
-      agentContext
-    )
-  }
-
-  const wfState = getSessionWorkflow(sessionId)
-  const userText = content.text ?? ''
-
-  const action = await detectIntent(agent, agentContext, userText, wfState)
-
-  log.info({ action, wfMode: wfState.mode }, '[gateway] intent detected')
-
-  if (action === 'chat') {
-    return processMessage(
-      agent,
-      chatId,
-      content,
-      'default',
-      channelId,
-      undefined,
-      sessionId,
-      agentContext
-    )
-  }
-
-  const runner = new AgentAgentRunner(agent)
-
-  if (action.type === 'start_workflow') {
-    // Push any current paused state onto the stack and start the new pipeline
-    pushWorkflowStack(sessionId, action.pipelineKey)
-    return runAgentMessage(agent, agentContext, content, {
-      chatId,
-      channelId,
-      sessionId,
-      pipelineKey: action.pipelineKey,
-    })
-  }
-
-  if (action.type === 'continue_workflow') {
-    let pausedCtx = wfState.pausedContext
-    let resumeContext = agentContext
-    if (!pausedCtx) {
-      // Current session has no paused workflow. Search other sessions of this agent.
-      const found = findPausedWorkflowSession(
-        effectiveAgentId,
-        agent.tenantId,
-        contextUserId
-      )
-      if (found) {
-        log.info(
-          { fromSession: sessionId, toSession: found.sessionId },
-          '[gateway] cross-session continue_workflow: found paused workflow in another session'
-        )
-        pausedCtx = found.pausedContext
-        resumeContext = { ...agentContext, sessionId: found.sessionId }
-      }
-    }
-    if (!pausedCtx) {
-      log.warn(
-        '[gateway] continue_workflow but no pausedContext — falling back to chat'
-      )
-      return processMessage(
-        agent,
-        chatId,
-        content,
-        'default',
-        channelId,
-        undefined,
-        sessionId,
-        agentContext
-      )
-    }
-    // Check if post-coder set nextPipeline — start a fresh pipeline instead of resuming.
-    const nextPipeline = pausedCtx.context?.nextPipeline as string | undefined
-    if (nextPipeline) {
-      const nextPipelineDef = agent.config.agents?.[nextPipeline]
-      if (nextPipelineDef) {
-        log.info(
-          { nextPipeline },
-          '[gateway] nextPipeline redirect — starting new pipeline'
-        )
-        const resolvedSessionId = resumeContext.sessionId ?? sessionId
-        setWorkflowIdle(resolvedSessionId)
-        pushWorkflowStack(resolvedSessionId, nextPipeline)
-        const syntheticPausedCtx = {
-          pipelineKey: nextPipeline,
-          executedNodes: [] as string[],
-          messages: [] as unknown[],
-          context: { ...pausedCtx.context, nextPipeline: undefined },
-        }
-        const pipelineResult = await runner.resumeWorkflow(
-          resumeContext,
-          nextPipeline,
-          syntheticPausedCtx as typeof pausedCtx,
-          content,
-          chatId,
-          channelId
-        )
-
-        // Auto-chain: if restorer set autoResumeNextPipeline, start next pipeline immediately
-        const savedData = clawDb.getSessionData(resolvedSessionId)
-        const chainPipeline =
-          savedData?.autoResumeNextPipeline &&
-          typeof savedData?.nextPipeline === 'string'
-            ? (savedData.nextPipeline as string)
-            : undefined
-        if (chainPipeline && agent.config.agents?.[chainPipeline]) {
-          log.info({ chainPipeline }, '[gateway] auto-chaining after rejection')
-          const cleanContext: Record<string, unknown> = {}
-          for (const [k, v] of Object.entries(savedData)) {
-            if (
-              k !== '_workflow' &&
-              k !== 'autoResumeNextPipeline' &&
-              k !== 'nextPipeline'
-            ) {
-              cleanContext[k] = v
-            }
-          }
-          clawDb.updateSessionData(resolvedSessionId, cleanContext)
-          pushWorkflowStack(resolvedSessionId, chainPipeline)
-          const chainedCtx: WorkflowPausedContext = {
-            pipelineKey: chainPipeline,
-            executedNodes: [],
-            messages: [],
-            context: cleanContext,
-            pausedAt: new Date().toISOString(),
-            autoChained: true,
-          }
-          return runner.resumeWorkflow(
-            resumeContext,
-            chainPipeline,
-            chainedCtx,
-            content,
-            chatId,
-            channelId
-          )
-        }
-
-        return pipelineResult
-      }
-      log.warn(
-        { nextPipeline },
-        '[gateway] nextPipeline not found in agent config — ignoring'
-      )
-    }
-    return runner.resumeWorkflow(
-      resumeContext,
-      pausedCtx.pipelineKey,
-      pausedCtx,
-      content,
-      chatId,
-      channelId
-    )
-  }
-
-  if (action.type === 'terminate_workflow') {
-    setWorkflowIdle(sessionId)
-    const terminateLang = await getUserLang(agent.tenantId, agentContext.userId)
-    const isZhTerminate = terminateLang !== 'en-US'
-    const context = wfState.pipelineKey
-      ? `(${isZhTerminate ? '已退出工作流' : 'Exited workflow'}: ${wfState.pipelineKey})\n\n`
-      : ''
-    const adjustedContent = {
-      ...content,
-      text: context + (content.text ?? ''),
-    } as typeof content
-    return processMessage(
-      agent,
-      chatId,
-      adjustedContent,
-      'default',
-      channelId,
-      undefined,
-      sessionId,
-      agentContext
-    )
-  }
-
-  if (action.type === 'restore_previous_workflow') {
-    const restoredCtx = popWorkflowStack(sessionId)
-    if (!restoredCtx) {
-      log.warn(
-        '[gateway] restore_previous_workflow but stack is empty — using chat'
-      )
-      return processMessage(
-        agent,
-        chatId,
-        content,
-        'default',
-        channelId,
-        undefined,
-        sessionId,
-        agentContext
-      )
-    }
-    return runner.resumeWorkflow(
-      agentContext,
-      restoredCtx.pipelineKey,
-      restoredCtx,
-      content,
-      chatId,
-      channelId
-    )
-  }
-
-  // Fallback
-  return processMessage(
-    agent,
-    chatId,
-    content,
-    'default',
-    channelId,
-    undefined,
-    sessionId,
-    agentContext
-  )
-}
