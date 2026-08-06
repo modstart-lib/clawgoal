@@ -20,7 +20,19 @@
       </div>
       <div v-else class="router-loading">
         <div class="router-loading__spinner">
-          <a-spin size="large" />
+          <svg
+            width="36"
+            height="36"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#6366f1"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            class="router-loading__icon"
+          >
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+          </svg>
         </div>
       </div>
     </a-config-provider>
@@ -161,5 +173,19 @@ html.dark .router-loading {
   flex-direction: column;
   align-items: center;
   gap: 16px;
+}
+
+.router-loading__icon {
+  animation: router-loading-spin 1s linear infinite;
+}
+
+@keyframes router-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+html.dark .router-loading__icon {
+  stroke: #818cf8;
 }
 </style>

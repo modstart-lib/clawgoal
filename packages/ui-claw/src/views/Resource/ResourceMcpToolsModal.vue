@@ -10,7 +10,6 @@
     "
     :footer="null"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="emit('update:open', false)"
   >
     <div class="max-h-[65vh] overflow-y-auto">

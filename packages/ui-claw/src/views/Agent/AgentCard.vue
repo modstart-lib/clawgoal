@@ -78,10 +78,16 @@ const DEFAULT_AVATAR = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/
         <span
           v-if="agent.roleName"
           class="text-xs bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 rounded px-1.5 py-0.5 font-medium shrink-0"
-          >{{ agent.roleName }}</span
+          >{{
+            agent.agentType === 'externalTool'
+              ? $t('claw.agent.typeExternalTool')
+              : agent.roleName
+          }}</span
         >
         <span class="text-xs text-gray-500 dark:text-gray-400 truncate">{{
-          agent.config.title
+          agent.agentType === 'externalTool'
+            ? agent.externalConfig?.aiExecutorName
+            : agent.config.title
         }}</span>
       </div>
 

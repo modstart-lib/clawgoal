@@ -25,7 +25,7 @@ permissions:
   globalMemoryUpdate: false
 agents:
   coder:
-    description: 'Resolve config, write code, and pause for review'
+    description: 'Resolve config and call Agent Tool to write code'
     inputFields:
       - name: workdir
         title: 工作路径
@@ -44,7 +44,7 @@ agents:
         defaultValue: '-1'
         defaultFromAgentParam: workspaceHost
       - name: aiExecutor
-        title: AI 执行器
+        title: Agent工具
         dataType: string
         widget: workspaceHostAiExecutor
         defaultFromAgentParam: aiExecutor
@@ -52,14 +52,14 @@ agents:
         title: 模型
         dataType: string
         widget: workspaceHostAiExecutor
-        description: AI 执行器模型名称
+        description: Agent工具模型名称
         defaultValue: default
         defaultFromAgentParam: model
       - name: systemPrompt
         title: 系统提示词
         dataType: string
         widget: modelPromptEditor
-        description: 在 AI 执行器提示词前固定添加的系统提示词（如编码规范、项目约定等）
+        description: 在 Agent工具提示词前固定添加的系统提示词（如编码规范、项目约定等）
         defaultValue: ''
       - name: prompt
         title: 提示词
@@ -69,65 +69,10 @@ agents:
         defaultValue: ''
         agentFill: true
     graph:
-      entryPoint: pre_coder
+      entryPoint: coder
       nodes:
-        - name: pre_coder
-          type: code
-          codeTitle: 解析参数、准备 workspace、创建开发分支
-          codeWorkflow: coder
         - name: coder
           type: code
-          codeTitle: 调用 AI 执行器写代码
+          codeTitle: 调用 Agent工具修改代码
           codeWorkflow: coder
-        - name: post_coder
-          type: code
-          codeTitle: 提交变更、生成审计 diff
-          codeWorkflow: coder
-        - name: review_asks
-          type: asks
-          question: 请审核代码变更，选择合并、取消，或直接输入修改建议。
-          options:
-            - id: approved
-              label: 合并
-            - id: cancelled
-              label: 取消
-        - name: review_router
-          type: code
-          codeTitle: 根据审核结果分流
-          codeWorkflow: coder
-        - name: merger
-          type: code
-          codeTitle: 将开发分支 squash merge 到主分支
-          codeWorkflow: coder
-      edges:
-        - from: pre_coder
-          condition: pre_coder
-          branches:
-            - equals: coder
-              next: coder
-        - from: coder
-          condition: coder
-          branches:
-            - equals: post_coder
-              next: post_coder
-        - from: post_coder
-          condition: post_coder
-          branches:
-            - equals: review_asks
-              next: review_asks
-        - from: review_asks
-          condition: review_asks
-          branches:
-            - equals: approved
-              next: review_router
-            - equals: rejected
-              next: review_router
-            - equals: cancelled
-              next: review_router
-        - from: review_router
-          condition: review_router
-          branches:
-            - equals: merger
-              next: merger
-            - equals: __end__
-              next: __end__
+      edges: []

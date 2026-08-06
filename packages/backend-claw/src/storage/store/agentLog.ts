@@ -1,42 +1,42 @@
-/**
- * Agent message recorder — subscribes to eventBus and persists ALL
- * incoming / outgoing messages.
- *
- * 持久化职责（全事件驱动）：
- *   message:incoming  → 持久化用户消息；若 session 有未回答的 asks 消息，自动解析并回写 answered
- *   tool:start        → 创建独立工具消息（stage=running）+ 写入 claw_agent_tool（含 msg_id）
- *   tool:end          → 通过 claw_agent_tool.msg_id 更新对应消息状态（无内存依赖）
- *   tool:progress     → 追加 logs 到 claw_agent_tool（不更新消息）
- *   message:outgoing  → 持久化 assistant 回复
- *   agent:maxRoundsReached → 通过 claw_agent_tool 查找并标记 running 工具消息为 error
- */
-
 import { z } from 'zod'
+import { modelCall } from '../../../../backend/src/model/model/index.js'
+import { safeJsonParse } from '../../../../backend/src/utils/json.js'
+import { getModelConfigList } from '../../../../backend/src/utils/setting.js'
 import { agentManager } from '../../agent/index.js'
 import type {
   IncomingMessageEvent,
+  MaxRoundsReachedEvent,
   OutgoingMessageEvent,
   ToolEndEvent,
   ToolProgressEvent,
   ToolStartEvent,
-  MaxRoundsReachedEvent,
   WorkflowEndEvent,
   WorkflowExecuteLogReadyEvent,
 } from '../../event/eventBus.js'
 import { eventBus } from '../../event/eventBus.js'
 import { createLogger } from '../../kernel/logger.js'
-import { clawDb } from './index.js'
-import type { AgentMessageContent } from './types.js'
-import { writeSessionLogEvent } from './sessionLogWriter.js'
-import { getModelConfigList } from '../../../../backend/src/utils/setting.js'
-import { safeJsonParse } from '../../../../backend/src/utils/json.js'
-import { modelCall } from '../../../../backend/src/model/model/index.js'
 import { getClawWorkflowStore } from '../workflowStore.js'
+import {
+  buildToolEndContent,
+  buildWorkflowExecuteContent,
+  contentToParts,
+  getWorkflowNameFromMeta,
+  nowMessageTs,
+  parseWorkflowExecuteResult,
+} from './agentMessageContent.js'
+import {
+  insertAgentTurn,
+  updateAgentTurn,
+  upsertAgentMessagePart,
+} from './agentTurnService.js'
+import { clawDb } from './index.js'
+import { writeSessionLogEvent } from './sessionLogWriter.js'
+import type { AgentMessageContent, AgentMessagePart } from './types.js'
 
 const logger = createLogger('agent-log')
 
 function nowTimestamp(): string {
-  return String(Date.now())
+  return nowMessageTs()
 }
 
 function emitAgentMessageUpdated(input: {
@@ -46,151 +46,6 @@ function emitAgentMessageUpdated(input: {
   content: AgentMessageContent
 }): void {
   void eventBus.emit('claw:agentMessage:updated', input)
-}
-
-function parseWorkflowExecuteResult(result?: string): {
-  logId?: number
-  status?: string
-  summary?: string
-  workflowName?: string
-  workflowTitle?: string
-} | null {
-  if (!result) return null
-  const payload = safeJsonParse(
-    result,
-    null,
-    'agentLog.workflowExecuteResult'
-  ) as Record<string, any> | null
-  if (!payload) return null
-  const output =
-    typeof payload.output === 'string'
-      ? safeJsonParse(
-          payload.output,
-          {} as Record<string, any>,
-          'agentLog.workflowExecuteOutput'
-        )
-      : payload
-  const meta =
-    payload.meta && typeof payload.meta === 'object'
-      ? (payload.meta as Record<string, any>)
-      : {}
-  const merged = {
-    ...(output && typeof output === 'object'
-      ? (output as Record<string, any>)
-      : {}),
-    ...meta,
-  }
-  const logId = Number(merged.logId)
-  return {
-    logId: Number.isFinite(logId) && logId > 0 ? logId : undefined,
-    status: typeof merged.status === 'string' ? merged.status : undefined,
-    summary: typeof merged.summary === 'string' ? merged.summary : undefined,
-    workflowName:
-      typeof merged.workflowName === 'string'
-        ? merged.workflowName
-        : typeof merged.workflow_name === 'string'
-          ? merged.workflow_name
-          : undefined,
-    workflowTitle:
-      typeof merged.workflowTitle === 'string'
-        ? merged.workflowTitle
-        : undefined,
-  }
-}
-
-function getWorkflowNameFromMeta(meta?: Record<string, any>): string {
-  const detail = safeJsonParse(
-    String(meta?.detail ?? '{}'),
-    {} as Record<string, any>,
-    'agentLog.workflowExecuteMeta'
-  )
-  return String(detail.workflow_name ?? detail.workflowName ?? 'workflow')
-}
-
-function buildWorkflowExecuteContent(input: {
-  name: string
-  title?: string
-  status?: string
-  logId?: number
-  summary?: string
-  meta?: Record<string, any>
-  source: AgentMessageContent['source']
-}): AgentMessageContent {
-  const status = input.status === 'pause' ? 'paused' : input.status
-  return {
-    role: 'assistant',
-    workflow: {
-      name: input.name,
-      title: input.title || input.name,
-      status:
-        status === 'paused' ||
-        status === 'failed' ||
-        status === 'cancelled' ||
-        status === 'success'
-          ? status
-          : 'running',
-      logId: input.logId || undefined,
-      summary: input.summary || undefined,
-    },
-    meta: input.meta,
-    source: input.source,
-    timestamp: nowTimestamp(),
-  }
-}
-
-/**
- * Build tool-end message content from a ToolEndEvent.
- * Three branches: workflow success, workflow failure, or generic stage update.
- */
-function buildToolEndContent(
-  evt: ToolEndEvent,
-  toolTitle: string,
-  toolName: string,
-  workflowResult: ReturnType<typeof parseWorkflowExecuteResult> | null,
-  parsedMeta: Record<string, any> | undefined,
-  source: AgentMessageContent['source']
-): AgentMessageContent {
-  if (evt.toolName === 'workflow_execute' && evt.success) {
-    return buildWorkflowExecuteContent({
-      name: workflowResult?.workflowName || getWorkflowNameFromMeta(parsedMeta),
-      title:
-        workflowResult?.workflowTitle ||
-        workflowResult?.workflowName ||
-        getWorkflowNameFromMeta(parsedMeta),
-      status: workflowResult?.status || 'success',
-      logId: workflowResult?.logId,
-      meta: parsedMeta,
-      source,
-    })
-  }
-
-  if (evt.toolName === 'workflow_execute') {
-    return buildWorkflowExecuteContent({
-      name: workflowResult?.workflowName || getWorkflowNameFromMeta(parsedMeta),
-      title:
-        workflowResult?.workflowTitle ||
-        workflowResult?.workflowName ||
-        getWorkflowNameFromMeta(parsedMeta),
-      status: 'failed',
-      logId: workflowResult?.logId,
-      summary: workflowResult?.summary || evt.result || undefined,
-      meta: parsedMeta,
-      source,
-    })
-  }
-
-  return {
-    role: 'assistant' as const,
-    stage: {
-      title: toolTitle || toolName,
-      status: evt.success ? 'success' : 'error',
-      success: evt.success ? (evt.result ?? undefined) : undefined,
-      error: evt.success ? undefined : (evt.result ?? undefined),
-    },
-    meta: parsedMeta,
-    source,
-    timestamp: nowTimestamp(),
-  } as AgentMessageContent
 }
 
 function resolveUserId(
@@ -289,7 +144,7 @@ const AsksAnswerSchema = z.object({
  * - 单问题：规则匹配（选项文本相似度 / 序号）
  * - 多问题：LLM 抽取
  */
-async function resolveAsksAnswers(
+export async function resolveAsksAnswers(
   sessionId: number,
   agentId: number,
   userText: string,
@@ -407,7 +262,30 @@ async function resolveAsksAnswers(
   }
 }
 
-// ─── Per-turn context（仅存用户文本，不再缓存工具状态）────────────────────────
+function upsertTurnPart(input: {
+  ctx: TurnContext
+  messageId: number
+  partId: string
+  seq: number
+  content: AgentMessagePart
+}): void {
+  if (!input.ctx.turnId || !input.messageId) return
+  upsertAgentMessagePart({
+    tenantId: input.ctx.tenantId,
+    userId: input.ctx.userId,
+    agentId: input.ctx.agentId,
+    sessionId: input.ctx.sessionId,
+    turnId: input.ctx.turnId,
+    messageId: input.messageId,
+    partId: input.partId,
+    seq: input.seq,
+    type: input.content.type,
+    status: String(input.content.status ?? ''),
+    content: input.content,
+  })
+}
+
+// ─── Per-turn context（仅存当前轮次索引，不再缓存工具状态）────────────────────
 
 interface TurnContext {
   agentId: number
@@ -416,6 +294,11 @@ interface TurnContext {
   sessionId: number
   source: string
   userText: string
+  turnId: number
+  userMessageId: number
+  assistantMessageId: number
+  nextPartSeq: number
+  partSeqById: Map<string, number>
 }
 
 const turnMap = new Map<string, TurnContext>()
@@ -430,6 +313,31 @@ export function initAgentLog(): void {
   // ── Incoming: persist user message + init turn context ────────────────────
   eventBus.on('claw:message:incoming', (evt: IncomingMessageEvent) => {
     try {
+      // ask_response：只更新 ask 答案，不创建 user message / turn
+      if (evt.source === 'ask_response') {
+        const agentId = evt.agentId
+        const agent = agentManager.get(agentId)
+        if (!agent) return
+        const userId = resolveUserId(
+          evt.userId,
+          'incoming',
+          agentId,
+          evt.chatId
+        )
+        if (userId == null) return
+        const sessionId = evt.sessionId ?? 0
+        if (sessionId > 0 && evt.content.text) {
+          void resolveAsksAnswers(
+            sessionId,
+            agentId,
+            evt.content.text,
+            agent.tenantId,
+            userId
+          )
+        }
+        return
+      }
+
       const agentId = evt.agentId
       const agent = agentManager.get(agentId)
       if (!agent) {
@@ -439,17 +347,16 @@ export function initAgentLog(): void {
       const userId = resolveUserId(evt.userId, 'incoming', agentId, evt.chatId)
       if (userId == null) return
 
-      turnMap.set(turnKey(agentId, evt.chatId), {
-        agentId,
+      const turn = insertAgentTurn({
         tenantId: agent.tenantId,
         userId,
+        agentId,
         sessionId: evt.sessionId ?? 0,
         source: evt.source ?? 'channel',
-        userText: evt.content.text ?? '',
       })
-
       const content: AgentMessageContent = {
         role: 'user',
+        turnId: turn.id,
         text: evt.content.text ?? undefined,
         images: evt.content.image?.url ? [evt.content.image.url] : undefined,
         source: evt.source ?? 'channel',
@@ -460,9 +367,53 @@ export function initAgentLog(): void {
         userId,
         agentId,
         sessionId: evt.sessionId ?? 0,
+        turnId: turn.id,
         role: 'user',
         content,
       })
+      const assistantRow = clawDb.insertAgentMessage({
+        tenantId: agent.tenantId,
+        userId,
+        agentId,
+        sessionId: evt.sessionId ?? 0,
+        turnId: turn.id,
+        role: 'assistant',
+        status: 'streaming',
+        content: {
+          role: 'assistant',
+          turnId: turn.id,
+          parts: [],
+          source: evt.source ?? 'channel',
+          timestamp: nowTimestamp(),
+        },
+      })
+      updateAgentTurn(turn.id, {
+        userMessageId: row.id,
+        assistantMessageId: assistantRow.id,
+      })
+      const ctx: TurnContext = {
+        agentId,
+        tenantId: agent.tenantId,
+        userId,
+        sessionId: evt.sessionId ?? 0,
+        source: evt.source ?? 'channel',
+        userText: evt.content.text ?? '',
+        turnId: turn.id,
+        userMessageId: row.id,
+        assistantMessageId: assistantRow.id,
+        nextPartSeq: 1,
+        partSeqById: new Map(),
+      }
+      turnMap.set(turnKey(agentId, evt.chatId), ctx)
+      for (const [idx, part] of contentToParts(content).entries()) {
+        upsertTurnPart({
+          ctx,
+          messageId: row.id,
+          partId: `user-${idx + 1}`,
+          seq: idx + 1,
+          content: part,
+        })
+      }
       // Also write to session JSON Lines file
       writeSessionLogEvent(evt.sessionId ?? 0, {
         type: 'message',
@@ -501,14 +452,40 @@ export function initAgentLog(): void {
   // ── Tool start: create stage message, write claw_agent_tool with msg_id ──
   eventBus.on('claw:tool:start', (evt: ToolStartEvent) => {
     try {
-      if (evt.internal) return
+      if (evt.source === 'workflow') return
       if (evt.toolName === 'asks') return
+      // 外部 agent 的执行进度通过流式文本展示，不持久化 tool 卡片
+      if (evt.toolName === 'externalAgent') return
       const isWorkflowExecute = evt.toolName === 'workflow_execute'
       const key = turnKey(evt.agentId, evt.chatId)
       let ctx = turnMap.get(key)
       if (!ctx) {
         const agent = agentManager.get(evt.agentId)
         if (!agent) return
+        const turn = insertAgentTurn({
+          tenantId: agent.tenantId,
+          userId: agent.userId,
+          agentId: evt.agentId,
+          sessionId: evt.sessionId ?? 0,
+          source: 'channel',
+        })
+        const assistantRow = clawDb.insertAgentMessage({
+          tenantId: agent.tenantId,
+          userId: agent.userId,
+          agentId: evt.agentId,
+          sessionId: evt.sessionId ?? 0,
+          turnId: turn.id,
+          role: 'assistant',
+          status: 'streaming',
+          content: {
+            role: 'assistant',
+            turnId: turn.id,
+            parts: [],
+            source: 'channel',
+            timestamp: nowTimestamp(),
+          },
+        })
+        updateAgentTurn(turn.id, { assistantMessageId: assistantRow.id })
         ctx = {
           agentId: evt.agentId,
           tenantId: agent.tenantId,
@@ -516,6 +493,11 @@ export function initAgentLog(): void {
           sessionId: evt.sessionId ?? 0,
           source: 'channel',
           userText: '',
+          turnId: turn.id,
+          userMessageId: 0,
+          assistantMessageId: assistantRow.id,
+          nextPartSeq: 1,
+          partSeqById: new Map(),
         }
         turnMap.set(key, ctx)
       }
@@ -557,6 +539,7 @@ export function initAgentLog(): void {
             })
           : ({
               role: 'assistant',
+              turnId: ctx.turnId,
               stage: { title, status: 'running' },
               meta,
               source,
@@ -567,10 +550,23 @@ export function initAgentLog(): void {
           userId: ctx.userId,
           agentId: evt.agentId,
           sessionId,
+          turnId: ctx.turnId,
           role: 'assistant',
           content,
         })
         msgId = row.id
+        const part = contentToParts(content)[0]
+        if (part) {
+          const seq = ctx.nextPartSeq++
+          ctx.partSeqById.set(evt.toolCallId, seq)
+          upsertTurnPart({
+            ctx,
+            messageId: ctx.assistantMessageId,
+            partId: evt.toolCallId,
+            seq,
+            content: part,
+          })
+        }
       } catch (err) {
         logger.warn({ err }, 'Failed to insert tool stage message')
       }
@@ -610,8 +606,9 @@ export function initAgentLog(): void {
   // ── Tool end: look up msg_id from claw_agent_tool, update message ─────────
   eventBus.on('claw:tool:end', (evt: ToolEndEvent) => {
     try {
-      if (evt.internal) return
+      if (evt.source === 'workflow') return
       if (evt.toolName === 'asks') return
+      if (evt.toolName === 'externalAgent') return
       const toolRow = clawDb.findAgentToolByCallId(evt.toolCallId)
       if (toolRow && toolRow.msg_id > 0) {
         try {
@@ -637,6 +634,18 @@ export function initAgentLog(): void {
             source
           )
           clawDb.updateAgentMessage(toolRow.msg_id, updatedContent)
+          if (ctx?.turnId && ctx.assistantMessageId) {
+            const part = contentToParts(updatedContent)[0]
+            if (part) {
+              upsertTurnPart({
+                ctx,
+                messageId: ctx.assistantMessageId,
+                partId: evt.toolCallId,
+                seq: ctx.partSeqById.get(evt.toolCallId) ?? ctx.nextPartSeq++,
+                content: part,
+              })
+            }
+          }
           emitAgentMessageUpdated({
             agentId: evt.agentId,
             sessionId: toolRow.session_id ?? ctx?.sessionId ?? 0,
@@ -698,6 +707,18 @@ export function initAgentLog(): void {
           source: (ctx?.source ?? 'web') as AgentMessageContent['source'],
         })
         clawDb.updateAgentMessage(toolRow.msg_id, content)
+        if (ctx?.turnId && ctx.assistantMessageId) {
+          const part = contentToParts(content)[0]
+          if (part) {
+            upsertTurnPart({
+              ctx,
+              messageId: ctx.assistantMessageId,
+              partId: evt.toolCallId,
+              seq: ctx.partSeqById.get(evt.toolCallId) ?? ctx.nextPartSeq++,
+              content: part,
+            })
+          }
+        }
         emitAgentMessageUpdated({
           agentId: evt.agentId,
           sessionId: evt.sessionId,
@@ -721,20 +742,18 @@ export function initAgentLog(): void {
   // ── Tool progress: append logs to claw_agent_tool only ────────────────────
   eventBus.on('claw:tool:progress', (evt: ToolProgressEvent) => {
     try {
-      if ((evt as any).internal) return
+      if (evt.meta?.source === 'workflow') return
+      if (evt.toolName === 'externalAgent') return
       if (evt.stepContent) {
         try {
-          const logLine =
-            evt.stepTitle === 'ACP JSON-RPC'
-              ? `[jsonrpc] ${evt.stepContent}`
-              : `[${evt.stepStatus}] ${evt.stepTitle}${evt.stepContent ? ': ' + evt.stepContent.slice(0, 500) : ''}`
+          const logLine = `[${evt.stepStatus}] ${evt.stepTitle}${evt.stepContent ? ': ' + evt.stepContent.slice(0, 500) : ''}`
           clawDb.appendAgentToolLog(evt.toolCallId, logLine)
         } catch {
           // non-blocking
         }
       }
 
-      // Also write to session JSON Lines file
+      // 写入 session JSONL 文件
       writeSessionLogEvent(evt.sessionId, {
         type: 'tool_progress',
         ts: new Date().toISOString(),
@@ -768,6 +787,7 @@ export function initAgentLog(): void {
       const content = attachAuditReview(
         evt.dbContent ?? {
           role: 'assistant',
+          turnId: ctx?.turnId,
           text: evt.content.text ?? undefined,
           source: evt.source ?? 'channel',
           timestamp: nowTimestamp(),
@@ -794,9 +814,33 @@ export function initAgentLog(): void {
         userId,
         agentId,
         sessionId: evt.sessionId ?? 0,
+        turnId: ctx?.turnId,
         role: 'assistant',
         content,
       })
+      if (ctx?.turnId && ctx.assistantMessageId) {
+        const parts = contentToParts(content)
+        for (const [idx, part] of parts.entries()) {
+          upsertTurnPart({
+            ctx,
+            messageId: ctx.assistantMessageId,
+            partId: `assistant-${msgRow.id}-${idx + 1}`,
+            seq: ctx.nextPartSeq++,
+            content: part,
+          })
+        }
+        clawDb.updateAgentMessage(ctx.assistantMessageId, {
+          role: 'assistant',
+          turnId: ctx.turnId,
+          parts: [],
+          source: ctx.source as AgentMessageContent['source'],
+          timestamp: nowTimestamp(),
+        })
+        updateAgentTurn(ctx.turnId, {
+          status: evt.isError ? 'error' : 'success',
+          assistantMessageId: ctx.assistantMessageId,
+        })
+      }
 
       if ((evt.sessionId ?? 0) > 0) {
         // Check if session has no title before increment (fallback candidate)

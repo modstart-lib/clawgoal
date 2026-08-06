@@ -192,25 +192,41 @@ export interface QuickMatchResult<T = string> {
 }
 
 /**
- * Common intent matching regex patterns
+ * Common exact intent commands.
  */
-export const COMMON_INTENT_PATTERNS = {
-  /** Confirm-type keywords (exact match) */
-  confirm: /^(确认|好的|可以|继续|没问题|行|ok|yes|对|是的)$/i,
-  /** Cancel-type keywords (exact match) */
-  cancel: /^(取消|算了|不要了|退出|停止|cancel|quit|exit)$/i,
-  /** Skip-type keywords (prefix match) */
-  skip: /^(跳过|略过|不需要|直接|pass|skip)/,
-  /** Back/return-type keywords (prefix match) */
-  back: /^(返回|回到|回退|上一步|back|previous)/,
-  /** Re-generate-type keywords (substring match) */
-  rerun: /(重新生成|再生成一次|重写|重来|rerun|rewrite)/,
-  /** Modify-type keywords (substring match) */
-  modify: /(修改|改成|改为|换成|调整|change|modify|update)/,
-  /** Jump-type keywords (capture group) */
-  jump: /(?:跳转?到|直接(?:到|去)?|进入)\s*([^\s]+)/,
-  /** Confirm word at sentence start */
-  confirmStart: /^(好|行|对|确认|可以|没问题)/,
+export const COMMON_INTENT_COMMANDS = {
+  confirm: new Set([
+    '确认',
+    '好的',
+    '可以',
+    '继续',
+    '没问题',
+    '行',
+    'ok',
+    'yes',
+    '对',
+    '是的',
+  ]),
+  cancel: new Set([
+    '取消',
+    '算了',
+    '不要了',
+    '退出',
+    '停止',
+    'cancel',
+    'quit',
+    'exit',
+  ]),
+  skip: new Set(['跳过', '略过', '不需要', 'pass', 'skip']),
+  back: new Set(['返回', '回到', '回退', '上一步', 'back', 'previous']),
+  rerun: new Set([
+    '重新生成',
+    '再生成一次',
+    '重写',
+    '重来',
+    'rerun',
+    'rewrite',
+  ]),
 }
 
 /**
@@ -265,7 +281,7 @@ export function createCommonQuickMatchRules<T extends string>(
         return specificResult
       }
     }
-    if (COMMON_INTENT_PATTERNS.confirm.test(text)) {
+    if (COMMON_INTENT_COMMANDS.confirm.has(text)) {
       return {
         action: IntentActionEnum.Confirm,
         reason: '用户明确表示确认',
@@ -273,7 +289,7 @@ export function createCommonQuickMatchRules<T extends string>(
       }
     }
 
-    if (COMMON_INTENT_PATTERNS.cancel.test(text)) {
+    if (COMMON_INTENT_COMMANDS.cancel.has(text)) {
       return {
         action: IntentActionEnum.Cancel,
         reason: '用户明确表示取消',
@@ -281,7 +297,7 @@ export function createCommonQuickMatchRules<T extends string>(
       }
     }
 
-    if (COMMON_INTENT_PATTERNS.skip.test(text)) {
+    if (COMMON_INTENT_COMMANDS.skip.has(text)) {
       return {
         action: IntentActionEnum.Skip,
         reason: '用户明确表示跳过',
@@ -289,7 +305,7 @@ export function createCommonQuickMatchRules<T extends string>(
       }
     }
 
-    if (COMMON_INTENT_PATTERNS.back.test(text)) {
+    if (COMMON_INTENT_COMMANDS.back.has(text)) {
       return {
         action: IntentActionEnum.Back,
         reason: '用户明确表示回退',
@@ -297,7 +313,7 @@ export function createCommonQuickMatchRules<T extends string>(
       }
     }
 
-    if (COMMON_INTENT_PATTERNS.rerun.test(text)) {
+    if (COMMON_INTENT_COMMANDS.rerun.has(text)) {
       return {
         action: IntentActionEnum.Rerun,
         reason: '用户请求重新生成',
@@ -306,16 +322,13 @@ export function createCommonQuickMatchRules<T extends string>(
     }
 
     if (Object.keys(nodeNameMap).length > 0) {
-      const jumpMatch = text.match(COMMON_INTENT_PATTERNS.jump)
-      if (jumpMatch) {
-        for (const [nodeName, nodeId] of Object.entries(nodeNameMap)) {
-          if (text.includes(nodeName.toLowerCase())) {
-            return {
-              action: IntentActionEnum.Jump,
-              target: nodeId,
-              reason: `用户明确表示跳转到${nodeName}`,
-              confidence: 0.9,
-            }
+      for (const [nodeName, nodeId] of Object.entries(nodeNameMap)) {
+        if (text === nodeName.toLowerCase()) {
+          return {
+            action: IntentActionEnum.Jump,
+            target: nodeId,
+            reason: `用户明确表示跳转到${nodeName}`,
+            confidence: 0.9,
           }
         }
       }

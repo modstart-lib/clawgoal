@@ -201,6 +201,15 @@ function parseJsonRpcPackets(items: ToolLogItem[]): PendingRpc[] {
 
 function parseToolProcess(items: ToolLogItem[]): ToolProcessItem[] {
   const rpcs = parseJsonRpcPackets(items)
+
+  // 优先尝试从 ACP session/update 通知中提取 process（更完整）
+  const acpItems = parseAcpSessionUpdates(items)
+  if (acpItems.length > 0) {
+    // 将 id-based RPC 作为补充（若 ACP 未覆盖）
+    const result = [...acpItems]
+    return result
+  }
+
   const result: ToolProcessItem[] = []
   const commandMap = new Map<string, ToolProcessItem>()
   let actionIndex = 0
@@ -267,6 +276,120 @@ function parseToolProcess(items: ToolLogItem[]): ToolProcessItem[] {
   }
 
   return result
+}
+
+/**
+ * 从 ACP session/update 通知（tool_call / tool_call_update）中提取 process items。
+ * 按 toolCallId 分组，合并 pending→in_progress→completed 状态变化。
+ */
+function parseAcpSessionUpdates(items: ToolLogItem[]): ToolProcessItem[] {
+  const ordered: string[] = []
+  const byId = new Map<
+    string,
+    {
+      id: string
+      kind: string
+      title: string
+      status: ToolProcessItem['status']
+      locations: string[]
+      rawInput: Record<string, unknown>
+      content: unknown[]
+    }
+  >()
+
+  for (const item of items) {
+    if (item.type !== 'jsonrpc') continue
+    const packet = safeJsonParse(
+      item.content,
+      null,
+      'agentTool.acpProcess'
+    ) as {
+      direction?: string
+      message?: Record<string, any>
+    } | null
+    const msg = packet?.message
+    if (!msg || msg['method'] !== 'session/update') continue
+    const params = msg['params'] as Record<string, any> | undefined
+    const update = params?.['update'] as Record<string, any> | undefined
+    if (!update) continue
+
+    const sessionUpdate = String(update['sessionUpdate'] ?? '')
+    if (sessionUpdate !== 'tool_call' && sessionUpdate !== 'tool_call_update')
+      continue
+
+    const toolCallId = String(update['toolCallId'] ?? '')
+    if (!toolCallId) continue
+
+    const kind = String(update['kind'] ?? 'other')
+    const title = String(update['title'] ?? kind)
+    const statusRaw = String(update['status'] ?? '')
+    const locations: string[] = Array.isArray(update['locations'])
+      ? (update['locations'] as Array<{ path?: string }>)
+          .map((l) => l.path ?? '')
+          .filter(Boolean)
+      : []
+    const rawInput =
+      update['rawInput'] && typeof update['rawInput'] === 'object'
+        ? (update['rawInput'] as Record<string, unknown>)
+        : {}
+    const contentArr = Array.isArray(update['content']) ? update['content'] : []
+
+    if (!byId.has(toolCallId)) {
+      ordered.push(toolCallId)
+      byId.set(toolCallId, {
+        id: toolCallId,
+        kind,
+        title,
+        status: 'running',
+        locations,
+        rawInput,
+        content: [],
+      })
+    }
+
+    const entry = byId.get(toolCallId)!
+    // 用最新 title（通常 update 时会有更具体的 title）
+    if (title && title !== kind) entry.title = title
+    if (locations.length > 0) entry.locations = locations
+    if (contentArr.length > 0) entry.content.push(...contentArr)
+
+    if (statusRaw === 'completed') entry.status = 'success'
+    else if (statusRaw === 'failed') entry.status = 'error'
+    else if (statusRaw === 'in_progress' && entry.status === 'running') {
+      entry.status = 'running'
+    }
+  }
+
+  if (ordered.length === 0) return []
+
+  return ordered.map((id) => {
+    const e = byId.get(id)!
+    const type = classifyAcpKind(e.kind)
+    const paramsDetail: Record<string, unknown> = { ...e.rawInput }
+    if (e.locations.length > 0) paramsDetail.path = e.locations[0]
+    const resultDetail =
+      e.content.length > 0
+        ? { content: e.content.map((c: any) => c?.content?.text ?? c).join('') }
+        : {}
+    return {
+      id,
+      type,
+      title: e.title || buildProcessTitle(type, e.kind),
+      status: e.status,
+      paramsPreview: e.locations[0] ?? previewValue(e.rawInput),
+      resultPreview: previewValue(resultDetail),
+      paramsDetail,
+      resultDetail,
+      rpcIds: [],
+    }
+  })
+}
+
+function classifyAcpKind(kind: string): ToolProcessItem['type'] {
+  if (kind === 'execute') return 'command'
+  if (kind === 'read') return 'fileRead'
+  if (kind === 'edit' || kind === 'write') return 'fileWrite'
+  return 'other'
 }
 
 /**

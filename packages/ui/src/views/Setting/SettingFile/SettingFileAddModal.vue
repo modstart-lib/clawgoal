@@ -21,7 +21,6 @@ const emit = defineEmits<{
     :open="open"
     :title="$t('settingFile.newFile')"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :confirm-loading="saving"
     :ok-text="$t('settingFile.add')"
     :cancel-text="$t('common.cancel')"

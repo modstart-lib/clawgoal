@@ -290,7 +290,6 @@ async function handleManualComplete() {
       :keyboard="false"
       :open="open"
       width="var(--modal-width-large)"
-      :body-style="{ minHeight: 'var(--modal-height-large)' }"
       :footer="null"
       wrap-class-name="task-detail-modal-wrap"
       @cancel="emit('update:open', false)"
@@ -403,35 +402,6 @@ async function handleManualComplete() {
               class="text-xs text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-800/50 rounded px-3 py-2 font-mono"
             >
               {{ task.processing }}
-            </div>
-
-            <!-- 关联目标和关键结果 -->
-            <div
-              v-if="task.objectiveId || task.keyResultId"
-              class="flex flex-wrap gap-2"
-            >
-              <span
-                v-if="task.objectiveId"
-                class="inline-flex items-center px-2 py-0.5 rounded text-xs bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50"
-              >
-                {{ t('claw.task.labelObjective')
-                }}{{
-                  task.objectiveTitle
-                    ? ': ' + task.objectiveTitle
-                    : ' #' + task.objectiveId
-                }}
-              </span>
-              <span
-                v-if="task.keyResultId"
-                class="inline-flex items-center px-2 py-0.5 rounded text-xs bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 border border-purple-100 dark:border-purple-800/50"
-              >
-                {{ t('claw.task.labelKeyResult')
-                }}{{
-                  task.keyResultTitle
-                    ? ': ' + task.keyResultTitle
-                    : ' #' + task.keyResultId
-                }}
-              </span>
             </div>
 
             <!-- 描述 -->

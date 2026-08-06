@@ -31,7 +31,7 @@ import { generateId } from '../../utils/utils'
 
 import { createClaudeLangChainModel } from './claude'
 import { createGeminiLangChainModel } from './custom'
-import { createOpenAILangChainModel } from './openai'
+import { nativeOpenAIChatCompletion, nativeOpenAIChatStream } from './openai'
 import {
   formatToolResultForModel,
   type ToolResult,
@@ -247,8 +247,8 @@ function generateSchemaExample(schema: z.ZodType): string {
 }
 
 /**
- * Create the appropriate LangChain chat model based on ModelConfig.type.
- * Use in modelCall / modelStream instead of creating models directly.
+ * Create the appropriate LangChain chat model for non-OpenAI providers.
+ * OpenAI-compatible chat completions use the native driver in modelCall.
  */
 export function createLangChainModel(
   config: ModelConfig,
@@ -262,8 +262,7 @@ export function createLangChainModel(
   if (config.type === 'gemini') {
     return createGeminiLangChainModel(config, streaming, temperature, maxTokens)
   }
-  // openai | custom (openai-compatible) — default
-  return createOpenAILangChainModel(config, streaming, temperature, maxTokens)
+  throw new Error(`Model provider ${config.type} does not use LangChain`)
 }
 
 /**
@@ -382,13 +381,6 @@ ${schemaExample}`
     // Use per-model temperature/maxTokens if defined in model config, else fall back to call options
     const effectiveTemperature = modelConfig.temperature ?? temperature
     const effectiveMaxTokens = callMaxTokens ?? modelConfig.maxTokens
-    const model = modelCreate(
-      false,
-      effectiveTemperature,
-      modelConfig,
-      effectiveMaxTokens
-    )
-    const modelWithTools = openAiTools ? model.bindTools(openAiTools) : model
 
     if (attempt > 0) {
       logInstance.debug(
@@ -417,11 +409,39 @@ ${schemaExample}`
     try {
       if (onModelCallStart) await onModelCallStart(modelConfig.model)
 
-      const response = await modelWithTools.invoke(input as any)
+      const nativeOpenAI =
+        modelConfig.type === 'openai' || modelConfig.type === 'custom'
+      const nativeResult = nativeOpenAI
+        ? await nativeOpenAIChatCompletion({
+            config: modelConfig,
+            messages:
+              finalMessages.length > 0
+                ? finalMessages
+                : [new HumanMessage(String(prompt || ''))],
+            tools: openAiTools || undefined,
+            temperature: effectiveTemperature,
+            maxTokens: effectiveMaxTokens,
+          })
+        : null
+      const response = nativeResult
+        ? nativeResult.message
+        : await (() => {
+            const model = modelCreate(
+              false,
+              effectiveTemperature,
+              modelConfig,
+              effectiveMaxTokens
+            )
+            const modelWithTools = openAiTools
+              ? model.bindTools(openAiTools)
+              : model
+            return modelWithTools.invoke(input as any)
+          })()
 
       const duration = Date.now() - startTime
       const _usage = (response.usage_metadata ||
         response.response_metadata?.usage ||
+        nativeResult?.usage ||
         null) as {
         input_tokens?: number
         prompt_tokens?: number
@@ -448,7 +468,7 @@ ${schemaExample}`
         await onModelCallEnd(modelConfig.model, 'success', duration, {
           promptTokens,
           completionTokens,
-          requestBody: {
+          requestBody: nativeResult?.requestBody ?? {
             model: modelConfig.model,
             messages: finalMessages.map((m) => ({
               role: m._getType(),
@@ -460,6 +480,8 @@ ${schemaExample}`
           responseBody: {
             content: response.content,
             tool_calls: _rawToolCalls || undefined,
+            reasoning_content:
+              response.additional_kwargs?.reasoning_content || undefined,
             usage: _usage || undefined,
           },
         })
@@ -483,7 +505,7 @@ ${schemaExample}`
           status: 'success',
           biz,
           bizId,
-          requestBody: {
+          requestBody: nativeResult?.requestBody ?? {
             model: modelConfig.model,
             messages: finalMessages.map((m) => ({
               role: m._getType(),
@@ -495,6 +517,8 @@ ${schemaExample}`
           responseBody: {
             content: response.content,
             tool_calls: _rawToolCalls || undefined,
+            reasoning_content:
+              response.additional_kwargs?.reasoning_content || undefined,
             usage: _usage || undefined,
           },
         })
@@ -698,12 +722,6 @@ export async function modelStream(
     const modelConfig = modelConfigList[configIndex]!
     const effectiveTemperature = modelConfig.temperature ?? temperature
     const effectiveMaxTokens = modelConfig.maxTokens
-    const model = modelCreate(
-      true,
-      effectiveTemperature,
-      modelConfig,
-      effectiveMaxTokens
-    )
 
     if (attempt > 0) {
       logInstance.debug(
@@ -730,7 +748,24 @@ export async function modelStream(
     try {
       const startTime = Date.now()
 
-      const stream = await model.stream(input as any)
+      const nativeOpenAI =
+        modelConfig.type === 'openai' || modelConfig.type === 'custom'
+      const stream = nativeOpenAI
+        ? await nativeOpenAIChatStream({
+            config: modelConfig,
+            messages:
+              finalMessages.length > 0
+                ? finalMessages
+                : [new HumanMessage(String(prompt || ''))],
+            temperature: effectiveTemperature,
+            maxTokens: effectiveMaxTokens,
+          })
+        : await modelCreate(
+            true,
+            effectiveTemperature,
+            modelConfig,
+            effectiveMaxTokens
+          ).stream(input as any)
 
       const duration = Date.now() - startTime
 

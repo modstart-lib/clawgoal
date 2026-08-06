@@ -5,6 +5,7 @@
 
 import { createLogger } from '../kernel/logger.js'
 import { mcpManager } from '../mcp/manager.js'
+import { safeJsonParse } from '../../../backend/src/utils/json.js'
 import type {
   Permissions,
   ToolContext,
@@ -12,6 +13,7 @@ import type {
   ToolResult,
 } from '../types/index.js'
 import { clawDb } from '../storage/store/index.js'
+import { getClawWorkflowStore } from '../storage/workflowStore.js'
 
 import { asksDefinition, asksTool } from './asks.js'
 import { contextSetDefinition, contextSet } from './context.js'
@@ -70,24 +72,6 @@ import {
   cronRunDefinition,
   cronRun,
 } from './cron.js'
-import {
-  objectiveListDefinition,
-  objectiveList,
-  objectiveGetDefinition,
-  objectiveGet,
-  objectiveBatchAddDefinition,
-  objectiveBatchAdd,
-  objectiveBatchEditDefinition,
-  objectiveBatchEdit,
-  objectiveBatchDeleteDefinition,
-  objectiveBatchDelete,
-  objectiveKeyResultBatchAddDefinition,
-  objectiveKeyResultBatchAdd,
-  objectiveKeyResultBatchEditDefinition,
-  objectiveKeyResultBatchEdit,
-  objectiveKeyResultBatchDeleteDefinition,
-  objectiveKeyResultBatchDelete,
-} from './objective.js'
 import {
   taskListDefinition,
   taskList,
@@ -245,6 +229,136 @@ interface RegisteredTool {
   handler: ToolHandler
 }
 
+type ToolLogLevel = 'info' | 'error'
+
+function stringifyToolLogValue(value: unknown): string {
+  if (value === undefined) return ''
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function formatToolDetailMessage(message: unknown, data?: unknown): string {
+  const base = stringifyToolLogValue(message)
+  const extra = stringifyToolLogValue(data)
+  return [base, extra].filter(Boolean).join(' ')
+}
+
+function appendWorkflowNodeDetailLog(input: {
+  logId: number
+  nodeId: string
+  line: string
+}): void {
+  const store = getClawWorkflowStore()
+  const row = store.workflowLog.get(input.logId)
+  if (!row) return
+  const data = safeJsonParse(row.data, {}, 'toolDetail.workflowLogData') as
+    | { nodes?: any[]; edges?: any[] }
+    | undefined
+  const node = data?.nodes?.find((item: any) => item.id === input.nodeId)
+  if (!node) return
+  node.properties = node.properties ?? {}
+  node.properties.runData = node.properties.runData ?? {}
+  const logs = Array.isArray(node.properties.runData.logs)
+    ? node.properties.runData.logs
+    : []
+  node.properties.runData.logs = [...logs, input.line].slice(-200)
+  store.workflowLog.updateStatus(
+    input.logId,
+    row.status,
+    row.status_msg,
+    JSON.stringify(data),
+    { startTime: row.start_time, endTime: row.end_time }
+  )
+}
+
+function appendToolDetailLog(
+  context: ToolContext,
+  toolName: string,
+  level: ToolLogLevel,
+  message: unknown,
+  data?: unknown
+): void {
+  const jsonLine =
+    toolName === 'workspace_host_execute'
+      ? JSON.stringify(buildWorkspaceHostToolLogLine(level, message, data))
+      : ''
+  const content = formatToolDetailMessage(message, data)
+  if (!content && !jsonLine) return
+  const clipped =
+    content.length > 2000 ? `${content.slice(0, 2000)}...` : content
+  const status = level === 'error' ? 'error' : 'success'
+  const line = jsonLine || `[${status}] ${toolName}: ${clipped}`
+  try {
+    const workflowLogId = Number(context.meta?.workflowLogId ?? 0)
+    if (context.meta?.source === 'workflow' && workflowLogId > 0) {
+      const store = getClawWorkflowStore()
+      store.workflowLog.appendLog(
+        workflowLogId,
+        jsonLine
+          ? `${jsonLine}\n`
+          : `[${new Date().toLocaleString('zh-CN', { hour12: false })}] [${level.toUpperCase()}] ${toolName}: ${clipped}\n`
+      )
+      const workflowNodeId = String(context.meta?.workflowNodeId ?? '')
+      if (workflowNodeId) {
+        appendWorkflowNodeDetailLog({
+          logId: workflowLogId,
+          nodeId: workflowNodeId,
+          line,
+        })
+      }
+      return
+    }
+
+    if (context.toolCallId) {
+      clawDb.appendAgentToolLog(context.toolCallId, line)
+    }
+  } catch (err) {
+    context.agentContext.logger.warn(
+      { err, toolName },
+      'Failed to append tool detail log'
+    )
+  }
+}
+
+function buildWorkspaceHostToolLogLine(
+  level: ToolLogLevel,
+  message: unknown,
+  data?: unknown
+): Record<string, unknown> {
+  const ts = new Date().toISOString()
+  if (
+    message &&
+    typeof message === 'object' &&
+    !Array.isArray(message) &&
+    data === undefined
+  ) {
+    return {
+      ts,
+      level,
+      ...(message as Record<string, unknown>),
+    }
+  }
+  return {
+    ts,
+    level,
+    message,
+    ...(data !== undefined ? { data } : {}),
+  }
+}
+
+function createToolDetailLogger(context: ToolContext, toolName: string) {
+  return {
+    info: (message: unknown, data?: unknown) =>
+      appendToolDetailLog(context, toolName, 'info', message, data),
+    error: (message: unknown, data?: unknown) =>
+      appendToolDetailLog(context, toolName, 'error', message, data),
+  }
+}
+
 /** Central tool registry */
 export class ToolRegistry {
   private tools = new Map<string, RegisteredTool>()
@@ -293,33 +407,6 @@ export class ToolRegistry {
       [cronBatchDeleteDefinition, cronBatchDelete as unknown as ToolHandler],
       [cronTaskUpdateDefinition, cronTaskUpdate as unknown as ToolHandler],
       [cronRunDefinition, cronRun as unknown as ToolHandler],
-      // Objective
-      [objectiveListDefinition, objectiveList as unknown as ToolHandler],
-      [objectiveGetDefinition, objectiveGet as unknown as ToolHandler],
-      [
-        objectiveBatchAddDefinition,
-        objectiveBatchAdd as unknown as ToolHandler,
-      ],
-      [
-        objectiveBatchEditDefinition,
-        objectiveBatchEdit as unknown as ToolHandler,
-      ],
-      [
-        objectiveBatchDeleteDefinition,
-        objectiveBatchDelete as unknown as ToolHandler,
-      ],
-      [
-        objectiveKeyResultBatchAddDefinition,
-        objectiveKeyResultBatchAdd as unknown as ToolHandler,
-      ],
-      [
-        objectiveKeyResultBatchEditDefinition,
-        objectiveKeyResultBatchEdit as unknown as ToolHandler,
-      ],
-      [
-        objectiveKeyResultBatchDeleteDefinition,
-        objectiveKeyResultBatchDelete as unknown as ToolHandler,
-      ],
       // Task
       [taskListDefinition, taskList as unknown as ToolHandler],
       [taskBatchAddDefinition, taskBatchAdd as unknown as ToolHandler],
@@ -484,6 +571,8 @@ export class ToolRegistry {
     if (context.abortSignal?.aborted) {
       return { success: false, output: '', error: 'Tool execution aborted.' }
     }
+    const detailLogger =
+      context.logger ?? createToolDetailLogger(context, toolName)
 
     // Route MCP tool calls (name format: mcp_{serverName}_{toolName})
     if (toolName.startsWith('mcp_')) {
@@ -497,6 +586,7 @@ export class ToolRegistry {
           context.agentContext.logger.warn(
             `MCP tool access denied: ${toolName}`
           )
+          detailLogger.error('访问被拒绝')
           return {
             success: false,
             output: '',
@@ -505,6 +595,7 @@ export class ToolRegistry {
         }
         const startedAt = new Date().toISOString()
         try {
+          detailLogger.info('开始执行')
           const output = await mcpManager.callTool(
             mcpServerName,
             mcpToolName,
@@ -527,6 +618,7 @@ export class ToolRegistry {
             }
           }
           const result: ToolResult = { success: true, output }
+          detailLogger.info('执行成功')
           this._logToolCall(
             context,
             toolName,
@@ -540,6 +632,7 @@ export class ToolRegistry {
           const finishedAt = new Date().toISOString()
           const msg = err instanceof Error ? err.message : String(err)
           const result: ToolResult = { success: false, output: '', error: msg }
+          detailLogger.error('执行异常', msg)
           this._logToolCall(
             context,
             toolName,
@@ -558,6 +651,7 @@ export class ToolRegistry {
 
     if (!this.isAllowed(toolName, allowedTools)) {
       context.agentContext.logger.warn(`Tool access denied: ${toolName}`)
+      detailLogger.error('访问被拒绝')
       return {
         success: false,
         output: '',
@@ -576,8 +670,13 @@ export class ToolRegistry {
 
     const startedAt = new Date().toISOString()
     context.agentContext.logger.debug({ toolName, args }, 'Executing tool')
+    const toolContext: ToolContext = {
+      ...context,
+      logger: detailLogger,
+    }
     try {
-      const result = await tool.handler(args, context)
+      toolContext.logger?.info('开始执行')
+      const result = await tool.handler(args, toolContext)
       const finishedAt = new Date().toISOString()
       this._logToolCall(context, toolName, args, result, startedAt, finishedAt)
       if (context.abortSignal?.aborted) {
@@ -585,10 +684,12 @@ export class ToolRegistry {
       }
       if (result.success) {
         context.agentContext.logger.debug(`Tool success: ${toolName}`)
+        toolContext.logger?.info('执行成功')
       } else {
         context.agentContext.logger.warn(
           `Tool failed: ${toolName} — ${result.error}`
         )
+        toolContext.logger?.error('执行失败', result.error)
       }
       return result
     } catch (err) {
@@ -596,6 +697,7 @@ export class ToolRegistry {
       const msg = err instanceof Error ? err.message : String(err)
       const result: ToolResult = { success: false, output: '', error: msg }
       this._logToolCall(context, toolName, args, result, startedAt, finishedAt)
+      toolContext.logger?.error('执行异常', msg)
       context.agentContext.logger.error(`Tool exception: ${toolName} — ${msg}`)
       return result
     }
@@ -633,8 +735,13 @@ export class ToolRegistry {
       { toolName, args },
       'Executing internal workflow tool'
     )
+    const toolContext: ToolContext = {
+      ...context,
+      logger: context.logger ?? createToolDetailLogger(context, toolName),
+    }
     try {
-      const result = await tool.handler(args, context)
+      toolContext.logger?.info('开始执行')
+      const result = await tool.handler(args, toolContext)
       const finishedAt = new Date().toISOString()
       this._logToolCall(context, toolName, args, result, startedAt, finishedAt)
       if (context.abortSignal?.aborted) {
@@ -642,10 +749,12 @@ export class ToolRegistry {
       }
       if (result.success) {
         context.agentContext.logger.debug(`Internal tool success: ${toolName}`)
+        toolContext.logger?.info('执行成功')
       } else {
         context.agentContext.logger.warn(
           `Internal tool failed: ${toolName} — ${result.error}`
         )
+        toolContext.logger?.error('执行失败', result.error)
       }
       return result
     } catch (err) {
@@ -653,6 +762,7 @@ export class ToolRegistry {
       const msg = err instanceof Error ? err.message : String(err)
       const result: ToolResult = { success: false, output: '', error: msg }
       this._logToolCall(context, toolName, args, result, startedAt, finishedAt)
+      toolContext.logger?.error('执行异常', msg)
       context.agentContext.logger.error(
         `Internal tool exception: ${toolName} — ${msg}`
       )
@@ -671,6 +781,7 @@ export class ToolRegistry {
   ): void {
     try {
       const ac = context.agentContext
+      const source = String(context.meta?.source ?? '')
       const argsSnippet = JSON.stringify(args).slice(0, 1000)
       const resultSnippet = (result.output ?? result.error ?? '').slice(0, 500)
       clawDb.insertToolCallLog({
@@ -684,8 +795,8 @@ export class ToolRegistry {
         args: argsSnippet,
         result: resultSnippet,
         success: result.success,
-        internal: !!context.meta?.source,
-        meta: context.meta ?? {},
+        source,
+        meta: { ...(context.meta ?? {}), ...(source ? { source } : {}) },
         startedAt,
         finishedAt,
         durationMs: Date.parse(finishedAt) - Date.parse(startedAt),

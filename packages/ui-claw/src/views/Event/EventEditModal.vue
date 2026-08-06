@@ -1,7 +1,6 @@
 <template>
   <a-modal
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :keyboard="false"
     :mask-closable="false"
     :open="open"

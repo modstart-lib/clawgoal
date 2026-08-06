@@ -11,9 +11,11 @@ import Braces from '~icons/lucide/braces'
 import Monitor from '~icons/lucide/monitor'
 import Plug from '~icons/lucide/plug'
 import UserRound from '~icons/lucide/user-round'
+import Wand2 from '~icons/lucide/wand-2'
 import Channel from './Config/Channel.vue'
 import ConfigUser from '@/views/Config/User.vue'
 import ConfigBasic from './Config/ConfigBasic.vue'
+import ConfigPrompt from './Config/ConfigPrompt.vue'
 import { testActionSet, testActionUnset } from '@/utils/test'
 
 const route = useRoute()
@@ -50,6 +52,16 @@ onUnmounted(() => {
           </span>
         </template>
         <ConfigBasic />
+      </a-tab-pane>
+
+      <a-tab-pane key="prompt">
+        <template #tab>
+          <span class="inline-flex items-center gap-1.5">
+            <Wand2 class="w-4 h-4" />
+            {{ $t('config.magicPrompt') }}
+          </span>
+        </template>
+        <ConfigPrompt />
       </a-tab-pane>
 
       <a-tab-pane key="channel">

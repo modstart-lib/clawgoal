@@ -17,12 +17,12 @@ export class SqliteClawToolCallLogStore {
       `
       INSERT INTO claw_tool_call_log
         (created_at, updated_at, tenant_id, user_id, agent_id, session_id, task_id,
-         tool_name, tool_call_id, args, result, success, internal, meta_json,
+         tool_name, tool_call_id, args, result, success, source, meta_json,
          started_at, finished_at, duration_ms)
       VALUES
         (datetime('now', 'localtime'), datetime('now', 'localtime'),
          $tenantId, $userId, $agentId, $sessionId, $taskId,
-         $toolName, $toolCallId, $args, $result, $success, $internal, $metaJson,
+         $toolName, $toolCallId, $args, $result, $success, $source, $metaJson,
          $startedAt, $finishedAt, $durationMs)
       `
     ).run({
@@ -36,7 +36,7 @@ export class SqliteClawToolCallLogStore {
       args: input.args,
       result: input.result ?? null,
       success: input.success ? 1 : 0,
-      internal: input.internal ? 1 : 0,
+      source: input.source ?? '',
       metaJson: JSON.stringify(input.meta),
       startedAt: input.startedAt,
       finishedAt: input.finishedAt ?? null,

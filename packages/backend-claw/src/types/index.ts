@@ -514,6 +514,10 @@ export interface Agent {
   param: Record<string, unknown>
   /** 所属项目 ID（null 仅用于 supervisor 或历史数据） */
   projectId: number | null
+  /** 智能体运行类型：内置智能体或外置 Agent 工具 */
+  agentType: 'builtin' | 'externalTool'
+  /** 外置 Agent 工具配置，仅 agentType=externalTool 时有效 */
+  externalConfig: ExternalAgentConfig | null
   createdAt: Date
   /**
    * For built-in roles: the role's canonical name used to look up workflow modules
@@ -530,7 +534,11 @@ export interface Agent {
 /** Configuration for creating a new agent */
 export interface AddAgentOptions {
   name: string
-  roleName: string
+  roleName?: string
+  /** 智能体运行类型，默认 builtin */
+  agentType?: 'builtin' | 'externalTool'
+  /** 外置 Agent 工具配置 */
+  externalConfig?: ExternalAgentConfig
   /** SaaS tenant id */
   tenantId: number
   /** SaaS user id */
@@ -558,6 +566,13 @@ export interface AddAgentOptions {
   param?: Record<string, unknown>
   /** 所属项目 ID */
   projectId?: number
+}
+
+export interface ExternalAgentConfig {
+  workspaceHostId: number
+  aiExecutorName: string
+  workdir: string
+  defaultModel: string
 }
 
 // ─── Unified channel-agnostic message types ──────────────────────────────────

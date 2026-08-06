@@ -80,8 +80,9 @@ export async function asksTool(
   // Broadcast the question message + persist via agentLog.ts (driven by message:outgoing)
   const agentId = agentContext.agentId
   const sessionId = agentContext.sessionId ?? 0
-  // Source: task_job if in a task context, otherwise web (session/workflow)
-  const msgSource = taskId ? 'task_job' : 'web'
+  const channelId = Number(agentContext.channelId ?? 0)
+  const chatId = Number(agentContext.chatId ?? 0)
+  const msgSource = taskId ? 'task_job' : channelId > 0 ? 'channel' : 'web'
 
   // If running inside a workflow session, attach workflow info so the frontend
   // can merge asks into the existing workflow card (making hasAsks true → shows "已完成").
@@ -91,10 +92,11 @@ export async function asksTool(
 
   void eventBus.emit('claw:message:outgoing', {
     agentId,
-    chatId: 0,
+    chatId,
     content: clawMessage.text(content ?? ''),
     userId: agentContext.userId,
     source: msgSource,
+    channelId,
     sessionId,
     msgId: context.toolCallId,
     dbContent: {

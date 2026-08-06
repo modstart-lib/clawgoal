@@ -9,7 +9,6 @@ import cronRouter from './api/routes/cron.js'
 import hookRouter from './api/routes/hook.js'
 import mcpRouter from './api/routes/mcp.js'
 import memoryRouter from './api/routes/memory.js'
-import objectiveRouter from './api/routes/objective.js'
 import projectRouter from './api/routes/project.js'
 import eventRouter from './api/routes/event.js'
 import metricRouter from './api/routes/metric.js'
@@ -22,6 +21,7 @@ import agentToolRouter from './api/routes/agentTool.js'
 import clawTaskRouter from './api/routes/task.js'
 import toolsRouter from './api/routes/tools.js'
 import agentSessionRouter from './api/routes/agentSession.js'
+import dirBrowserRouter from './api/routes/dirBrowser.js'
 import agentWorkflowRouter from './api/routes/agentWorkflow.js'
 import workflowRouter from './api/routes/workflow.js'
 import workflowLogRouter from './api/routes/workflowLog.js'
@@ -157,7 +157,6 @@ export function useClawRouter(): Router {
   clawRouter.use(skillsRouter)
   clawRouter.use(mcpRouter)
   clawRouter.use(workspaceHostRouter)
-  clawRouter.use(objectiveRouter)
   clawRouter.use(projectRouter)
   clawRouter.use(eventRouter)
   clawRouter.use(metricRouter)
@@ -167,6 +166,7 @@ export function useClawRouter(): Router {
   clawRouter.use(memoryRouter)
   clawRouter.use(clawConfigRouter)
   clawRouter.use(agentSessionRouter)
+  clawRouter.use(dirBrowserRouter)
   clawRouter.use(agentWorkflowRouter)
   clawRouter.use(workflowRouter)
   clawRouter.use(workflowLogRouter)

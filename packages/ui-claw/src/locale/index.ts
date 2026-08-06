@@ -1,33 +1,31 @@
-import officeEnUS from '../views/Office/locale/en-US'
-import officeZhCN from '../views/Office/locale/zh-CN'
 import agentEnUS from '../views/Agent/locale/en-US'
 import agentZhCN from '../views/Agent/locale/zh-CN'
+import backlogEnUS from '../views/Backlog/locale/en-US'
+import backlogZhCN from '../views/Backlog/locale/zh-CN'
+import configEnUS from '../views/Config/locale/en-US'
+import configZhCN from '../views/Config/locale/zh-CN'
 import cronEnUS from '../views/Cron/locale/en-US'
 import cronZhCN from '../views/Cron/locale/zh-CN'
-import taskEnUS from '../views/Task/locale/en-US'
-import taskZhCN from '../views/Task/locale/zh-CN'
-import objectiveEnUS from '../views/Objective/locale/en-US'
-import objectiveZhCN from '../views/Objective/locale/zh-CN'
+import eventEnUS from '../views/Event/locale/en-US'
+import eventZhCN from '../views/Event/locale/zh-CN'
+import metricEnUS from '../views/Metric/locale/en-US'
+import metricZhCN from '../views/Metric/locale/zh-CN'
+import noteEnUS from '../views/Note/locale/en-US'
+import noteZhCN from '../views/Note/locale/zh-CN'
+import officeEnUS from '../views/Office/locale/en-US'
+import officeZhCN from '../views/Office/locale/zh-CN'
 import projectEnUS from '../views/Project/locale/en-US'
 import projectZhCN from '../views/Project/locale/zh-CN'
 import resourceEnUS from '../views/Resource/locale/en-US'
 import resourceZhCN from '../views/Resource/locale/zh-CN'
-import backlogEnUS from '../views/Backlog/locale/en-US'
-import backlogZhCN from '../views/Backlog/locale/zh-CN'
-import eventEnUS from '../views/Event/locale/en-US'
-import eventZhCN from '../views/Event/locale/zh-CN'
-import shareEnUS from '../views/Share/locale/en-US'
-import shareZhCN from '../views/Share/locale/zh-CN'
-import noteEnUS from '../views/Note/locale/en-US'
-import noteZhCN from '../views/Note/locale/zh-CN'
-import wikiEnUS from '../views/Wiki/locale/en-US'
-import wikiZhCN from '../views/Wiki/locale/zh-CN'
-import metricEnUS from '../views/Metric/locale/en-US'
-import metricZhCN from '../views/Metric/locale/zh-CN'
-import configEnUS from '../views/Config/locale/en-US'
-import configZhCN from '../views/Config/locale/zh-CN'
 import settingEnUS from '../views/Setting/locale/en-US'
 import settingZhCN from '../views/Setting/locale/zh-CN'
+import shareEnUS from '../views/Share/locale/en-US'
+import shareZhCN from '../views/Share/locale/zh-CN'
+import taskEnUS from '../views/Task/locale/en-US'
+import taskZhCN from '../views/Task/locale/zh-CN'
+import wikiEnUS from '../views/Wiki/locale/en-US'
+import wikiZhCN from '../views/Wiki/locale/zh-CN'
 import workflowEnUS from '../views/Workflow/locale/en-US'
 import workflowZhCN from '../views/Workflow/locale/zh-CN'
 
@@ -36,7 +34,7 @@ export const useClawLocales = () => ({
     'agentSelector.placeholder': '选择智能体',
     'claw.agent.settingsTitle': '设置',
     'claw.compAgentList.statusIdle': '空闲',
-    'claw.compAgentList.statusWorking': '工作中',
+    'claw.compAgentList.statusWorking': '思考中',
     'claw.compAgentList.systemBuiltin': '系统内置',
     'claw.compAuditDiffViewer.noChanges': '暂无变更',
     'claw.compAuditDiffViewer.noChangesContent': '没有检测到代码差异',
@@ -78,7 +76,6 @@ export const useClawLocales = () => ({
     'claw.compProjectDropdown.noMatch': '无匹配项目',
     'claw.compProjectSelector.placeholder': '选择项目',
     'claw.compTextTemplateSelector.selectTemplate': '选择模板',
-    'claw.objective.statusCanceled': '已取消',
     'claw.project.saveFailed': '保存失败',
     'claw.nav.office': '工作空间',
     'claw.nav.agent': '智能体',
@@ -96,6 +93,7 @@ export const useClawLocales = () => ({
     'claw.routerTitleProjectDetail': '项目详情',
     'claw.routerTitleWorkflow': '工作流',
     'claw.routerTitleWorkflowEdit': '工作流编辑',
+    'claw.routerTitleDirBrowser': '工作目录',
     'claw.routerTitleAgent': '智能体',
     'claw.routerTitleAgentDetail': '智能体详情',
     'claw.routerTitleResource': '资源',
@@ -106,7 +104,6 @@ export const useClawLocales = () => ({
     ...agentZhCN,
     ...cronZhCN,
     ...taskZhCN,
-    ...objectiveZhCN,
     ...projectZhCN,
     ...resourceZhCN,
     ...backlogZhCN,
@@ -123,7 +120,7 @@ export const useClawLocales = () => ({
     'agentSelector.placeholder': 'Select agent',
     'claw.agent.settingsTitle': 'Settings',
     'claw.compAgentList.statusIdle': 'Idle',
-    'claw.compAgentList.statusWorking': 'Working',
+    'claw.compAgentList.statusWorking': 'Thinking',
     'claw.compAgentList.systemBuiltin': 'System built-in',
     'claw.compAuditDiffViewer.noChanges': 'No changes',
     'claw.compAuditDiffViewer.noChangesContent': 'No code differences detected',
@@ -166,7 +163,6 @@ export const useClawLocales = () => ({
     'claw.compProjectDropdown.noMatch': 'No matching project',
     'claw.compProjectSelector.placeholder': 'Select project',
     'claw.compTextTemplateSelector.selectTemplate': 'Select template',
-    'claw.objective.statusCanceled': 'Canceled',
     'claw.project.saveFailed': 'Save Failed',
     'claw.nav.office': 'Office',
     'claw.nav.agent': 'My Agents',
@@ -185,6 +181,7 @@ export const useClawLocales = () => ({
     'claw.routerTitleProjectDetail': 'Project Detail',
     'claw.routerTitleWorkflow': 'Workflow',
     'claw.routerTitleWorkflowEdit': 'Workflow Edit',
+    'claw.routerTitleDirBrowser': 'Workspace Directory',
     'claw.routerTitleAgent': 'Agent',
     'claw.routerTitleAgentDetail': 'Agent Detail',
     'claw.routerTitleResource': 'Resource',
@@ -195,7 +192,6 @@ export const useClawLocales = () => ({
     ...agentEnUS,
     ...cronEnUS,
     ...taskEnUS,
-    ...objectiveEnUS,
     ...projectEnUS,
     ...resourceEnUS,
     ...backlogEnUS,

@@ -1,4 +1,5 @@
 import apiClient from './client'
+import { createSharedRequest } from '@/utils/shareRequest'
 
 /**
  * Model 相关API接口
@@ -62,6 +63,7 @@ export interface BuiltinModelSetting {
 /** 统一的提供商模型条目（自定义提供商用 name 字段，内置提供商额外有 builtinId/builtinRate） */
 export interface UnifiedProviderModel {
   name: string
+  label?: string
   builtinId?: string
   builtinRate?: number
   visible?: boolean
@@ -89,10 +91,12 @@ export interface UnifiedProvider {
   builtinLoggedIn?: boolean
 }
 
-export const getProviderList = async (): Promise<UnifiedProvider[]> => {
-  const response = await apiClient.post('/model/providerList')
-  return response.data.data.providers ?? []
-}
+export const getProviderList = createSharedRequest(
+  async (): Promise<UnifiedProvider[]> => {
+    const response = await apiClient.post('/model/providerList')
+    return response.data.data.providers ?? []
+  }
+)
 
 export const setProviderDefault = async (
   providerName: string

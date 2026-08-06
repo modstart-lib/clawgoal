@@ -1,5 +1,5 @@
 /**
- * cli/connect/executors.ts — AI 执行器发现与运行的门面模块
+ * cli/connect/executors.ts — Agent工具发现与运行的门面模块
  *
  * 外部消费者只需 import 本文件即可使用所有能力。
  */
@@ -208,15 +208,38 @@ function isTestAiExecutorMode(): boolean {
   )
 }
 
-function runTestAiExecutor(opts: RunExecutorOptions): string {
+async function runTestAiExecutor(opts: RunExecutorOptions): Promise<string> {
   const cwd = opts.cwd || process.cwd()
   const prompt = opts.prompt || ''
+  opts.onSession?.(opts.sessionContinueId || `test-${Date.now()}`)
   opts.onProgress?.({
     level: 'info',
     source: 'stdout',
     contentType: 'model',
     content: opts.model || 'default',
   })
+
+  // 模拟外部 agent 反问：prompt 含 ask 关键词时向用户提问，等待回答后继续
+  if (/\bask\b|反问/i.test(prompt) && opts.onAsk) {
+    opts.onProgress?.({
+      level: 'info',
+      source: 'stdout',
+      content: '测试执行器正在反问用户...',
+    })
+    const optionId = await opts.onAsk({
+      askId: `extask-test-${Date.now()}`,
+      question: '测试执行器反问：是否允许继续执行？',
+      options: [
+        { optionId: 'allow_once', label: '允许执行' },
+        { optionId: 'deny', label: '拒绝' },
+      ],
+    })
+    opts.onProgress?.({
+      level: 'info',
+      source: 'stdout',
+      content: `用户已回答：${optionId}`,
+    })
+  }
 
   const changedFiles = applyTestWorkspaceChange(cwd, prompt)
   for (const file of changedFiles) {

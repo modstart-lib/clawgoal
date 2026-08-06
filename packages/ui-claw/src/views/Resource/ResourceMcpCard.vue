@@ -3,7 +3,7 @@
     class="group bg-white dark:bg-gray-800 rounded-xl p-4 border border-gray-200 dark:border-gray-700 hover:shadow-md transition-all duration-200"
   >
     <div class="flex items-start justify-between mb-3">
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 min-w-0 flex-1">
         <IconImageViewer
           v-if="mcp.icon"
           :icon="mcp.icon.icon"
@@ -17,18 +17,18 @@
         >
           <component :is="typeIcon" class="w-5 h-5" />
         </div>
-        <div>
+        <div class="min-w-0 flex-1">
           <h3
-            class="text-sm font-bold text-gray-900 dark:text-gray-100 leading-tight"
+            class="text-sm font-bold text-gray-900 dark:text-gray-100 leading-tight truncate"
           >
             {{ mcp.title }}
           </h3>
-          <span class="text-[10px] text-gray-400 font-mono">{{
+          <span class="text-[10px] text-gray-400 font-mono truncate block">{{
             mcp.name
           }}</span>
         </div>
       </div>
-      <div class="flex flex-col items-end gap-1">
+      <div class="flex flex-col items-end gap-1 shrink-0">
         <span
           :class="typeTagClass"
           class="text-[10px] px-1.5 py-0.5 rounded font-medium"

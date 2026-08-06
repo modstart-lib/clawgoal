@@ -1,48 +1,39 @@
-/**
- * Web Channel Adapter
- *
- * 处理所有 Web 前端 socket.io 通信，挂载在 AgentWebsocketService (channel/web/server.ts)。
- *
- * 消息流（非阻塞事件驱动）：
- *   1. Client → sendMsg
- *   2. Adapter 立即响应 sendMsgSuccess；同时发出 message:incoming 事件
- *   3. gateway 接收事件，创建 session（若未提供），启动 Agent 循环
- *   4. agentLog 持久化用户消息，发出 message:accepted → sendMsgAck { messageId, sessionId }
- *   5. tool:start / tool:end / tool:progress → 实时推送 stageItems（progressId 恒定，前端原地更新）
- *   6. message:outgoing (correlationId 匹配) → 广播 assistant 回复，清理 in-flight 条目
- *
- * Web 渠道特殊性：镜像显示所有其他渠道（Telegram 等）的消息；支持切换 session。
- * Session 生命周期由 gateway 统一管理，渠道层不直接写 DB。
- */
-
 import type { Server, Socket } from 'socket.io'
-import { generateId } from '../../../../backend/src/utils/utils.js'
-import { safeJsonParse } from '../../../../backend/src/utils/json.js'
 import { config } from '../../../../backend/src/config/index.js'
+import { generateId } from '../../../../backend/src/utils/utils.js'
 import { agentManager } from '../../agent/index.js'
 import {
   eventBus,
-  type MessageAcceptedEvent,
+  type AgentMessageUpdatedEvent,
+  type AsksAnsweredEvent,
+  type ExternalAgentAskEvent,
+  type ExternalAgentStreamEvent,
   type IncomingMessageEvent,
   type MaxRoundsReachedEvent,
+  type MessageAcceptedEvent,
   type OutgoingMessageEvent,
   type SessionRunningEvent,
   type SessionTitleUpdatedEvent,
   type ToolEndEvent,
   type ToolProgressEvent,
   type ToolStartEvent,
-  type AsksAnsweredEvent,
-  type AgentMessageUpdatedEvent,
   type WorkflowExecuteLogReadyEvent,
 } from '../../event/eventBus.js'
 import { createLogger } from '../../kernel/logger.js'
+import { resolveIncomingSession } from '../../storage/sessionManager.js'
+import {
+  buildToolEndContent,
+  buildWorkflowExecuteContent,
+  parseWorkflowExecuteResult,
+} from '../../storage/store/agentMessageContent.js'
+import { listAgentTurnsBefore } from '../../storage/store/agentTurnService.js'
 import { clawDb } from '../../storage/store/index.js'
 import type { AgentMessageContent } from '../../storage/store/types.js'
 import { clawMessage, type ClawMessage } from '../../types/index.js'
 import {
-  processSessionCommand,
-  resolveIncomingSession,
-} from '../../storage/sessionManager.js'
+  handleAnswerAskAction,
+  handleNewSessionAction,
+} from './sessionActions.js'
 
 const logger = createLogger('web-channel')
 
@@ -94,149 +85,6 @@ function parseAgentId(v: unknown): number {
   return Number.isFinite(n) ? n : 0
 }
 
-function parseWorkflowExecuteResult(result?: string): {
-  logId?: number
-  status?: string
-  summary?: string
-  workflowName?: string
-  workflowTitle?: string
-} | null {
-  if (!result) return null
-  const payload = safeJsonParse(
-    result,
-    null,
-    'webChannel.workflowExecuteResult'
-  ) as Record<string, any> | null
-  if (!payload) return null
-  const output =
-    typeof payload.output === 'string'
-      ? safeJsonParse(
-          payload.output,
-          {} as Record<string, any>,
-          'webChannel.workflowExecuteOutput'
-        )
-      : payload
-  const meta =
-    payload.meta && typeof payload.meta === 'object'
-      ? (payload.meta as Record<string, any>)
-      : {}
-  const merged = {
-    ...(output && typeof output === 'object'
-      ? (output as Record<string, any>)
-      : {}),
-    ...meta,
-  }
-  const logId = Number(merged.logId)
-  return {
-    logId: Number.isFinite(logId) && logId > 0 ? logId : undefined,
-    status: typeof merged.status === 'string' ? merged.status : undefined,
-    summary: typeof merged.summary === 'string' ? merged.summary : undefined,
-    workflowName:
-      typeof merged.workflowName === 'string'
-        ? merged.workflowName
-        : typeof merged.workflow_name === 'string'
-          ? merged.workflow_name
-          : undefined,
-    workflowTitle:
-      typeof merged.workflowTitle === 'string'
-        ? merged.workflowTitle
-        : undefined,
-  }
-}
-
-function workflowNameFromMeta(meta?: Record<string, any>): string {
-  const detail = safeJsonParse(
-    String(meta?.detail ?? '{}'),
-    {} as Record<string, any>,
-    'webChannel.workflowExecuteMeta'
-  )
-  return String(detail.workflow_name ?? detail.workflowName ?? 'workflow')
-}
-
-function buildWorkflowExecuteContent(input: {
-  name: string
-  title?: string
-  status?: string
-  logId?: number
-  summary?: string
-  meta?: Record<string, any>
-  source: AgentMessageContent['source']
-}): AgentMessageContent {
-  const status = input.status === 'pause' ? 'paused' : input.status
-  return {
-    role: 'assistant',
-    workflow: {
-      name: input.name,
-      title: input.title || input.name,
-      status:
-        status === 'paused' ||
-        status === 'failed' ||
-        status === 'cancelled' ||
-        status === 'success'
-          ? status
-          : 'running',
-      logId: input.logId || undefined,
-      summary: input.summary || undefined,
-    },
-    meta: input.meta,
-    source: input.source,
-    timestamp: nowTs(),
-  }
-}
-
-/**
- * Build tool-end message content from a ToolEndEvent.
- * Three branches: workflow success, workflow failure, or generic stage update.
- */
-function buildToolEndContent(
-  evt: ToolEndEvent,
-  info: { title?: string; meta?: Record<string, any> } | undefined,
-  workflowResult: ReturnType<typeof parseWorkflowExecuteResult> | null,
-  source: AgentMessageContent['source']
-): AgentMessageContent {
-  if (evt.toolName === 'workflow_execute' && evt.success) {
-    return buildWorkflowExecuteContent({
-      name: workflowResult?.workflowName || workflowNameFromMeta(info?.meta),
-      title:
-        workflowResult?.workflowTitle ||
-        workflowResult?.workflowName ||
-        workflowNameFromMeta(info?.meta),
-      status: workflowResult?.status || 'success',
-      logId: workflowResult?.logId,
-      meta: info?.meta,
-      source,
-    })
-  }
-
-  if (evt.toolName === 'workflow_execute') {
-    return buildWorkflowExecuteContent({
-      name: workflowResult?.workflowName || workflowNameFromMeta(info?.meta),
-      title:
-        workflowResult?.workflowTitle ||
-        workflowResult?.workflowName ||
-        workflowNameFromMeta(info?.meta),
-      status: 'failed',
-      logId: workflowResult?.logId,
-      summary: workflowResult?.summary || evt.result || undefined,
-      meta: info?.meta,
-      source,
-    })
-  }
-
-  return {
-    role: 'assistant' as const,
-    stage: {
-      title: info?.title ?? evt.toolName,
-      status: evt.success ? 'success' : 'error',
-      success: evt.success ? (evt.result ?? undefined) : undefined,
-      error: evt.success ? undefined : (evt.result ?? undefined),
-    },
-    meta: info?.meta,
-    source,
-    timestamp: nowTs(),
-  } as AgentMessageContent
-}
-
 // ─── Per in-flight request ─────────────────────────────────────────────────
 
 interface InFlightRequest {
@@ -251,21 +99,17 @@ interface InFlightRequest {
 
 export class WebChannelAdapter {
   private io!: Server
-  /** agentId → Set<socketId> */
   private agentSubs = new Map<number, Set<string>>()
-  /** socketId → agentId */
   private socketAgent = new Map<string, number>()
   private unsubscribers: Array<() => void> = []
-  /** correlationId → active in-flight request */
   private _inFlightMap = new Map<string, InFlightRequest>()
-  /** agentId → correlationId of the CURRENT active (most recently sent) request.
-   * Used to route workflow tool events (chatId=0) to the correct session. */
   private _agentActiveCorrelation = new Map<number, string>()
-  /** Non-web channel: `agentId:toolCallId` → { title, meta } for tool:end broadcast */
   private _channelToolInfo = new Map<
     string,
     { title: string; meta: Record<string, any> }
   >()
+  /** correlationIds whose external agent stream already broadcast the final text */
+  private externalAgentStreamDone = new Set<string>()
 
   private _requireSocketAuth(
     socket: Socket,
@@ -300,9 +144,6 @@ export class WebChannelAdapter {
     logger.info('WebChannelAdapter initialized')
   }
 
-  // ─── Socket connection handler ───────────────────────────────────────────
-
-  /** Called by AgentWebsocketService for each new socket connection (after auth binding) */
   handleConnection(socket: Socket): void {
     logger.debug({ socketId: socket.id }, 'web_client_connected')
     socket.on('message', async (msg: any) => {
@@ -314,7 +155,6 @@ export class WebChannelAdapter {
     })
   }
 
-  /** Handle a single message frame — called by AgentWebsocketService after auth is confirmed */
   handleMessage(socket: Socket, msg: any): void {
     try {
       const { id, type, data } = msg ?? {}
@@ -334,6 +174,9 @@ export class WebChannelAdapter {
         case 'newSession':
           this._handleNewSession(socket, data, id)
           break
+        case 'answerAsk':
+          this._handleAnswerAsk(socket, data, id)
+          break
         default:
           logger.warn({ type }, 'Unknown web channel message type')
       }
@@ -347,13 +190,11 @@ export class WebChannelAdapter {
     }
   }
 
-  /** Called when a socket disconnects */
   handleDisconnect(socketId: string): void {
     this._cleanupSocket(socketId)
   }
 
   private _listenEventBus(): void {
-    /** Resolve which subscribed agentId to broadcast to (falls back to supervisor) */
     const resolveSubId = (agentId: number): number => {
       if (this.agentSubs.has(agentId)) return agentId
       const sup = agentManager
@@ -363,10 +204,8 @@ export class WebChannelAdapter {
       return -1
     }
 
-    // ── Non-web channel incoming: mirror user messages to web subscribers ──
-
     const onIncoming = (evt: IncomingMessageEvent) => {
-      if (evt.source === 'web') return
+      if (evt.source === 'web' || evt.source === 'ask_response') return
       const agentId = resolveSubId(evt.agentId)
       if (agentId === -1) return
       const content: AgentMessageContent = {
@@ -384,16 +223,10 @@ export class WebChannelAdapter {
       })
     }
 
-    // ── Non-web channel outgoing: mirror assistant replies to web subscribers ──
-    // Also handles web-source outgoing without correlationId (e.g. asks tool from workflow session)
-
     const onOutgoing = (evt: OutgoingMessageEvent) => {
-      // Skip normal web replies — they are handled by onWebOutgoing via correlationId
       if (evt.source === 'web' && evt.correlationId) return
       const agentId = resolveSubId(evt.agentId)
       if (agentId === -1) return
-      // Channel tool messages are already broadcast as independent messages; no finalization needed.
-      // Use dbContent if available (preserves asks/stageItems/actionView fields)
       const broadcastContent: AgentMessageContent = evt.dbContent ?? {
         role: 'assistant',
         text: evt.content.text ?? undefined,
@@ -418,10 +251,8 @@ export class WebChannelAdapter {
       })
     }
 
-    // ── Tool events: each call = one independent broadcast message ──
-
     const onChannelToolStart = (evt: ToolStartEvent) => {
-      if (evt.internal) return
+      if (evt.source === 'workflow') return
       if (evt.toolName === 'asks') return
       if (evt.chatId === 0) return
       const agentId = resolveSubId(evt.agentId)
@@ -473,7 +304,7 @@ export class WebChannelAdapter {
     }
 
     const onChannelToolEnd = (evt: ToolEndEvent) => {
-      if (evt.internal) return
+      if (evt.source === 'workflow') return
       if (evt.toolName === 'asks') return
       if (evt.chatId === 0) return
       const agentId = resolveSubId(evt.agentId)
@@ -490,12 +321,19 @@ export class WebChannelAdapter {
         id: evt.toolCallId,
         sessionId: evt.sessionId ?? 0,
         role: 'assistant',
-        content: buildToolEndContent(evt, info, workflowResult, 'channel'),
+        content: buildToolEndContent(
+          evt,
+          info?.title ?? evt.toolName,
+          evt.toolName,
+          workflowResult,
+          info?.meta,
+          'channel'
+        ),
       })
     }
 
     const onChannelToolProgress = (evt: ToolProgressEvent) => {
-      if (evt.meta?.internal) return
+      if (evt.meta?.source === 'workflow') return
       if (evt.toolName === 'asks' || evt.toolName === 'workflow_execute') return
       if (evt.chatId === 0) return
       const agentId = resolveSubId(evt.agentId)
@@ -529,9 +367,11 @@ export class WebChannelAdapter {
     const activeWorkflowCorrelations = new Set<string>()
 
     const onWebToolStart = (evt: ToolStartEvent) => {
-      if (evt.internal) return
+      if (evt.source === 'workflow') return
       if (evt.toolName === 'asks') return
       if (evt.chatId !== 0) return
+      // 外部 agent 的进度直接通过 claw:externalAgent:stream 流式文本展示，不显示 tool 卡片
+      if (evt.toolName === 'externalAgent') return
       const correlationId = this._agentActiveCorrelation.get(evt.agentId)
       if (!correlationId) return
       const req = this._inFlightMap.get(correlationId)
@@ -592,9 +432,11 @@ export class WebChannelAdapter {
     }
 
     const onWebToolEnd = (evt: ToolEndEvent) => {
-      if (evt.internal) return
+      if (evt.source === 'workflow') return
       if (evt.toolName === 'asks') return
       if (evt.chatId !== 0) return
+      // 外部 agent 的完成由 claw:externalAgent:stream(done) 广播
+      if (evt.toolName === 'externalAgent') return
       const correlationId = this._agentActiveCorrelation.get(evt.agentId)
       if (!correlationId) return
       const req = this._inFlightMap.get(correlationId)
@@ -620,14 +462,23 @@ export class WebChannelAdapter {
         id: evt.toolCallId,
         sessionId: req.sessionId,
         role: 'assistant',
-        content: buildToolEndContent(evt, info, workflowResult, 'web'),
+        content: buildToolEndContent(
+          evt,
+          info?.title ?? evt.toolName,
+          evt.toolName,
+          workflowResult,
+          info?.meta,
+          'web'
+        ),
       })
     }
 
     const onWebToolProgress = (evt: ToolProgressEvent) => {
-      if (evt.meta?.internal) return
+      if (evt.meta?.source === 'workflow') return
       if (evt.toolName === 'asks' || evt.toolName === 'workflow_execute') return
       if (evt.chatId !== 0) return
+      // 外部 agent 的进度由 claw:externalAgent:stream 直接流式展示
+      if (evt.toolName === 'externalAgent') return
       const correlationId = this._agentActiveCorrelation.get(evt.agentId)
       if (!correlationId) return
       const req = this._inFlightMap.get(correlationId)
@@ -676,6 +527,58 @@ export class WebChannelAdapter {
       })
     }
 
+    /**
+     * 外部 agent 完整执行输出的流式文本广播：用固定 msgId 广播，前端原地更新同一条消息。
+     * done 时标记该 correlationId，让 onWebOutgoing 跳过最终文本的重复广播。
+     */
+    const onExternalAgentStream = (evt: ExternalAgentStreamEvent) => {
+      if (evt.chatId !== 0) return
+      const agentId = resolveSubId(evt.agentId)
+      if (agentId === -1) return
+      this._broadcast(agentId, 'msg', {
+        id: evt.msgId,
+        sessionId: evt.sessionId,
+        role: 'assistant',
+        content: {
+          role: 'assistant',
+          text: evt.text,
+          source: 'web',
+          timestamp: nowTs(),
+        } as AgentMessageContent,
+      })
+      if (evt.done) {
+        const correlationId = this._agentActiveCorrelation.get(agentId)
+        if (correlationId) this.externalAgentStreamDone.add(correlationId)
+      }
+    }
+
+    /** 外部 agent 反问：直接广播 asks 卡片（无 correlationId，不经过 message:outgoing 路由） */
+    const onExternalAgentAsk = (evt: ExternalAgentAskEvent) => {
+      const agentId = resolveSubId(evt.agentId)
+      if (agentId === -1) return
+      this._broadcast(agentId, 'msg', {
+        id: evt.askId,
+        sessionId: evt.sessionId,
+        role: 'assistant',
+        content: {
+          role: 'assistant',
+          text: '',
+          asks: [
+            {
+              id: evt.askId,
+              question: evt.question,
+              options: evt.options.map((o, i) => ({
+                label: o.label,
+                value: String(i),
+              })),
+            },
+          ],
+          source: 'web',
+          timestamp: nowTs(),
+        } as AgentMessageContent,
+      })
+    }
+
     // ── message:accepted: send real DB ID to the initiating client ──
 
     const onMessageAccepted = (evt: MessageAcceptedEvent) => {
@@ -698,6 +601,13 @@ export class WebChannelAdapter {
       if (evt.source !== 'web' || !evt.correlationId) return
       const req = this._inFlightMap.get(evt.correlationId)
       if (!req) return
+      // 外部 agent 的最终文本已由 claw:externalAgent:stream(done) 完整广播，跳过重复发送
+      if (this.externalAgentStreamDone.has(evt.correlationId)) {
+        this.externalAgentStreamDone.delete(evt.correlationId)
+        this._inFlightMap.delete(evt.correlationId)
+        this._agentActiveCorrelation.delete(req.agentId)
+        return
+      }
       this._resolveInFlight(
         evt.correlationId,
         req,
@@ -797,6 +707,8 @@ export class WebChannelAdapter {
     eventBus.on('claw:tool:start', onWebToolStart)
     eventBus.on('claw:tool:end', onWebToolEnd)
     eventBus.on('claw:tool:progress', onWebToolProgress)
+    eventBus.on('claw:externalAgent:stream', onExternalAgentStream)
+    eventBus.on('claw:externalAgent:ask', onExternalAgentAsk)
     eventBus.on('claw:workflowExecute:logReady', onWorkflowExecuteLogReady)
     eventBus.on('claw:message:accepted', onMessageAccepted)
     eventBus.on('claw:asks:answered', onAsksAnswered)
@@ -817,6 +729,8 @@ export class WebChannelAdapter {
       eventBus.off('claw:tool:start', onWebToolStart)
       eventBus.off('claw:tool:end', onWebToolEnd)
       eventBus.off('claw:tool:progress', onWebToolProgress)
+      eventBus.off('claw:externalAgent:stream', onExternalAgentStream)
+      eventBus.off('claw:externalAgent:ask', onExternalAgentAsk)
       eventBus.off('claw:workflowExecute:logReady', onWorkflowExecuteLogReady)
       eventBus.off('claw:message:accepted', onMessageAccepted)
       eventBus.off('claw:asks:answered', onAsksAnswered)
@@ -958,6 +872,79 @@ export class WebChannelAdapter {
       return
     }
 
+    // ── /compact：强制压缩上下文历史，不走 LLM turn ──
+    if (hasText && text === '/compact') {
+      socket.emit('message', {
+        id: requestId,
+        type: 'sendMsgSuccess',
+        data: { correlationId: '', sessionId: sessionResult.sessionId },
+      })
+      const isZh = config.lang !== 'en-US'
+      // 广播用户侧消息（即时显示）
+      this._broadcast(agentIdNum, 'msg', {
+        id: generateId(),
+        sessionId: sessionResult.sessionId,
+        role: 'user',
+        content: {
+          role: 'user',
+          text: '/compact',
+          source: 'web',
+          timestamp: nowTs(),
+        } as AgentMessageContent,
+      })
+      // 异步执行压缩
+      ;(async () => {
+        const { compactSessionHistory } = await import('../../kernel/model.js')
+        try {
+          const result = await compactSessionHistory(
+            agentIdNum,
+            sessionResult.sessionId,
+            auth.tenantId,
+            auth.userId
+          )
+          const replyText =
+            result.originalCount === 0
+              ? isZh
+                ? '当前会话没有可压缩的上下文。'
+                : 'No context to compact in this session.'
+              : result.summary
+                ? isZh
+                  ? `✅ 上下文已压缩（${result.originalCount} → ${result.compressedCount} 条消息）。\n\n**摘要**\n\n${result.summary}`
+                  : `✅ Context compacted (${result.originalCount} → ${result.compressedCount} messages).\n\n**Summary**\n\n${result.summary}`
+                : isZh
+                  ? '上下文压缩完成。'
+                  : 'Context compacted.'
+          this._broadcast(agentIdNum, 'msg', {
+            id: generateId(),
+            sessionId: sessionResult.sessionId,
+            role: 'assistant',
+            content: {
+              role: 'assistant',
+              text: replyText,
+              source: 'web',
+              timestamp: nowTs(),
+            } as AgentMessageContent,
+          })
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err)
+          this._broadcast(agentIdNum, 'msg', {
+            id: generateId(),
+            sessionId: sessionResult.sessionId,
+            role: 'assistant',
+            content: {
+              role: 'assistant',
+              text: isZh
+                ? `上下文压缩失败：${errMsg}`
+                : `Compact failed: ${errMsg}`,
+              source: 'web',
+              timestamp: nowTs(),
+            } as AgentMessageContent,
+          })
+        }
+      })()
+      return
+    }
+
     // ── Session 已验证后再建立请求追踪并确认发送 ──
     const correlationId = generateId()
     const req: InFlightRequest = {
@@ -1053,6 +1040,17 @@ export class WebChannelAdapter {
       beforeId,
       sessionId
     )
+    const turnHistory =
+      sessionId > 0
+        ? listAgentTurnsBefore({
+            tenantId: auth.tenantId,
+            userId: auth.userId,
+            agentId,
+            sessionId,
+            limit,
+            beforeTurnId: beforeId,
+          })
+        : { rows: [], hasMore: false }
     const messages = rows.map((row) => ({
       id: String(row.id),
       role: row.role,
@@ -1067,6 +1065,8 @@ export class WebChannelAdapter {
         agentId,
         taskId,
         messages,
+        turns: turnHistory.rows,
+        turnHasMore: turnHistory.hasMore,
         hasMore,
         beforeId: beforeId ?? null,
         sessionId: latestSessionId,
@@ -1098,22 +1098,15 @@ export class WebChannelAdapter {
   ): void {
     const auth = this._requireSocketAuth(socket, requestId)
     if (!auth) return
-    const agentId = parseAgentId(data?.agentId)
-    const taskId: number = parseInt(String(data?.taskId ?? 0), 10) || 0
-    const newCmd = processSessionCommand(
-      '/new',
-      auth.tenantId,
-      auth.userId,
-      agentId || 0,
-      0
-    )
-    const newSessionId = newCmd.type === 'new' ? newCmd.sessionId : 0
-    socket.emit('message', {
-      id: requestId,
-      type: 'newSessionSuccess',
-      data: { sessionId: newSessionId },
-    })
-    logger.debug({ agentId, taskId, newSessionId }, 'New session started')
+    handleNewSessionAction({ socket, data, requestId, auth, logger })
+  }
+
+  // ─── Answer Ask (no user message created) ─────────────────────────────────
+
+  private _handleAnswerAsk(socket: Socket, data: any, requestId: string): void {
+    const auth = this._requireSocketAuth(socket, requestId)
+    if (!auth) return
+    handleAnswerAskAction({ socket, data, requestId, auth })
   }
 
   // ─── Broadcast helpers ────────────────────────────────────────────────────

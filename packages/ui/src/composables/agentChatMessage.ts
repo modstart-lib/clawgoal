@@ -1,6 +1,22 @@
-import type { AgentMessage } from '../components/AgentChat/types.ts'
+/**
+ * agentChatMessage — Message utilities for Agent Chat.
+ *
+ * Handles both legacy flat-field messages and new Part-based messages.
+ */
+
+import type { AgentMessage, Part } from '../components/AgentChat/types'
 
 function getReviewId(msg: AgentMessage): number {
+  // Parts-based lookup
+  if (msg.parts) {
+    for (const p of msg.parts) {
+      if (p.type === 'review') return p.id
+      if (p.type === 'actionView' && p.data?.auditId)
+        return Number(p.data.auditId)
+    }
+    return 0
+  }
+  // Legacy lookup
   const reviewId = Number(msg.review?.id ?? 0)
   if (reviewId > 0) return reviewId
   const actionViewAuditId = Number((msg as any).actionView?.data?.auditId ?? 0)
@@ -8,6 +24,17 @@ function getReviewId(msg: AgentMessage): number {
 }
 
 function getWorkflowKey(msg: AgentMessage): string {
+  // Parts-based lookup
+  if (msg.parts) {
+    for (const p of msg.parts) {
+      if (p.type === 'workflow') {
+        if (p.logId) return `log:${p.logId}`
+        if (p.name) return `name:${p.name}`
+      }
+    }
+    return ''
+  }
+  // Legacy lookup
   const logId = Number(msg.workflow?.logId ?? 0)
   if (logId > 0) return `log:${logId}`
   const toolCallId = msg.meta?.toolCallId
@@ -17,21 +44,38 @@ function getWorkflowKey(msg: AgentMessage): string {
 }
 
 export function isAgentChatHiddenMessage(msg: AgentMessage): boolean {
+  // Parts-based: check if there are any visible parts
+  if (msg.parts) {
+    const visibleParts = msg.parts.filter(
+      (p) => p.type !== 'stage' || !isInternalStagePart(p)
+    )
+    if (visibleParts.length === 0) return true
+    return false
+  }
+  // Legacy check
   if (!msg.stage || !msg.meta?.toolName) return false
-  // 有实质内容的消息不隐藏
   if (msg.content || msg.images?.length || msg.files?.length || msg.preview) {
     return false
   }
   if (msg.workflow || msg.review || msg.asks?.length || msg.suggests?.length) {
     return false
   }
-  // workflow_execute 自身的工作流卡片由 workflow 字段展示，不应同时显示 stage 卡片
   if (msg.meta.toolName === 'workflow_execute') return true
-  // 关联到工作流的工具元数据指示这是一条不应独立展示的内部状态消息
   if (msg.meta.workflowId || msg.meta.workflowName) return true
-  // 工作流引擎内部调用的工具进度（如 workspaceHost 步骤）由 workflow 卡片承载，不独立显示
-  if (msg.meta.source === 'workflow' || msg.meta.internal) return true
+  if (msg.meta.source === 'workflow') return true
   return false
+}
+
+/** Source-marked stage parts (workflow status, not user-facing) */
+function isInternalStagePart(p: Part): boolean {
+  return (
+    p.type === 'stage' &&
+    !!(
+      (p as any).meta?.source === 'workflow' ||
+      (p as any).meta?.workflowId ||
+      (p as any).meta?.workflowName
+    )
+  )
 }
 
 function mergeReviewMessage(
@@ -42,12 +86,50 @@ function mergeReviewMessage(
     ...current,
     ...incoming,
     id: current.id,
+    parts:
+      current.parts && incoming.parts
+        ? mergeMessageParts(current.parts, incoming.parts)
+        : (incoming.parts ?? current.parts),
     content: incoming.content || current.content,
     review: incoming.review ?? current.review,
     actionView: incoming.actionView ?? current.actionView,
     asks: incoming.asks ?? current.asks,
     suggests: incoming.suggests ?? current.suggests,
   }
+}
+
+function getPartMergeKey(part: Part): string {
+  if (part.type === 'review') return `review:${(part as any).id ?? ''}`
+  if (part.type === 'ask') return `ask:${(part as any).id ?? ''}`
+  if (part.type === 'actionView') {
+    return `actionView:${(part as any).data?.auditId ?? ''}`
+  }
+  if (part.type === 'workflow') {
+    return `workflow:${(part as any).logId ?? (part as any).name ?? ''}`
+  }
+  if (part.type === 'tool') return `tool:${(part as any).toolCallId ?? ''}`
+  if (part.type === 'dirBrowser') {
+    return `dirBrowser:${(part as any).workspaceHostId ?? ''}:${(part as any).path ?? ''}`
+  }
+  return `${part.type}:${JSON.stringify(part)}`
+}
+
+function mergeMessageParts(current: Part[], incoming: Part[]): Part[] {
+  const result = [...current]
+  const indexMap = new Map(
+    result.map((part, index) => [getPartMergeKey(part), index])
+  )
+  for (const part of incoming) {
+    const key = getPartMergeKey(part)
+    const index = indexMap.get(key)
+    if (index == null) {
+      indexMap.set(key, result.length)
+      result.push(part)
+      continue
+    }
+    result[index] = { ...result[index], ...part } as Part
+  }
+  return result
 }
 
 function mergeWorkflowMessage(
@@ -58,6 +140,7 @@ function mergeWorkflowMessage(
     ...current,
     ...incoming,
     id: current.id,
+    parts: incoming.parts ?? current.parts,
     workflow: {
       ...current.workflow!,
       ...incoming.workflow!,
@@ -108,7 +191,11 @@ export function upsertAgentChatMessage(
       ? mergeReviewMessage(current, incoming)
       : incoming.workflow && current.workflow
         ? mergeWorkflowMessage(current, incoming)
-        : { ...incoming, id: current.id }
+        : {
+            ...incoming,
+            id: current.id,
+            parts: incoming.parts ?? current.parts,
+          }
 
   const result = [...messages]
   result[idx] = next

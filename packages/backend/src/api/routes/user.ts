@@ -33,9 +33,7 @@ router.post(
     const page = Number(req.body.page) || 1
     const pageSize = Number(req.body.pageSize) || 20
 
-    const all = await userDb.findAll()
-    // Filter users by the current authenticated user's tenant
-    const tenantUsers = all.filter((r) => r.tenantId === tenantId)
+    const tenantUsers = await userDb.findByTenant(tenantId)
     const total = tenantUsers.length
     const start = (page - 1) * pageSize
     const records = tenantUsers.slice(start, start + pageSize).map((r) => ({
@@ -202,6 +200,26 @@ router.post(
 
     await userDb.delete(Number(id))
     return success(res, { deleted: true })
+  })
+)
+
+/**
+ * @Api /api/user/listAll
+ * @Summary List all users (no pagination, for selectors)
+ * @ReturnDataExample {"records":[{"id":1,"username":"admin"}]}
+ */
+router.post(
+  '/user/listAll',
+  authMiddleware,
+  apiHandler(async (req, res) => {
+    const { tenantId } = (req as unknown as AuthRequest).user
+    const users = await userDb.findByTenant(tenantId)
+    const records = users.map((r) => ({
+      id: r.id,
+      username: r.username,
+      isCreator: r.isCreator,
+    }))
+    return success(res, { records })
   })
 )
 

@@ -125,8 +125,168 @@ export interface FilePreview {
   content: string
 }
 
+// ─── Part-based message model (inspired by OpenChamber) ───────────────────
+
+/**
+ * Text content part — Markdown rendered
+ */
+export interface TextPart {
+  type: 'text'
+  text: string
+}
+
+/**
+ * Image display part
+ */
+export interface ImagePart {
+  type: 'image'
+  name: string
+  url: string
+  size?: number
+}
+
+/**
+ * File attachment part
+ */
+export interface FilePart {
+  type: 'file'
+  name: string
+  size: number
+  url?: string
+}
+
+/**
+ * Stage status part — tool progress, lifecycle, AI thinking
+ */
+export interface StagePart {
+  type: 'stage'
+  title: string
+  status: 'running' | 'success' | 'error'
+  success?: string
+  error?: string
+  /** Optional fetchLogs reference — attached by caller */
+  fetchLogs?: (toolCallId: string) => Promise<any>
+}
+
+/**
+ * Tool call card part
+ */
+export interface ToolPart {
+  type: 'tool'
+  toolName: string
+  label?: string
+  detail?: string
+  toolCallId?: string
+  status: 'running' | 'success' | 'error'
+  paramsPreview?: string
+  /** Optional fetchLogs reference — attached by caller */
+  fetchLogs?: (toolCallId: string) => Promise<any>
+}
+
+/**
+ * Workflow execution card part
+ */
+export interface WorkflowPart {
+  type: 'workflow'
+  name: string
+  title: string
+  status: 'running' | 'paused' | 'success' | 'failed' | 'cancelled'
+  logId?: number
+  inputs?: Record<string, unknown>
+  summary?: string
+}
+
+/**
+ * Review/audit card part
+ */
+export interface ReviewPart {
+  type: 'review'
+  id: number
+  reviewType: 'code' | 'document' | 'plan' | 'media'
+  title: string
+  summary: string
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
+  diffStat?: string
+}
+
+/**
+ * Interactive Q&A part
+ */
+export interface AskPart {
+  type: 'ask'
+  id: string
+  question: string
+  options: Array<string | { label: string; value: string }>
+  optionActive: number
+  optionInput?: string
+  optionSelected?: string
+}
+
+/**
+ * Quick reply suggest part
+ */
+export interface SuggestPart {
+  type: 'suggest'
+  text: string
+  checked: boolean
+  icon?: string
+}
+
+/**
+ * File preview part
+ */
+export interface PreviewPart {
+  type: 'preview'
+  previewType: 'md' | 'html'
+  name: string
+  content: string
+}
+
+/**
+ * Action view button part — opens a detail modal
+ */
+export interface ActionViewPart {
+  type: 'actionView'
+  label: string
+  data?: any
+}
+
+/**
+ * Workspace directory browser part
+ */
+export interface DirBrowserPart {
+  type: 'dirBrowser'
+  workspaceHostId: number
+  path: string
+  title?: string
+  url?: string
+}
+
+/**
+ * Discriminated union of all Part types
+ */
+export type Part =
+  | TextPart
+  | ImagePart
+  | FilePart
+  | StagePart
+  | ToolPart
+  | WorkflowPart
+  | ReviewPart
+  | AskPart
+  | SuggestPart
+  | PreviewPart
+  | ActionViewPart
+  | DirBrowserPart
+
+// ─── Agent message ───────────────────────────────────────────────────────
+
 /**
  * Agent message
+ *
+ * Supports both the legacy flat-field format (for backward compat)
+ * and the new Part-based format. When `parts` is present, UI renders
+ * from `parts`; otherwise falls back to the flat fields.
  */
 export interface AgentMessage {
   /** Message ID */
@@ -135,25 +295,27 @@ export interface AgentMessage {
   role: MessageRole
   /** Message type — 'newSession' marks the start of a new session */
   type?: 'newSession'
-  /** Message content */
+  /** Parts array (new Part-based model) */
+  parts?: Part[]
+  /** Legacy: Message content */
   content?: string
-  /** Image list */
+  /** Legacy: Image list */
   images?: ImageAttachment[]
-  /** File list */
+  /** Legacy: File list */
   files?: FileAttachment[]
-  /** Stage — covers node lifecycle, tool calls, workflow status, AI thinking */
+  /** Legacy: Stage — covers node lifecycle, tool calls, workflow status, AI thinking */
   stage?: MessageStage
-  /** Workflow execution card */
+  /** Legacy: Workflow execution card */
   workflow?: MessageWorkflow
-  /** Review/audit card */
+  /** Legacy: Review/audit card */
   review?: MessageReview
-  /** Q&A interaction */
+  /** Legacy: Q&A interaction */
   asks?: MessageAsk[]
-  /** File preview */
+  /** Legacy: File preview */
   preview?: FilePreview
-  /** Suggest button */
+  /** Legacy: Suggest button */
   suggests?: MessageSuggestItem[]
-  /** Action view button — click to open detail modal (tool logs, workflow detail, code diff, etc.) */
+  /** Legacy: Action view button */
   actionView?: { label: string; data?: any }
   /** Arbitrary metadata — e.g. { toolCallId, workflowId, auditId } */
   meta?: Record<string, any>
@@ -221,4 +383,12 @@ export interface ToolAction {
   icon?: string
   title: string
   config: ToolActionFormConfig
+}
+
+export interface SlashCommand {
+  name: string
+  title: string
+  description?: string
+  insertText?: string
+  action?: 'newSession' | 'send'
 }

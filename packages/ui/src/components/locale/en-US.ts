@@ -6,6 +6,8 @@ export default {
   'listerTop.filter': 'Filter',
   'mainLayout.loggedIn': 'Logged in',
   'mainLayout.clickToLogin': 'Click to login',
+  'mainLayout.currentUser': 'Current User',
+  'mainLayout.viewAccount': 'Account Settings',
   'mainLayout.feedback': 'Feedback',
   'mainLayout.setting': 'Settings',
   'mainLayout.wsConnected': 'Connected',

@@ -12,26 +12,31 @@ import {
   ToolMessage,
 } from '@langchain/core/messages'
 import { getEncoding } from 'js-tiktoken'
-import { safeJsonParse } from '../../../backend/src/utils/json.js'
-import type { ModelConfig } from '../../../backend/src/utils/setting.js'
-import { getModelConfigList } from '../../../backend/src/utils/setting.js'
+import { formatToolResultForModel } from '../../../backend/src/agent/tools/index.js'
 import { getUserLang } from '../../../backend/src/locale/index.js'
 import {
   modelCall,
   resolveAgentModelListByRef,
 } from '../../../backend/src/model/model'
 import { buildSystemInfoPrompt } from '../../../backend/src/utils/env'
-import { jsonStringify, logJson } from '../../../backend/src/utils/json.js'
+import {
+  jsonStringify,
+  logJson,
+  safeJsonParse,
+} from '../../../backend/src/utils/json.js'
+import type { ModelConfig } from '../../../backend/src/utils/setting.js'
+import { getModelConfigList } from '../../../backend/src/utils/setting.js'
+import { agentManager } from '../agent/index.js'
+import { eventBus } from '../event/eventBus.js'
 import { getMemory, getSoul, getUser } from '../memory'
 import {
   getTodayMemory,
   upsertMemory as upsertAgentDailyMemory,
 } from '../memory/agentMemory.js'
-import { toolRegistry } from '../tools'
-import { formatToolResultForModel } from '../../../backend/src/agent/tools/index.js'
-import { agentManager } from '../agent/index.js'
 import { skillRegistry } from '../skills/index.js'
 import { clawDb } from '../storage/store/index.js'
+import type { AgentMessageContent } from '../storage/store/types.js'
+import { toolRegistry } from '../tools'
 import {
   type Agent,
   type AgentContext,
@@ -40,10 +45,8 @@ import {
   type ModelRef,
   type ToolPermission,
 } from '../types'
-import type { AgentMessageContent } from '../storage/store/types.js'
-import { eventBus } from '../event/eventBus.js'
-import { createLogger } from './logger.js'
 import { getAgentLogger } from '../utils/logger.js'
+import { createLogger } from './logger.js'
 import { resolvePlaceholders } from './promptPlaceholders.js'
 import { getAgentWorkspacePath } from './workspace.js'
 
@@ -101,7 +104,7 @@ ${usageRules.join('\n')}`)
   if (hasSkillsSearchTool) {
     sections.push(`## Skills
 Use \`skills_search\` tool to find your Skills by keyword (omit query to list all).
-Terms: Project(项目), Objective(目标), Key Result(关键结果), Task(任务).`)
+Terms: Project(项目), Task(任务).`)
   }
 
   return sections
@@ -202,13 +205,7 @@ function shouldForceImageInspirationSave(
     return false
   const text = userText.trim().toLowerCase()
   if (!text) return true
-  return (
-    text.includes('灵感') ||
-    text.includes('想法') ||
-    text.includes('启发') ||
-    text.includes('insight') ||
-    text.includes('idea')
-  )
+  return new Set(['灵感', '想法', '启发', 'insight', 'idea']).has(text)
 }
 
 /**
@@ -253,14 +250,14 @@ function shouldForceSparkCatcherNoteEdit(
   if (agent.roleName !== 'sparkCatcher') return false
   const text = userText.trim().toLowerCase()
   if (!text) return false
-  return (
-    text.includes('补充') ||
-    text.includes('修改') ||
-    text.includes('完善') ||
-    text.includes('update that') ||
-    text.includes('also add') ||
-    text.includes('add to')
-  )
+  return new Set([
+    '补充',
+    '修改',
+    '完善',
+    'update that',
+    'also add',
+    'add to',
+  ]).has(text)
 }
 
 function findLatestNoteIdFromSession(sessionId: number): number | undefined {
@@ -478,6 +475,104 @@ export function clearSessionHistory(_agentId: number, sessionId: number): void {
     clawDb.clearSessionHistory(sessionId)
   }
   logger.info(`Session history cleared: sessionId=${sessionId}`)
+}
+
+/**
+ * 强制压缩指定会话的上下文历史（/compact 指令触发）。
+ * 不判断 token 阈值，直接调用大模型生成摘要并写回。
+ * 返回压缩后的消息数量，失败时返回 -1。
+ */
+export async function compactSessionHistory(
+  agentId: number,
+  sessionId: number,
+  tenantId: number,
+  userId: number
+): Promise<{
+  originalCount: number
+  compressedCount: number
+  summary: string
+}> {
+  const agent = agentManager.get(agentId)
+  if (!agent) throw new Error(`Agent ${agentId} not found`)
+
+  const messages = loadSessionHistory(agentId, sessionId)
+  if (messages.length === 0) {
+    return { originalCount: 0, compressedCount: 0, summary: '' }
+  }
+
+  const modelConfigs = await getModelConfigList(userId, tenantId, 'default')
+
+  // 过滤掉 ToolMessage，只保留 Human/AI 消息构建摘要
+  const summaryMessages = messages.filter((m) => !(m instanceof ToolMessage))
+  const lines: string[] = []
+  for (const msg of summaryMessages) {
+    const textContent =
+      typeof msg.content === 'string'
+        ? msg.content
+        : Array.isArray(msg.content)
+          ? (msg.content as Array<{ type: string; text?: string }>)
+              .filter((p) => p.type === 'text')
+              .map((p) => p.text ?? '')
+              .join(' ')
+          : ''
+    if (textContent.trim()) {
+      const role = msg instanceof HumanMessage ? 'user' : 'assistant'
+      lines.push(`[${role}]: ${textContent.trim()}`)
+    }
+  }
+
+  if (lines.length === 0) {
+    return {
+      originalCount: messages.length,
+      compressedCount: messages.length,
+      summary: '',
+    }
+  }
+
+  const callResult = await modelCall({
+    tenantId,
+    userId,
+    biz: 'Session',
+    bizId: String(sessionId),
+    modelConfigList: modelConfigs,
+    systemPrompt:
+      'You are a conversation summarizer. Summarize the following conversation into concise bullet points that capture all key information, decisions, and context. Output in Markdown. Max 1500 characters.',
+    userPrompt: lines.join('\n'),
+    temperature: 0.3,
+    maxRetry: 1,
+    onModelCallStart: () => {},
+    onModelCallEnd: () => {},
+  })
+
+  const summary = callResult.type === 'text' ? callResult.content : ''
+  if (!summary.trim()) {
+    return {
+      originalCount: messages.length,
+      compressedCount: messages.length,
+      summary: '',
+    }
+  }
+
+  const recentCount = CONVERSATION_HISTORY_TURNS * 2 - 1
+  const recentMessages = messages.slice(-recentCount)
+  const compressed: BaseMessage[] = [
+    new SystemMessage(`[Conversation Summary]\n${summary.trim()}`),
+    ...recentMessages,
+  ]
+  saveSessionHistory(agentId, sessionId, compressed)
+  logger.info(
+    {
+      originalCount: messages.length,
+      compressedCount: compressed.length,
+      sessionId,
+    },
+    'session history compacted by /compact command'
+  )
+  return {
+    originalCount: messages.length,
+    compressedCount: compressed.length,
+    summary: summary.trim(),
+  }
 }
 
 // Listen for session:clear events emitted by the /new command
@@ -891,6 +986,9 @@ export function storeRawMessage(
     if (type === 'ai') {
       const ai = msg as AIMessage
       if (ai.tool_calls?.length) item.tool_calls = ai.tool_calls
+      if (ai.additional_kwargs && Object.keys(ai.additional_kwargs).length) {
+        item.additional_kwargs = ai.additional_kwargs
+      }
     } else if (type === 'tool') {
       const tool = msg as ToolMessage
       item.tool_call_id = tool.tool_call_id
@@ -1042,6 +1140,7 @@ export async function processMessage(
   const maxToolRounds =
     agent.config.model.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS
   let finalResponse = ''
+  let finalAssistantMessage: BaseMessage | null = null
   let rounds = 0
   // Track which tools were actually invoked this turn so the post-loop auto-save
   // logic can avoid duplicating a note_batch_add call the model already made.
@@ -1247,8 +1346,10 @@ export async function processMessage(
         result.type === 'text'
           ? result.content || '(no response)'
           : '(no response)'
+      finalAssistantMessage = result.type === 'text' ? result.message : null
       if (finalResponse === '(no response)' && workflowExecuteFallback) {
         finalResponse = workflowExecuteFallback
+        finalAssistantMessage = null
       }
       logger.info(
         { len: finalResponse.length, preview: finalResponse.slice(0, 200) },
@@ -1429,7 +1530,8 @@ export async function processMessage(
     ;(async () => {
       try {
         const userMsg = buildUserMessage(content)
-        const assistantMsg = new AIMessage(_finalResponse)
+        const assistantMsg =
+          finalAssistantMessage ?? new AIMessage(_finalResponse)
         // human 消息已在 loop 前落库；此处只需落库最终 AI 回复
         storeRawMessage(agent.tenantId, agent.userId, sessionId, assistantMsg)
 
@@ -1515,6 +1617,7 @@ eventBus.on('claw:agent:continueRounds', async (evt) => {
   )
 
   let finalResponse = ''
+  let finalAssistantMessage: BaseMessage | null = null
   let rounds = 0
   const abortController = new AbortController()
   processingMap.set(key, true)
@@ -1676,6 +1779,7 @@ eventBus.on('claw:agent:continueRounds', async (evt) => {
         result.type === 'text'
           ? result.content || '(no response)'
           : '(no response)'
+      finalAssistantMessage = result.type === 'text' ? result.message : null
       agentLog.info(
         { len: finalResponse.length, preview: finalResponse.slice(0, 200) },
         `[round ${rounds}] model:reply [continue]`
@@ -1781,17 +1885,17 @@ eventBus.on('claw:agent:continueRounds', async (evt) => {
   }
 
   if (finalResponse) {
+    const assistantMsg = finalAssistantMessage ?? new AIMessage(finalResponse)
     storeRawMessage(
       agent.tenantId,
       agent.userId,
       pendingSessionId,
-      new AIMessage(finalResponse)
+      assistantMsg
     )
     // Update session cache so future turns have accurate conversation history
     const hasUserContent = userText || content.type === 'image'
     if (hasUserContent) {
       const userMsg = buildUserMessage(content)
-      const assistantMsg = new AIMessage(finalResponse)
       let cached = loadSessionHistory(agent.id, pendingSessionId)
       cached.push(userMsg)
       cached.push(assistantMsg)
@@ -1916,6 +2020,7 @@ export async function resumeFromAsks(
   }
 
   let finalResponse = ''
+  let finalAssistantMessage: BaseMessage | null = null
   let rounds = 0
 
   try {
@@ -2078,6 +2183,7 @@ export async function resumeFromAsks(
         result.type === 'text'
           ? result.content || '(no response)'
           : '(no response)'
+      finalAssistantMessage = result.type === 'text' ? result.message : null
       agentLog.info(
         {
           len: finalResponse.length,
@@ -2139,11 +2245,12 @@ export async function resumeFromAsks(
   }
 
   if (finalResponse) {
+    const assistantMsg = finalAssistantMessage ?? new AIMessage(finalResponse)
     storeRawMessage(
       agent.tenantId,
       agent.userId,
       pendingSessionId,
-      new AIMessage(finalResponse)
+      assistantMsg
     )
   }
   processingMap.delete(loopKey)

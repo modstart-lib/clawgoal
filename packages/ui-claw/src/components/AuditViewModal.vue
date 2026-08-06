@@ -34,7 +34,7 @@
 
       <!-- 底部操作（仅 pending 状态显示） -->
       <div
-        v-if="status === 'pending'"
+        v-if="displayStatus === 'pending'"
         class="flex items-center justify-between gap-3 px-4 py-3 border-t border-gray-100 shrink-0 bg-gray-50"
       >
         <div class="min-w-0 text-xs text-gray-500">
@@ -98,9 +98,11 @@ const props = withDefaults(
   defineProps<{
     open: boolean
     auditId?: number | null
+    statusOverride?: 'approved' | 'rejected' | 'cancelled'
   }>(),
   {
     auditId: null,
+    statusOverride: undefined,
   }
 )
 
@@ -121,20 +123,21 @@ const continueModalOpen = ref(false)
 const continueMessage = ref('')
 
 const summary = computed(() => content.value?.summary ?? '')
+const displayStatus = computed(() => props.statusOverride ?? status.value)
 
 const statusColor = computed(() => {
-  if (status.value === 'approved') return 'success'
-  if (status.value === 'rejected') return 'error'
-  if (status.value === 'cancelled') return 'default'
+  if (displayStatus.value === 'approved') return 'success'
+  if (displayStatus.value === 'rejected') return 'error'
+  if (displayStatus.value === 'cancelled') return 'default'
   return 'processing'
 })
 
 const statusText = computed(() => {
-  if (status.value === 'approved')
+  if (displayStatus.value === 'approved')
     return t('claw.compAuditViewModal.statusApproved')
-  if (status.value === 'rejected')
+  if (displayStatus.value === 'rejected')
     return t('claw.compAuditViewModal.statusRejected')
-  if (status.value === 'cancelled')
+  if (displayStatus.value === 'cancelled')
     return t('claw.compAuditViewModal.statusCancelled')
   return t('claw.compAuditViewModal.statusPending')
 })

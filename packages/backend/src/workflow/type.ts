@@ -68,7 +68,7 @@ export interface NodeProperties {
   runRuntime?: { variables: Record<string, any> }
   data?: { [key: string]: any }
   functionCallName?: string
-  /** Runtime metadata set by code nodes (e.g. AI executor prompt, sessionId) */
+  /** Runtime metadata set by code nodes (e.g. Agent Tool prompt, sessionId) */
   meta?: Record<string, any>
 }
 

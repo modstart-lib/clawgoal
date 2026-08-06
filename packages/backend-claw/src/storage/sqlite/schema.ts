@@ -14,11 +14,7 @@
  *   agent_session      — claw_agent_session         对话会话（含 agentic_data 暂停状态）
  *   task               — claw_task                  Agent 任务
  *   workspace_host           — claw_workspace_host              工作主机
- *   workspace_host_execute_log — claw_workspace_host_execute_log AI 执行器运行日志
  *   mcp                     — claw_mcp                        MCP 服务配置
- *   objective_project  — claw_objective_project     目标项目
- *   objective_item     — claw_objective_item        目标条目
- *   objective_focus    — claw_objective_focus       当前聚焦
  *   project            — claw_project               项目管理
  *   project_event      — claw_event                 项目事件
  *   project_metric     — claw_metric                项目指标定义
@@ -38,16 +34,15 @@ import { createAgentWorkflowNode } from './schema/agentWorkflowNode'
 import { createAgentMemory } from './schema/agentMemory'
 import { createChannel } from './schema/channel'
 import { createAgentMessage } from './schema/agentMessage'
+import { createAgentMessagePart } from './schema/agentMessagePart'
 import { createAgentMessageRaw } from './schema/agentMessageRaw'
 import { createAgentSession } from './schema/agentSession'
+import { createAgentTurn } from './schema/agentTurn'
 import { createWorkspaceHost } from './schema/workspaceHost'
-import { createWorkspaceHostExecuteLog } from './schema/workspaceHostExecuteLog'
 import { createCron } from './schema/cron'
 import { createCronLog } from './schema/cronLog'
 import { createFile } from './schema/file'
 import { createMcp } from './schema/mcp'
-import { createObjective } from './schema/objective'
-import { createKeyResult } from './schema/keyResult'
 import { createProject } from './schema/project'
 import { createEvent } from './schema/event'
 import { createMetric } from './schema/metric'
@@ -73,15 +68,14 @@ const RAW_INIT_SQL = [
   createChannel(),
   createCron(),
   createCronLog(),
+  createAgentTurn(),
   createAgentMessage(),
+  createAgentMessagePart(),
   createAgentMessageRaw(),
   createAgentSession(),
   createTask(),
   createWorkspaceHost(),
-  createWorkspaceHostExecuteLog(),
   createMcp(),
-  createObjective(),
-  createKeyResult(),
   createProject(),
   createEvent(),
   createMetric(),

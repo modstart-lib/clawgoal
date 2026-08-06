@@ -50,7 +50,7 @@ const convertMessages = (
 /**
  * @Api /api/model/providerList
  * @Summary 获取完整的模型提供商列表（自定义 + 内置），含默认状态
- * @ReturnDataExample {"providers":[{"name":"openai","provider":"openai","isDefault":true,"models":[{"name":"gpt-4o"}]},{"name":"builtin","provider":"custom","_builtIn":true,"isDefault":false,"builtinQuota":100000,"models":[{"name":"deepseek-chat","builtinId":"deepseek-chat","builtinRate":1}]}]}
+ * @ReturnDataExample {"providers":[{"name":"openai","provider":"openai","isDefault":true,"models":[{"name":"gpt-4o"}]},{"name":"builtin","provider":"custom","_builtIn":true,"isDefault":false,"builtinQuota":100000,"models":[{"name":"deepseek-chat","label":"deepseek-chat","builtinId":"deepseek-chat","builtinRate":1}]}]}
  */
 router.post(
   '/model/providerList',
@@ -67,7 +67,10 @@ router.post(
       apiKey: p.apiKey,
       isDefault: p.isDefault ?? false,
       proxyName: p.proxyName,
-      models: p.models,
+      models: (p.models || []).map((m) => ({
+        ...m,
+        label: (m as any).label ?? m.name,
+      })),
       _builtIn: false as const,
     }))
 
@@ -199,9 +202,19 @@ router.post(
               }
             }
           }
+          const rawModels = json.data?.data?.llmpx?.models ?? []
+          logger.info(
+            {
+              scope: 'builtin-model',
+              userId,
+              modelCount: rawModels.length,
+              rawModels: JSON.stringify(rawModels),
+            },
+            'model/list: remote llmpx models'
+          )
           if (json.code === 0) {
             // 在入口处统一规整：id 缺失时用 name 填充
-            const llmpxModels = (json.data?.data?.llmpx?.models ?? [])
+            const llmpxModels = rawModels
               .filter((m) => m != null && (m.id != null || m.name != null))
               .map((m) => ({ ...m, id: (m.id ?? m.name) as string }))
             for (const m of llmpxModels) {

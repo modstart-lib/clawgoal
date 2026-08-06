@@ -50,7 +50,6 @@ defineExpose({ show })
     :title="t('workflowEditor.addNode')"
     :footer="null"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
   >
     <div class="py-2 space-y-4">
       <!-- 搜索框 -->

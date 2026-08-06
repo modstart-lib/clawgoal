@@ -112,7 +112,6 @@ import MessageCircle from '~icons/lucide/message-circle'
 import MousePointerClick from '~icons/lucide/mouse-pointer-click'
 import Plus from '~icons/lucide/plus'
 
-import Target from '~icons/lucide/target'
 import XCircle from '~icons/lucide/x-circle'
 import Ban from '~icons/lucide/ban'
 import TaskAddModal from './TaskAddModal.vue'
@@ -327,6 +326,5 @@ const sourceFilters = computed(() => [
     label: t('claw.task.sourceManual'),
     icon: MousePointerClick,
   },
-  { value: 'objective', label: t('claw.task.sourceObjective'), icon: Target },
 ])
 </script>

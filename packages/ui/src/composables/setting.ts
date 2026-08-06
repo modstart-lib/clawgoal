@@ -39,6 +39,12 @@ export const useAppEnv = defineStore('appEnv', () => {
     }
   }
 
+  /** 主动从服务器重新拉取基本配置（不受 fetched 保护限制） */
+  async function refreshBasic() {
+    fetched.value = false
+    await fetchBasic()
+  }
+
   /** 用户配置的访问地址，未配置时回退到浏览器 origin */
   const siteUrl = computed(
     () =>
@@ -51,6 +57,7 @@ export const useAppEnv = defineStore('appEnv', () => {
     configuredUrl,
     siteUrl,
     fetchBasic,
+    refreshBasic,
   }
 })
 
@@ -76,6 +83,7 @@ export function useAppEnvComputed() {
     siteUrl,
     badgeText,
     fetchBasic: store.fetchBasic,
+    refreshBasic: store.refreshBasic,
   }
 }
 
@@ -94,6 +102,7 @@ export const useSettingBasic = defineStore('settingBasic', () => {
   return {
     serverViewMode,
     fetchFromServer: store.fetchBasic,
+    refreshFromServer: store.refreshBasic,
   }
 })
 
@@ -105,6 +114,7 @@ export const useSiteUrl = defineStore('siteUrl', () => {
     configuredUrl,
     siteUrl: store.siteUrl,
     fetchFromServer: store.fetchBasic,
+    refreshFromServer: store.refreshBasic,
   }
 })
 

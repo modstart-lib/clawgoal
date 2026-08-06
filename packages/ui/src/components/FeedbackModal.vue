@@ -6,7 +6,30 @@ import apiClient from '@/api/client'
 defineProps<{ open: boolean }>()
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
 
-const iframeHeight = ref('700px')
+const iframeHeight = ref(600)
+const modalWrapClass = [
+  '[&_.ant-modal]:!max-w-[calc(100vw-24px)]',
+  '[&_.ant-modal]:!pb-0',
+  '[&_.ant-modal-content]:!overflow-hidden',
+  '[&_.ant-modal-content]:!rounded-2xl',
+  '[&_.ant-modal-content]:!bg-transparent',
+  '[&_.ant-modal-content]:!p-0',
+  '[&_.ant-modal-body]:!overflow-hidden',
+  '[&_.ant-modal-body]:!rounded-2xl',
+  '[&_.ant-modal-body]:!p-0',
+  '[&_.ant-modal-body]:!leading-none',
+  '[&_.ant-modal-close]:!right-2.5',
+  '[&_.ant-modal-close]:!top-2.5',
+  '[&_.ant-modal-close]:!z-[2]',
+  '[&_.ant-modal-close]:!h-8',
+  '[&_.ant-modal-close]:!w-8',
+  '[&_.ant-modal-close]:!rounded-full',
+  '[&_.ant-modal-close]:!bg-white/95',
+  '[&_.ant-modal-close]:!shadow-lg',
+  '[&_.ant-modal-close-x]:!h-8',
+  '[&_.ant-modal-close-x]:!w-8',
+  '[&_.ant-modal-close-x]:!leading-8',
+].join(' ')
 
 async function handleMessage(e: MessageEvent) {
   if (e.data?.type === 'FeedbackTicket:env') {
@@ -42,7 +65,8 @@ async function handleMessage(e: MessageEvent) {
     e.data?.type === 'FeedbackTicket:resize' &&
     typeof e.data.height === 'number'
   ) {
-    iframeHeight.value = `${e.data.height}px`
+    const maxHeight = Math.max(window.innerHeight - 32, 360)
+    iframeHeight.value = Math.min(e.data.height, maxHeight)
   }
 }
 
@@ -52,19 +76,18 @@ onBeforeUnmount(() => window.removeEventListener('message', handleMessage))
 
 <template>
   <a-modal
-    :title="$t('mainLayout.feedback')"
-    width="var(--modal-width-default)"
+    :wrap-class-name="modalWrapClass"
+    width="min(760px, 94vw)"
     :open="open"
     :footer="null"
     :keyboard="true"
     :mask-closable="true"
-    :body-style="{ padding: 0, overflow: 'hidden', borderRadius: '1rem' }"
     @cancel="emit('update:open', false)"
   >
     <iframe
       :src="AppConfig.feedbackUrl"
-      class="w-full border-0 block"
-      :style="{ height: iframeHeight, overflow: 'hidden' }"
+      class="block w-full min-h-[480px] max-h-[calc(100vh-32px)] overflow-hidden rounded-2xl border-0"
+      :height="iframeHeight"
       allow="clipboard-write"
       scrolling="no"
     />

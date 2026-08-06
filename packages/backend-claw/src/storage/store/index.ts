@@ -8,19 +8,6 @@
 // ─── 数据类型（所有后端通用） ───────────────────────────────────────────────
 
 export type {
-  AddKeyResultInput,
-  AddObjectiveFocusInput,
-  AddObjectiveInput,
-  KeyResultRow,
-  KeyResultStatus,
-  ObjectiveFocusRow,
-  ObjectiveRow,
-  UpdateKeyResultInput,
-  UpdateObjectiveFocusInput,
-  UpdateObjectiveInput,
-} from './objective.js'
-
-export type {
   AddAgentInput,
   AddAgentMemoryInput,
   AddChannelInput,
@@ -28,11 +15,6 @@ export type {
   AddFileInput,
   AddMcpInput,
   AddWorkspaceHostInput,
-  AddWorkspaceHostExecuteLogInput,
-  PaginateExecuteLogInput,
-  UpdateWorkspaceHostExecuteLogInput,
-  WorkspaceHostExecuteLogRow,
-  WorkspaceHostExecuteLogStatus,
   AddBacklogInput,
   AddEventInput,
   AddProjectInput,

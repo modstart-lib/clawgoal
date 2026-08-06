@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS claw_tool_call_log (
   args          TEXT     NOT NULL DEFAULT '{}',
   result        TEXT     DEFAULT '',
   success       INTEGER  NOT NULL DEFAULT 0,
-  internal      INTEGER  NOT NULL DEFAULT 0,
+  source        TEXT     NOT NULL DEFAULT '',
   meta_json     TEXT     DEFAULT '{}',
   started_at    TEXT     NOT NULL DEFAULT '',
   finished_at   TEXT     DEFAULT '',
@@ -33,6 +33,7 @@ CREATE INDEX IF NOT EXISTS claw_tool_call_log_user_id_idx ON claw_tool_call_log 
 CREATE INDEX IF NOT EXISTS claw_tool_call_log_agent_id_idx ON claw_tool_call_log (agent_id);
 CREATE INDEX IF NOT EXISTS claw_tool_call_log_session_id_idx ON claw_tool_call_log (session_id);
 CREATE INDEX IF NOT EXISTS claw_tool_call_log_tool_name_idx ON claw_tool_call_log (tool_name);
+CREATE INDEX IF NOT EXISTS claw_tool_call_log_source_idx ON claw_tool_call_log (source);
 CREATE INDEX IF NOT EXISTS claw_tool_call_log_created_at_idx ON claw_tool_call_log (created_at DESC);
 `
 }

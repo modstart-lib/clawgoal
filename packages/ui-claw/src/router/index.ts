@@ -15,6 +15,15 @@ export const useClawPublicRoutes = (): RouteRecordRaw[] => [
   },
 ]
 
+export const useClawStandaloneRoutes = (): RouteRecordRaw[] => [
+  {
+    path: '/claw/dirBrowser',
+    name: 'ClawDirBrowser',
+    component: () => import('@/claw/views/DirBrowser.vue'),
+    meta: { title: 'claw.routerTitleDirBrowser' },
+  },
+]
+
 export const useClawRoutes = (): RouteRecordRaw[] => [
   {
     path: 'claw',
@@ -49,10 +58,6 @@ export const useClawRoutes = (): RouteRecordRaw[] => [
     name: 'ClawWorkflowEdit',
     component: () => import('@/claw/views/Workflow/WorkflowEdit.vue'),
     meta: { title: 'claw.routerTitleWorkflowEdit', fullscreen: true },
-  },
-  {
-    path: 'claw/objectiveTask',
-    redirect: '/claw/project',
   },
   {
     path: 'claw/agent',

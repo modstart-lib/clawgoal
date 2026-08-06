@@ -9,13 +9,13 @@ import { io, Socket } from 'socket.io-client'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { resolveApiPath } from '../api/base'
-import type { AgentMessage } from '../components/AgentChat/types.ts'
-import { useAuth } from './auth.ts'
+import type { AgentMessage, Part } from '../components/AgentChat/types.ts'
 import { generateId } from '../utils/utils'
 import {
   normalizeAgentChatMessages,
   upsertAgentChatMessage,
 } from './agentChatMessage.ts'
+import { useAuth } from './auth.ts'
 
 interface WsMsg {
   id: string
@@ -24,33 +24,226 @@ interface WsMsg {
   data?: any
 }
 
+function translateIfReady(t: (key: string) => string, key: string) {
+  const value = t(key)
+  return value === key ? '' : value
+}
+
+function normalizeAskOptions(
+  options: any[],
+  t: (key: string) => string
+): Array<string | { label: string; value: string }> {
+  if (!Array.isArray(options)) return []
+  const approveLabel =
+    translateIfReady(t, 'claw.compAuditViewModal.approve') || '审核合并'
+  const cancelLabel =
+    translateIfReady(t, 'claw.compAuditViewModal.cancelMerge') || '取消合并'
+  return options
+    .map((option: any, index: number) => {
+      if (typeof option === 'string') return option
+      const value = String(option?.value ?? option?.id ?? index)
+      if (value === 'approved') return { label: approveLabel, value }
+      if (value === 'cancelled') return { label: cancelLabel, value }
+      if (value === 'rejected') return null
+      return {
+        label: String(option?.label ?? ''),
+        value,
+      }
+    })
+    .filter(Boolean) as Array<string | { label: string; value: string }>
+}
+
+function normalizeAskAnswer(
+  answer: any,
+  options: Array<string | { label: string; value: string }>
+) {
+  const text = String(answer ?? '').trim()
+  if (!text) return undefined
+  const lines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const command = lines[0] ?? text
+  if (command === 'rejected') return lines.slice(1).join('\n') || text
+  const matched = options.find((option) => {
+    if (typeof option === 'string') return option === command
+    return option.value === command || option.label === command
+  })
+  return matched
+    ? typeof matched === 'string'
+      ? matched
+      : matched.label
+    : text
+}
+
+function buildPartsFromContent(
+  content: any,
+  t: (key: string) => string
+): Part[] {
+  const parts: Part[] = []
+
+  // Text content
+  if (content.text) {
+    parts.push({ type: 'text', text: content.text })
+  }
+
+  // Images
+  if (content.images?.length) {
+    for (const img of content.images) {
+      const url = typeof img === 'string' ? img : img.url
+      const name = typeof img === 'string' ? '' : (img.name ?? '')
+      parts.push({ type: 'image', name, url, size: img.size })
+    }
+  }
+
+  // Files
+  if (content.files?.length) {
+    for (const f of content.files) {
+      const url = typeof f === 'string' ? f : f.url
+      const name =
+        typeof f === 'string' ? url.split('/').pop() || url : (f.name ?? '')
+      parts.push({ type: 'file', name, url, size: f.size ?? 0 })
+    }
+  }
+
+  // Stage (non-tool stages — lifecycle, etc.)
+  if (content.stage && !content.meta?.toolName) {
+    parts.push({
+      type: 'stage',
+      title: content.stage.title,
+      status: content.stage.status,
+      success: content.stage.success,
+      error: content.stage.error,
+    })
+  }
+
+  // Tool card (stage with toolName)
+  if (content.stage && content.meta?.toolName) {
+    parts.push({
+      type: 'tool',
+      toolName: content.meta.toolName,
+      label: content.meta.label ?? content.meta.toolName,
+      detail: content.meta.detail,
+      toolCallId: content.meta.toolCallId,
+      status: content.stage.status,
+      paramsPreview: content.stage.success || content.stage.error || undefined,
+    })
+  }
+
+  // Workflow card
+  if (content.workflow) {
+    parts.push({
+      type: 'workflow',
+      name: content.workflow.name ?? '',
+      title: content.workflow.title ?? content.workflow.name ?? '',
+      status: content.workflow.status ?? 'running',
+      logId: content.workflow.logId,
+      inputs: content.workflow.inputs,
+      summary: content.workflow.summary,
+    })
+  }
+
+  // Review card
+  if (content.review) {
+    parts.push({
+      type: 'review',
+      id: content.review.id,
+      reviewType: content.review.type ?? 'code',
+      title: content.review.title ?? '',
+      summary: content.review.summary ?? '',
+      status: content.review.status ?? 'pending',
+    })
+  }
+
+  // Action view
+  if (content.actionView) {
+    parts.push({
+      type: 'actionView',
+      label: content.actionView.label ?? '',
+      data: content.actionView.data,
+    })
+  }
+
+  // Asks (Q&A)
+  if (content.asks?.length) {
+    for (const a of content.asks) {
+      const options = normalizeAskOptions(a.options ?? [], t)
+      parts.push({
+        type: 'ask',
+        id: a.id ?? '',
+        question: a.question ?? '',
+        options,
+        optionActive: a.answered ? 0 : -1,
+        optionInput: '',
+        optionSelected: normalizeAskAnswer(a.answered, options),
+      })
+    }
+  }
+
+  // Suggests
+  if (content.suggests?.length) {
+    for (const s of content.suggests) {
+      parts.push({
+        type: 'suggest',
+        text: s.text ?? '',
+        checked: false,
+        icon: s.icon,
+      })
+    }
+  }
+
+  return parts
+}
+
 function contentToMessage(raw: any, _t: (key: string) => string): AgentMessage {
   const content = typeof raw.content === 'object' ? raw.content : {}
+  const images = Array.isArray(content.images)
+    ? content.images.map((img: any) =>
+        typeof img === 'string'
+          ? { name: '', url: img }
+          : {
+              name: img?.name ?? '',
+              url: img?.url ?? '',
+              size: img?.size ?? 0,
+            }
+      )
+    : undefined
+  const files = Array.isArray(content.files)
+    ? content.files.map((file: any) => {
+        const url = typeof file === 'string' ? file : (file?.url ?? '')
+        return {
+          name:
+            typeof file === 'string'
+              ? url.split('/').pop() || url
+              : file?.name || url.split('/').pop() || url,
+          url,
+          size: typeof file === 'string' ? 0 : (file?.size ?? 0),
+          type: typeof file === 'string' ? undefined : file?.type,
+        }
+      })
+    : undefined
 
-  return {
+  const msg: AgentMessage = {
     id: raw.id ?? generateId(),
     role: raw.role ?? content.role ?? 'assistant',
     content: content.text ?? undefined,
-    images: content.images?.map((url: string) => ({ name: '', url })),
-    files: content.files?.map((url: string) => ({
-      name: url.split('/').pop() || url,
-      url,
-      size: 0,
-    })),
+    images,
+    files,
     stage: content.stage ?? undefined,
     workflow: content.workflow ?? undefined,
     review: content.review ?? undefined,
     meta: content.meta ?? undefined,
-    asks: content.asks?.map((a: any) => ({
-      id: a.id ?? '',
-      question: a.question ?? '',
-      options: (a.options ?? []).map((o: any) =>
-        typeof o === 'string' ? o : (o.label ?? '')
-      ),
-      optionActive: a.answered ? 0 : -1,
-      optionInput: '',
-      optionSelected: a.answered ?? undefined,
-    })),
+    asks: content.asks?.map((a: any) => {
+      const options = normalizeAskOptions(a.options ?? [], _t)
+      return {
+        id: a.id ?? '',
+        question: a.question ?? '',
+        options,
+        optionActive: a.answered ? 0 : -1,
+        optionInput: '',
+        optionSelected: normalizeAskAnswer(a.answered, options),
+      }
+    }),
     suggests: (content.suggests ?? []).map((s: any) => ({
       text: s.text ?? '',
       checked: false,
@@ -67,6 +260,20 @@ function contentToMessage(raw: any, _t: (key: string) => string): AgentMessage {
           minute: '2-digit',
         }),
   }
+
+  // Build parts array from content (new Part-based model)
+  // If backend already sent parts, use them directly (forward compat)
+  if (
+    content.parts &&
+    Array.isArray(content.parts) &&
+    content.parts.length > 0
+  ) {
+    msg.parts = content.parts
+  } else {
+    msg.parts = buildPartsFromContent(content, _t)
+  }
+
+  return msg
 }
 
 export interface AgentChatOptions {
@@ -249,6 +456,16 @@ export function useAgentChat(
         if (msg.data?.sessionId && currentSessionId.value === 0) {
           currentSessionId.value = msg.data.sessionId
         }
+        // Remove optimistic message by socket message ID (matches the client's
+        // socket.emit('message', { id: correlationId, ... }) call.)
+        // The backend echoes back the same request ID as msg.id.
+        if (msg.id) {
+          _removeOptimistic(msg.id)
+        }
+        break
+
+      case 'sendMsgAck':
+        // Server confirmed persistence — optimistic msg already removed by sendMsgSuccess
         break
 
       case 'sessionRunning':
@@ -303,6 +520,10 @@ export function useAgentChat(
         loading.value = false
         historyLoading.value = false
         initialLoading.value = false
+        // Remove any optimistic messages on error
+        if (msg.data?.correlationId) {
+          _removeOptimistic(msg.data.correlationId)
+        }
         rejectNewSession?.(new Error(msg.msg ?? 'agent chat error'))
         pendingNewSession = null
         resolveNewSession = null
@@ -346,6 +567,9 @@ export function useAgentChat(
     loadHistory(20, oldestId, currentSessionId.value || undefined)
   }
 
+  /** Socket message ID (from emit) → optimistic message ID */
+  const _optimisticMap = new Map<string, string>()
+
   const sendMsg = async (text: string, images?: any[], files?: any[]) => {
     if (
       !text.trim() &&
@@ -363,9 +587,44 @@ export function useAgentChat(
       }
     }
     if (!sessionId) return
+
+    // ── Optimistic update: insert user message immediately ──
+    const correlationId = generateId()
+    const optimisticId = `opt-${correlationId}`
+    const parts: Part[] = []
+    if (text.trim()) {
+      parts.push({ type: 'text', text })
+    }
+    if (images?.length) {
+      for (const img of images) {
+        parts.push({
+          type: 'image',
+          name: img.name ?? '',
+          url: img.url,
+          size: img.size,
+        })
+      }
+    }
+    if (files?.length) {
+      for (const f of files) {
+        parts.push({ type: 'file', name: f.name, size: f.size, url: f.url })
+      }
+    }
+    const optimisticMsg: AgentMessage = {
+      id: optimisticId,
+      role: 'user',
+      parts,
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    }
+    messages.value = [...messages.value, optimisticMsg]
+    _optimisticMap.set(correlationId, optimisticId)
+
     loading.value = true
     socket.value?.emit('message', {
-      id: generateId(),
+      id: correlationId,
       type: 'sendMsg',
       data: {
         agentId,
@@ -381,12 +640,36 @@ export function useAgentChat(
     })
   }
 
+  /** Remove optimistic message by socket message ID */
+  const _removeOptimistic = (msgId: string) => {
+    const optId = _optimisticMap.get(msgId)
+    if (optId) {
+      messages.value = messages.value.filter((m) => m.id !== optId)
+      _optimisticMap.delete(msgId)
+    }
+  }
+
   const clearMessages = () => {
     if (!authenticated.value) return
     socket.value?.emit('message', {
       id: generateId(),
       type: 'clearMsgs',
       data: { agentId },
+    })
+  }
+
+  /**
+   * 回答 ask 问题（不创建 user message、不切 turn）。
+   * 前端仅更新 ask 组件状态，后端更新 DB 并继续 workflow。
+   */
+  const answerAsk = (msgId: string, text: string) => {
+    if (!authenticated.value || !socket.value) return
+    const sessionId = currentSessionId.value
+    if (!sessionId) return
+    socket.value.emit('message', {
+      id: generateId(),
+      type: 'answerAsk',
+      data: { agentId, sessionId, msgId, text },
     })
   }
 
@@ -445,6 +728,14 @@ export function useAgentChat(
     return sid > 0 ? (sessionRunningMap.value[sid] ?? false) : false
   })
 
+  const setSessionRunningForTest = (sessionId: number, running: boolean) => {
+    if (sessionId <= 0) return
+    sessionRunningMap.value = {
+      ...sessionRunningMap.value,
+      [sessionId]: !!running,
+    }
+  }
+
   onBeforeUnmount(disconnect)
 
   return {
@@ -460,11 +751,13 @@ export function useAgentChat(
     connect,
     disconnect,
     sendMsg,
+    answerAsk,
     clearMessages,
     resetSession,
     newSession,
     switchSession,
     loadHistory,
     loadMoreHistory,
+    setSessionRunningForTest,
   }
 }

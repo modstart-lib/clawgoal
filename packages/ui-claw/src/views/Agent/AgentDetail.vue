@@ -41,9 +41,9 @@ async function loadAgent(id: string) {
 }
 
 onMounted(async () => {
+  testActionSet('page.ready', () => {})
   await loadAgent(agentId.value)
   systemWs.on('claw:agent:updated', onAgentUpdated)
-  testActionSet('page.ready', () => {})
 })
 
 onUnmounted(() => {

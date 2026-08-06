@@ -41,7 +41,6 @@ const editorLanguage = computed<Language>(() => {
     :open="open"
     :title="$t('settingFile.editFile')"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :confirm-loading="saving"
     :ok-text="$t('common.save')"
     :cancel-text="$t('common.cancel')"

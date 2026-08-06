@@ -126,7 +126,6 @@ watch(
     :open="open"
     :title="$t('claw.cron.detailTitle')"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @cancel="emit('update:open', false)"
   >
@@ -288,7 +287,7 @@ watch(
                 <div
                   v-for="log in logs"
                   :key="log.id"
-                  class="flex items-center gap-2 text-sm bg-gray-50 dark:bg-gray-700 rounded-lg px-3 py-2"
+                  class="flex items-center gap-2 text-sm bg-gray-50 dark:bg-gray-700 rounded-lg px-3 py-2 flex-wrap"
                 >
                   <CircleCheck
                     v-if="log.success"
@@ -309,6 +308,7 @@ watch(
                     ><DatetimeViewer :value="log.time"
                   /></span>
                   <span
+                    class="min-w-0 break-all"
                     :class="
                       log.success
                         ? 'text-green-600 dark:text-green-400'
@@ -337,7 +337,6 @@ watch(
     v-model:open="liveLogVisible"
     :title="$t('claw.cron.liveLogTitle')"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     :keyboard="false"
     :mask-closable="false"

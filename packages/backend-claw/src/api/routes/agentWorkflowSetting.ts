@@ -12,6 +12,7 @@ import {
 } from '../../kernel/clawWorkflowService.js'
 import { extractUserWorkflowInputSchema } from '../../kernel/workflowInputSchema.js'
 import { getClawWorkflowStore } from '../../storage/workflowStore.js'
+import { agentManager } from '../../agent/index.js'
 
 const router: ExpressRouter = Router()
 
@@ -52,6 +53,10 @@ function hasAgentWorkflowSetting(input: {
     input.agentId,
     input.workflowName
   )
+}
+
+function isExternalToolAgent(agentId: number): boolean {
+  return agentManager.get(agentId)?.agentType === 'externalTool'
 }
 
 function formatSettingRecord(
@@ -108,6 +113,9 @@ router.post(
     const { agentId } = req.body ?? {}
     if (!agentId)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.agentIdRequired'))
+    if (isExternalToolAgent(Number(agentId))) {
+      return success(res, { records: [] })
+    }
     ensureAgentBuiltinWorkflowSettings({
       tenantId,
       userId,
@@ -146,6 +154,9 @@ router.post(
     const { agentId } = req.body ?? {}
     if (!agentId)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.agentIdRequired'))
+    if (isExternalToolAgent(Number(agentId))) {
+      return success(res, { records: [] })
+    }
     ensureAgentBuiltinWorkflowSettings({
       tenantId,
       userId,
@@ -185,6 +196,13 @@ router.post(
     const { agentId, workflowName, workflowNames } = req.body ?? {}
     if (!agentId)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.agentIdRequired'))
+    if (isExternalToolAgent(Number(agentId))) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        t('claw.externalAgentBuiltinFeatureUnsupported')
+      )
+    }
     const names = [
       ...(Array.isArray(workflowNames) ? workflowNames : []),
       ...(workflowName ? [workflowName] : []),
@@ -273,6 +291,13 @@ router.post(
     } = req.body ?? {}
     if (!agentId)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.agentIdRequired'))
+    if (isExternalToolAgent(Number(agentId))) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        t('claw.externalAgentBuiltinFeatureUnsupported')
+      )
+    }
     ensureAgentBuiltinWorkflowSettings({
       tenantId,
       userId,
@@ -361,6 +386,13 @@ router.post(
     const { agentId, workflowName } = req.body ?? {}
     if (!agentId)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.agentIdRequired'))
+    if (isExternalToolAgent(Number(agentId))) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        t('claw.externalAgentBuiltinFeatureUnsupported')
+      )
+    }
     const name = String(workflowName ?? '').trim()
     if (!name)
       return error(
@@ -404,6 +436,13 @@ router.post(
     const { agentId, workflowName, inputs } = req.body ?? {}
     if (!agentId)
       return error(res, ResponseCodes.DEFAULT_ERROR, t('claw.agentIdRequired'))
+    if (isExternalToolAgent(Number(agentId))) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        t('claw.externalAgentBuiltinFeatureUnsupported')
+      )
+    }
     if (!String(workflowName ?? '').trim())
       return error(
         res,

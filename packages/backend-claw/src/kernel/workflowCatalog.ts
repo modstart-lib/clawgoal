@@ -32,8 +32,6 @@ export interface ClawWorkflowRecord {
 
 function titleForWorkflow(agent: Agent, key: string): string {
   if (agent.roleName === 'programer' && key === 'coder') return '程序员 / 编码'
-  if (agent.roleName === 'programer' && key === 'merger')
-    return '程序员 / 审核合并'
   return `${agent.title} / ${key}`
 }
 
@@ -43,7 +41,7 @@ function buildBuiltinWorkflow(
   workflow: AgentWorkflowDefinition
 ): ClawWorkflowRecord {
   const workflowName = `${agent.roleName}.${key}`
-  const continuationOnly = agent.roleName === 'programer' && key === 'merger'
+  const continuationOnly = false
   const startInputFields = inputSchemaForAgentWorkflow(agent, key, workflow)
   const data = buildWorkflowData(workflow.graph, {
     startInputFields,

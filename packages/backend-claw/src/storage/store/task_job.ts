@@ -17,8 +17,6 @@ export interface ClawTaskJobRow {
   user_id: number
   agent_id: number
   task_id: number
-  task_objective_id: number
-  task_key_result_id: number
   source_agent_id: number
   sort: number
   /** draft草稿 | ready就绪 | asking待反馈 | running进行中 | success成功 | fail失败 | canceled已取消 */
@@ -33,8 +31,6 @@ export interface InsertClawTaskJobInput {
   userId: number
   agentId: number
   taskId?: number
-  taskObjectiveId?: number
-  taskKeyResultId?: number
   sourceAgentId?: number
   sort?: number
   status?: TaskJobStatus

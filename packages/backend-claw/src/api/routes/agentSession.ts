@@ -15,22 +15,23 @@
 
 import { Router } from 'express'
 import type { AuthRequest } from '../../../../backend/src/api/middlewares/auth.js'
-import { apiHandler } from '../../../../backend/src/utils/api.js'
 import { ResponseCodes } from '../../../../backend/src/api/types/constants.js'
+import { apiHandler } from '../../../../backend/src/utils/api.js'
+import { safeJsonParse } from '../../../../backend/src/utils/json.js'
 import { error, success } from '../../../../backend/src/utils/response.js'
 import { userTempFileFromContent } from '../../../../backend/src/utils/userTempFile.js'
-import { safeJsonParse } from '../../../../backend/src/utils/json.js'
-import type { AgentMessageContent } from '../../storage/store/agentMessage.js'
-import { clawDb } from '../../storage/store/index.js'
+import { runningSessions } from '../../kernel/model.js'
+import { clearExternalAgentAsks } from '../../kernel/externalAgentAsk.js'
+import { useI18n } from '../../locale/index.js'
 import {
   createNewSession,
   switchSession,
 } from '../../storage/sessionManager.js'
-import { runningSessions } from '../../kernel/model.js'
-import { useI18n } from '../../locale/index.js'
+import type { AgentMessageContent } from '../../storage/store/agentMessage.js'
+import { clawDb } from '../../storage/store/index.js'
 import {
-  readSessionLog,
   deleteSessionLogFile,
+  readSessionLog,
   writeSessionLogEvent,
 } from '../../storage/store/sessionLogWriter.js'
 
@@ -181,6 +182,8 @@ router.post(
     clawDb.deleteAgentMessageRawBySession(sessionId)
     // 同步删除会话 JSON Lines 日志文件
     deleteSessionLogFile(sessionId)
+    // 清理该会话中挂起的外部 agent 反问（避免执行器悬挂等待）
+    clearExternalAgentAsks(row.agent_id, sessionId)
     return success(res, null)
   })
 )

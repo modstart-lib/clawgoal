@@ -71,7 +71,6 @@ watch(
     :open="modalOpen"
     :title="t('markdownField.editTitle')"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @cancel="handleCancel"
   >

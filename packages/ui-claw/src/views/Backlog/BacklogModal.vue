@@ -229,7 +229,6 @@ function handleCancel() {
     :title="modalTitle"
     :confirm-loading="saving"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="handleCancel"
   >
     <div class="space-y-4 py-2">

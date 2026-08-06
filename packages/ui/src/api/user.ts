@@ -1,4 +1,5 @@
 import apiClient from './client'
+import { createSharedRequest } from '@/utils/shareRequest'
 
 export interface UserRecord {
   id: number
@@ -48,3 +49,11 @@ export const editUser = async (data: {
 export const deleteUser = async (id: number): Promise<void> => {
   await apiClient.post('/user/delete', { id })
 }
+
+/** 获取全部用户列表（无分页，供选择器使用） */
+export const listAllUsers = createSharedRequest(
+  async (): Promise<UserRecord[]> => {
+    const res = await apiClient.post('/user/listAll', {})
+    return res.data.data?.records ?? []
+  }
+)

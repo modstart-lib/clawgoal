@@ -3,17 +3,6 @@
  * 所有存储后端（SQLite、内存、远程等）均需实现此接口。
  */
 
-import type {
-  AddKeyResultInput,
-  AddObjectiveFocusInput,
-  AddObjectiveInput,
-  KeyResultRow,
-  ObjectiveFocusRow,
-  ObjectiveRow,
-  UpdateKeyResultInput,
-  UpdateObjectiveFocusInput,
-  UpdateObjectiveInput,
-} from './objective.js'
 import type { AgentMessageItem } from './agentMessage.js'
 import type {
   AddAgentInput,
@@ -23,7 +12,6 @@ import type {
   AddFileInput,
   AddMcpInput,
   AddWorkspaceHostInput,
-  AddWorkspaceHostExecuteLogInput,
   AddBacklogInput,
   AddEventInput,
   AddProjectInput,
@@ -47,9 +35,6 @@ import type {
   InsertCronLogInput,
   InsertWikiSyncLogInput,
   McpRow,
-  PaginateExecuteLogInput,
-  UpdateWorkspaceHostExecuteLogInput,
-  WorkspaceHostExecuteLogRow,
   WorkspaceHostRow,
   WorkspaceHostSystemInfoInput,
   BacklogRow,
@@ -338,11 +323,6 @@ export interface IClawStore {
     options?: { projectId?: number }
   ): Record<string, number>
   findTaskById(id: number): ClawTaskRow | undefined
-  findTasksByKeyResultId(
-    tenantId: number,
-    userId: number,
-    keyResultId: number
-  ): ClawTaskRow[]
   insertTask(input: InsertClawTaskInput): ClawTaskRow
   updateTask(id: number, input: UpdateClawTaskInput): void
   deleteTask(id: number): boolean
@@ -390,70 +370,6 @@ export interface IClawStore {
     input: WorkspaceHostSystemInfoInput
   ): void
   deleteWorkspaceHost(id: number): boolean
-
-  // ─── WorkspaceHost Execute Log ───────────────────────────────────────────
-
-  insertWorkspaceHostExecuteLog(
-    input: AddWorkspaceHostExecuteLogInput
-  ): WorkspaceHostExecuteLogRow
-  findWorkspaceHostExecuteLogById(
-    id: number
-  ): WorkspaceHostExecuteLogRow | undefined
-  updateWorkspaceHostExecuteLog(
-    id: number,
-    input: UpdateWorkspaceHostExecuteLogInput
-  ): void
-  paginateWorkspaceHostExecuteLogs(input: PaginateExecuteLogInput): {
-    records: WorkspaceHostExecuteLogRow[]
-    total: number
-  }
-  deleteWorkspaceHostExecuteLog(id: number): boolean
-
-  // ─── Objective ────────────────────────────────────────────────────────────
-
-  findAllObjectives(
-    tenantId: number,
-    userId: number,
-    options?: { projectId?: number }
-  ): ObjectiveRow[]
-  findObjectiveById(id: number): ObjectiveRow | undefined
-  insertObjective(input: AddObjectiveInput): ObjectiveRow
-  updateObjective(id: number, input: UpdateObjectiveInput): void
-  deleteObjective(id: number): boolean
-
-  // ─── KeyResult ────────────────────────────────────────────────────────
-
-  findAllKeyResults(
-    tenantId: number,
-    userId: number,
-    options?: {
-      objectiveId?: number
-      status?: string
-      page?: number
-      pageSize?: number
-    }
-  ): { items: KeyResultRow[]; total: number }
-  findKeyResultsByObjectiveId(objectiveId: number): KeyResultRow[]
-  findKeyResultById(id: number): KeyResultRow | undefined
-  insertKeyResult(input: AddKeyResultInput): KeyResultRow
-  updateKeyResult(id: number, input: UpdateKeyResultInput): void
-  deleteKeyResult(id: number): boolean
-
-  // ─── Objective Focus ──────────────────────────────────────────────────────
-
-  findLatestFocus(
-    tenantId: number,
-    userId: number
-  ): ObjectiveFocusRow | undefined
-  findAllFocuses(
-    tenantId: number,
-    userId: number,
-    limit?: number
-  ): ObjectiveFocusRow[]
-  findObjectiveFocusById(id: number): ObjectiveFocusRow | undefined
-  insertObjectiveFocus(input: AddObjectiveFocusInput): ObjectiveFocusRow
-  updateObjectiveFocus(id: number, input: UpdateObjectiveFocusInput): void
-  deleteObjectiveFocus(id: number): boolean
 
   // ─── Project ──────────────────────────────────────────────────────────────
 

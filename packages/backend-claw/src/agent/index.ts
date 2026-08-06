@@ -31,6 +31,7 @@ import type {
   AgentWorkflowInputField,
   AgentWorkflowDefinition,
   ChatConfig,
+  ExternalAgentConfig,
   ModelBehaviorConfig,
   ModelRef,
   ModelSlots,
@@ -48,6 +49,48 @@ const BUNDLED_ROLES_DIR = path.join(__dirname, 'roles')
 /** 用户自定义角色目录（项目 data/ 下，优先级高于内置） */
 
 const USER_ROLES_DIR = resolvePath('data/agentRoles')
+
+const EXTERNAL_TOOL_ROLE_NAME = 'externalTool'
+
+const EXTERNAL_TOOL_CONFIG: RoleConfig = {
+  name: EXTERNAL_TOOL_ROLE_NAME,
+  title: 'External Agent Tool',
+  description: 'Handle chat turns through a workspace host Agent Tool.',
+  model: {
+    temperature: 0.3,
+    maxTokens: 4096,
+  },
+  capabilities: {
+    tools: [],
+    skills: [],
+    mcps: [],
+  },
+  permissions: {
+    globalMemoryRead: false,
+    globalMemoryUpdate: false,
+  },
+  models: {},
+}
+
+function normalizeExternalAgentConfig(
+  raw: unknown
+): ExternalAgentConfig | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  const workspaceHostId = Number(obj['workspaceHostId'])
+  const aiExecutorName = String(obj['aiExecutorName'] ?? '').trim()
+  const workdir = String(obj['workdir'] ?? '').trim()
+  const defaultModel = String(obj['defaultModel'] ?? 'default').trim()
+  if (!Number.isFinite(workspaceHostId) || !aiExecutorName || !workdir) {
+    return null
+  }
+  return {
+    workspaceHostId,
+    aiExecutorName,
+    workdir,
+    defaultModel: defaultModel || 'default',
+  }
+}
 
 // ─── Role loader ─────────────────────────────────────────────────────────────
 
@@ -544,7 +587,12 @@ function loadAgentsFromDb(
     []
 
   for (const row of rows) {
-    const baseConfig = roles.get(row.role_name)
+    const agentType =
+      row.agent_type === 'externalTool' ? 'externalTool' : 'builtin'
+    const baseConfig =
+      agentType === 'externalTool'
+        ? EXTERNAL_TOOL_CONFIG
+        : roles.get(row.role_name)
     if (!baseConfig) {
       logger.warn(
         `Agent "${row.title}" references unknown role "${row.role_name}", skipping`
@@ -559,7 +607,10 @@ function loadAgentsFromDb(
     }
     const overrides = rawConfig as AddAgentOptions['overrides']
 
-    const config = mergeConfig(baseConfig, overrides, defaultModel)
+    const config =
+      agentType === 'externalTool'
+        ? EXTERNAL_TOOL_CONFIG
+        : mergeConfig(baseConfig, overrides, defaultModel)
     results.push({
       agent: {
         id: row.id,
@@ -584,6 +635,19 @@ function loadAgentsFromDb(
         webhookToken: row.webhook_token ?? null,
         createdAt: new Date(row.created_at),
         projectId: row.project_id ?? null,
+        agentType,
+        externalConfig:
+          agentType === 'externalTool'
+            ? normalizeExternalAgentConfig(
+                row.external_config
+                  ? safeJsonParse(
+                      row.external_config,
+                      null,
+                      'agent.externalConfig'
+                    )
+                  : null
+              )
+            : null,
         param: row.param
           ? safeJsonParse(
               row.param,
@@ -789,17 +853,33 @@ export class AgentManager {
   async create(opts: AddAgentOptions): Promise<Agent> {
     this.ensureInit()
 
-    const baseConfig = this.roles.get(opts.roleName)
+    const agentType = opts.agentType ?? 'builtin'
+    const roleName =
+      agentType === 'externalTool'
+        ? EXTERNAL_TOOL_ROLE_NAME
+        : String(opts.roleName ?? '').trim()
+    const externalConfig =
+      agentType === 'externalTool'
+        ? normalizeExternalAgentConfig(opts.externalConfig)
+        : null
+    if (agentType === 'externalTool' && !externalConfig) {
+      throw new Error('External agent config is required.')
+    }
+
+    const baseConfig =
+      agentType === 'externalTool'
+        ? EXTERNAL_TOOL_CONFIG
+        : this.roles.get(roleName)
     if (!baseConfig) {
       throw new Error(
-        `Role "${opts.roleName}" not found. Available: ${this.listRoles()
+        `Role "${roleName}" not found. Available: ${this.listRoles()
           .map((r) => r.name)
           .join(', ')}`
       )
     }
 
     // supervisor 角色只能存在一个
-    if (opts.roleName === 'supervisor') {
+    if (roleName === 'supervisor') {
       const existing = agentDb.findSystemAgent()
       if (existing) {
         throw new Error('Supervisor already exists and cannot be duplicated.')
@@ -807,11 +887,14 @@ export class AgentManager {
     }
 
     // 非 supervisor 角色必须有 projectId
-    if (opts.roleName !== 'supervisor' && !opts.projectId) {
+    if (roleName !== 'supervisor' && !opts.projectId) {
       throw new Error('Project is required for non-supervisor agents.')
     }
 
-    const config = mergeConfig(baseConfig, opts.overrides, this.defaultModel)
+    const config =
+      agentType === 'externalTool'
+        ? EXTERNAL_TOOL_CONFIG
+        : mergeConfig(baseConfig, opts.overrides, this.defaultModel)
 
     // rawConfig 仅保存 overrides；渠道状态（_telegramToken 等）由渠道层自行写入
     const rawConfig: Record<string, unknown> = {
@@ -828,13 +911,15 @@ export class AgentManager {
         tenantId: opts.tenantId,
         userId: opts.userId,
         title: opts.name,
-        roleName: opts.roleName,
+        roleName,
         enable: opts.enable !== false,
         avatar: resolvedAvatar ?? undefined,
         avatarConfig: opts.avatarConfig,
         config: rawConfig,
         param: opts.param ?? null,
         projectId: opts.projectId,
+        agentType,
+        externalConfig,
       })
       dbId = row.id
     } catch {
@@ -848,7 +933,7 @@ export class AgentManager {
       userId: opts.userId,
       title: opts.name,
       description: opts.overrides?.description ?? config.description ?? null,
-      roleName: opts.roleName,
+      roleName,
       config,
       active: opts.enable !== false,
       workStatus: 'idle',
@@ -859,6 +944,8 @@ export class AgentManager {
       webhookToken: null,
       param: opts.param ?? {},
       projectId: opts.projectId ?? null,
+      agentType,
+      externalConfig,
       createdAt: new Date(),
     }
 
@@ -1035,6 +1122,7 @@ export class AgentManager {
       webhookEnable?: boolean
       webhookToken?: string | null
       projectId?: number | null
+      externalConfig?: ExternalAgentConfig | null
     }
   ): Agent {
     this.ensureInit()
@@ -1059,6 +1147,16 @@ export class AgentManager {
       }
       agent.projectId = input.projectId ?? null
     }
+    if ('externalConfig' in input) {
+      if (agent.agentType !== 'externalTool') {
+        throw new Error('Only external agents can update external config.')
+      }
+      const nextExternalConfig = normalizeExternalAgentConfig(
+        input.externalConfig
+      )
+      if (!nextExternalConfig) throw new Error('Invalid external agent config.')
+      agent.externalConfig = nextExternalConfig
+    }
 
     try {
       agentDb.update(id, {
@@ -1074,6 +1172,9 @@ export class AgentManager {
           ? { webhookToken: input.webhookToken }
           : {}),
         ...('projectId' in input ? { projectId: input.projectId } : {}),
+        ...('externalConfig' in input
+          ? { externalConfig: agent.externalConfig }
+          : {}),
       })
       logger.info(`Agent "${agent.title}" (${id}): basic info updated`)
     } catch (err) {
@@ -1096,6 +1197,9 @@ export class AgentManager {
     const agent = this.agents.get(id)
     if (!agent) {
       throw new Error(`Agent "${id}" 不存在`)
+    }
+    if (agent.agentType === 'externalTool') {
+      throw new Error('External agents do not support role config overrides.')
     }
     const baseConfig = this.roles.get(agent.roleName)
     if (!baseConfig) {

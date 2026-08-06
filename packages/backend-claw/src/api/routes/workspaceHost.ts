@@ -7,9 +7,9 @@
  *   POST /workspaceHost/edit           — 更新工作主机
  *   POST /workspaceHost/delete         — 删除工作主机
  *   POST /workspaceHost/resetToken     — 重置连接 Token
- *   POST /workspaceHost/aiExecutor/setEnable — 启用/禁用 AI 执行器
- *   POST /workspaceHost/aiExecutor/model/setEnable — 启用/禁用 AI 执行器模型
- *   POST /workspaceHost/requestSync    — 请求同步 AI 执行器列表
+ *   POST /workspaceHost/aiExecutor/setEnable — 启用/禁用 Agent工具
+ *   POST /workspaceHost/aiExecutor/model/setEnable — 启用/禁用 Agent工具模型
+ *   POST /workspaceHost/requestSync    — 请求同步 Agent工具列表
  */
 
 import { Router } from 'express'
@@ -22,21 +22,15 @@ import { safeJsonParse } from '../../../../backend/src/utils/json.js'
 import { useI18n } from '../../locale/index.js'
 import { LOCAL_WORKSPACE_HOST_ID } from '../../workspaceHost/controller.js'
 import { localWorkspaceHostController } from '../../workspaceHost/localController.js'
-import { RemoteWorkspaceHostController } from '../../workspaceHost/wsController.js'
+import { RemoteWorkspaceHostController } from '../../workspaceHost/remoteController.js'
 import { getClawWorkspaceHostWs } from '../../index.js'
 import { clawDb } from '../../storage/store/index.js'
-import {
-  readExecuteLogFile,
-  deleteExecuteLogFile,
-  getExecuteLogFileSize,
-} from '../../storage/store/workspaceHostExecuteLogWrite.js'
 import type {
   AddWorkspaceHostInput,
   WorkspaceHostRow,
   AiExecutorInfo,
   UpdateWorkspaceHostInput,
 } from '../../storage/store/types.js'
-import type { PaginateExecuteLogInput } from '../../storage/store/workspaceHostExecuteLog.js'
 
 const router: Router = Router()
 
@@ -438,97 +432,6 @@ router.post(
       userId
     )
     return success(res, { sent })
-  })
-)
-
-// ─── WorkspaceHost Execute Log ─────────────────────────────────────────────
-
-/**
- * @Api /api/claw/workspaceHost/executeLog/paginate
- * @Summary Paginate workspaceHost execute logs
- * @BodyParam page number Page number (default 1)
- * @BodyParam pageSize number Page size (default 20)
- * @BodyParam keyword string? Search keyword
- * @BodyParam status string? Filter by status (running|success|fail)
- * @BodyParam workspaceHostId number? Filter by workspaceHost id
- * @ReturnDataExample {"records":[{"id":1,"aiExecutorName":"opencode","status":"success"}],"total":1}
- */
-router.post(
-  '/claw/workspaceHost/executeLog/paginate',
-  apiHandler(async (req, res) => {
-    const userId = (req as unknown as AuthRequest).user.userId
-    const tenantId = (req as unknown as AuthRequest).user.tenantId
-    const { page, pageSize, keyword, status, workspaceHostId } =
-      req.body as PaginateExecuteLogInput & {
-        page?: number
-        pageSize?: number
-      }
-    const input: PaginateExecuteLogInput = {
-      tenantId,
-      userId,
-      page: page ?? 1,
-      pageSize: pageSize ?? 20,
-      keyword,
-      status: status as any,
-      workspaceHostId,
-    }
-    const result = clawDb.paginateWorkspaceHostExecuteLogs(input)
-    return success(res, result)
-  })
-)
-
-/**
- * @Api /api/claw/workspaceHost/executeLog/get
- * @Summary Get workspaceHost execute log detail (with file content)
- * @BodyParam id number Log record ID
- * @ReturnDataExample {"record":{"id":1,"aiExecutorName":"opencode","status":"success"},"logLines":[]}
- */
-router.post(
-  '/claw/workspaceHost/executeLog/get',
-  apiHandler(async (req, res) => {
-    const { id } = req.body as { id: number }
-    const { t } = useI18n(req)
-    if (!id) {
-      return error(res, ResponseCodes.DEFAULT_ERROR, t('idRequired'))
-    }
-    const record = clawDb.findWorkspaceHostExecuteLogById(id)
-    if (!record) {
-      return error(
-        res,
-        ResponseCodes.DEFAULT_ERROR,
-        t('claw.executeLogNotFound')
-      )
-    }
-    const logLines = readExecuteLogFile(id)
-    const fileSize = getExecuteLogFileSize(id)
-    return success(res, { record, logLines, fileSize })
-  })
-)
-
-/**
- * @Api /api/claw/workspaceHost/executeLog/delete
- * @Summary Delete workspaceHost execute log
- * @BodyParam id number Log record ID
- * @ReturnDataExample {"success":true}
- */
-router.post(
-  '/claw/workspaceHost/executeLog/delete',
-  apiHandler(async (req, res) => {
-    const { id } = req.body as { id: number }
-    const { t } = useI18n(req)
-    if (!id) {
-      return error(res, ResponseCodes.DEFAULT_ERROR, t('idRequired'))
-    }
-    const ok = clawDb.deleteWorkspaceHostExecuteLog(id)
-    if (!ok) {
-      return error(
-        res,
-        ResponseCodes.DEFAULT_ERROR,
-        t('claw.executeLogNotFound')
-      )
-    }
-    deleteExecuteLogFile(id)
-    return success(res, null, t('claw.workspaceHostDeleted'))
   })
 )
 

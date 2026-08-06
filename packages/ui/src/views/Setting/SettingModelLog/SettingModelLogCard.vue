@@ -193,26 +193,28 @@ async function handleShare() {
           >
         </div>
         <div
-          class="flex items-center gap-4 text-xs text-gray-500 flex-shrink-0"
+          class="flex items-center gap-4 text-xs text-gray-500 min-w-0 flex-wrap"
         >
-          <span class="flex items-center gap-1 font-medium text-gray-700">
-            <Cpu class="w-3.5 h-3.5" />
+          <span
+            class="flex items-center gap-1 font-medium text-gray-700 truncate min-w-0"
+          >
+            <Cpu class="w-3.5 h-3.5 shrink-0" />
             {{ props.record.name || '-' }} /
             {{ props.record.provider || 'N/A' }} / {{ props.record.model }}
           </span>
-          <span class="flex items-center gap-1">
+          <span class="flex items-center gap-1 shrink-0">
             <Clock class="w-3.5 h-3.5" />
             {{ props.record.durationMs }} ms
           </span>
           <span
-            class="flex items-center gap-1"
+            class="flex items-center gap-1 shrink-0"
             title="Tokens: Total (Prompt / Completion)"
           >
             <Database class="w-3.5 h-3.5" />
             {{ props.record.totalTokens }} ({{ props.record.promptTokens }} /
             {{ props.record.completionTokens }})
           </span>
-          <span class="flex items-center gap-1 text-gray-400">
+          <span class="flex items-center gap-1 text-gray-400 shrink-0">
             <Calendar class="w-3.5 h-3.5" />
             {{ props.record.createdAt }}
           </span>
@@ -255,7 +257,10 @@ async function handleShare() {
     </div>
 
     <!-- 请求与返回两栏 - 展开时显示 -->
-    <div v-if="expanded" class="grid grid-cols-2 divide-x divide-gray-100">
+    <div
+      v-if="expanded"
+      class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-gray-100"
+    >
       <!-- 左侧：解析后的易读数据 -->
       <div class="p-4 flex flex-col gap-4" @click.stop>
         <div>
@@ -373,10 +378,10 @@ async function handleShare() {
                   @click.stop="copyText(JSON.stringify(call, null, 2))"
                 />
                 <div
-                  class="flex items-center gap-1 font-medium text-purple-700 text-xs mb-1"
+                  class="flex items-center gap-1 font-medium text-purple-700 text-xs mb-1 min-w-0"
                 >
-                  <Zap class="w-3.5 h-3.5 text-purple-500" />
-                  {{ call.name }}
+                  <Zap class="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                  <span class="truncate">{{ call.name }}</span>
                 </div>
                 <JSONViewer
                   :value="call.arguments"

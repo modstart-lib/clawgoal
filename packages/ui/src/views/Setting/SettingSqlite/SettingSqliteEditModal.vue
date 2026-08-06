@@ -36,7 +36,6 @@ function blobLabel(val: any): string {
     :open="open"
     :title="$t('settingSqlite.editRecord')"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :confirm-loading="saving"
     :ok-text="$t('common.save')"
     :cancel-text="$t('common.cancel')"

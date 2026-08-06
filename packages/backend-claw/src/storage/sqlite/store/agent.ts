@@ -62,10 +62,10 @@ export class SqliteClawAgentStore {
   insert(input: AddAgentInput): AgentRow {
     const hasId = input.id != null
     const sql = hasId
-      ? `INSERT OR REPLACE INTO claw_agent (id, created_at, updated_at, tenant_id, user_id, title, role_name, is_system, enable, status, description, avatar, config, channel_ids, webhook_enable, webhook_token, avatar_config, param, project_id)
-         VALUES ($id, datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $title, $roleName, $isSystem, $enable, $status, $description, $avatar, $config, $channelIds, $webhookEnable, $webhookToken, $avatarConfig, $param, $projectId)`
-      : `INSERT INTO claw_agent (created_at, updated_at, tenant_id, user_id, title, role_name, is_system, enable, status, description, avatar, config, channel_ids, webhook_enable, webhook_token, avatar_config, param, project_id)
-         VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $title, $roleName, $isSystem, $enable, $status, $description, $avatar, $config, $channelIds, $webhookEnable, $webhookToken, $avatarConfig, $param, $projectId)`
+      ? `INSERT OR REPLACE INTO claw_agent (id, created_at, updated_at, tenant_id, user_id, title, role_name, is_system, enable, status, description, avatar, config, channel_ids, webhook_enable, webhook_token, avatar_config, param, project_id, agent_type, external_config)
+         VALUES ($id, datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $title, $roleName, $isSystem, $enable, $status, $description, $avatar, $config, $channelIds, $webhookEnable, $webhookToken, $avatarConfig, $param, $projectId, $agentType, $externalConfig)`
+      : `INSERT INTO claw_agent (created_at, updated_at, tenant_id, user_id, title, role_name, is_system, enable, status, description, avatar, config, channel_ids, webhook_enable, webhook_token, avatar_config, param, project_id, agent_type, external_config)
+         VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $title, $roleName, $isSystem, $enable, $status, $description, $avatar, $config, $channelIds, $webhookEnable, $webhookToken, $avatarConfig, $param, $projectId, $agentType, $externalConfig)`
     const stmt = this.sql(sql)
     const info = stmt.run({
       ...(hasId ? { id: input.id } : {}),
@@ -89,6 +89,11 @@ export class SqliteClawAgentStore {
         : null,
       param: input.param != null ? JSON.stringify(input.param) : null,
       projectId: input.projectId ?? null,
+      agentType: input.agentType ?? 'builtin',
+      externalConfig:
+        input.externalConfig != null
+          ? JSON.stringify(input.externalConfig)
+          : null,
     })
     return this.findById(Number(info.lastInsertRowid))!
   }
@@ -145,6 +150,17 @@ export class SqliteClawAgentStore {
     if ('projectId' in input) {
       fields.push('project_id = $projectId')
       params.projectId = input.projectId ?? null
+    }
+    if (input.agentType != null) {
+      fields.push('agent_type = $agentType')
+      params.agentType = input.agentType
+    }
+    if ('externalConfig' in input) {
+      fields.push('external_config = $externalConfig')
+      params.externalConfig =
+        input.externalConfig != null
+          ? JSON.stringify(input.externalConfig)
+          : null
     }
 
     if (fields.length === 0) return

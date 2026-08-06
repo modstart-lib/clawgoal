@@ -51,11 +51,6 @@ export async function detectIntent(
 
   // ── Case 1: workflow is paused — check if user wants to terminate or restore ──
   if (wfState.mode === 'paused') {
-    if (_isReviewDecisionIntent(userMessage)) {
-      return { type: 'continue_workflow' }
-    }
-
-    // Check for explicit "restore previous workflow" intent
     if (wfState.stack && wfState.stack.length > 0) {
       if (_isRestorePreviousIntent(userMessage)) {
         return { type: 'restore_previous_workflow' }
@@ -101,8 +96,8 @@ export async function detectIntent(
     return 'chat'
   }
 
-  const mentionedWorkflow = workflowEntries.find(([name]) =>
-    userMessage.includes(name)
+  const mentionedWorkflow = workflowEntries.find(
+    ([name]) => userMessage === name
   )
   if (mentionedWorkflow) {
     return { type: 'start_workflow', workflowName: mentionedWorkflow[0] }
@@ -138,54 +133,18 @@ export async function detectIntent(
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
 /**
- * Simple keyword-based detection for "restore previous workflow" intent.
- * Avoids an LLM call for clear phrasing.
+ * Exact command detection for "restore previous workflow" intent.
  */
 function _isRestorePreviousIntent(text: string): boolean {
-  const lower = text.toLowerCase()
-  const patterns = [
+  const normalized = text.trim()
+  return new Set([
     '回到上一个任务',
     '回到上个任务',
     '恢复上一个',
     '恢复上一个任务',
     '继续上一个任务',
     '之前的任务',
-  ]
-  return patterns.some((p) => lower.includes(p))
-}
-
-/**
- * Detect whether the user message expresses a review decision (approve/reject/cancel)
- * on the current code review or merge request workflow.
- *
- * A two-stage keyword check is used:
- *   1. The message must reference a review target (e.g. 审核, 合并, 代码, audit, merge).
- *   2. The message must also contain a decision verb (e.g. 批准, 通过, 拒绝, approve, reject).
- *
- * @param text - The raw user message text.
- * @returns `true` if the user is making a review decision, `false` otherwise.
- */
-function _isReviewDecisionIntent(text: string): boolean {
-  const lower = text.toLowerCase()
-  const hasReviewTarget =
-    lower.includes('审核') ||
-    lower.includes('合并') ||
-    lower.includes('变更') ||
-    lower.includes('修改') ||
-    lower.includes('代码') ||
-    lower.includes('audit') ||
-    lower.includes('merge')
-  if (!hasReviewTarget) return false
-  return (
-    lower.includes('批准') ||
-    lower.includes('通过') ||
-    lower.includes('拒绝') ||
-    lower.includes('取消') ||
-    lower.includes('不合并') ||
-    lower.includes('approve') ||
-    lower.includes('reject') ||
-    lower.includes('cancel')
-  )
+  ]).has(normalized)
 }
 
 /**
@@ -197,13 +156,15 @@ async function _detectTerminateIntent(
   _agentContext: AgentContext,
   userMessage: string
 ): Promise<boolean> {
-  return _isTerminateKeyword(userMessage)
+  return _isTerminateCommand(userMessage)
 }
 
-/** Keyword-based fallback for terminate intent */
-function _isTerminateKeyword(text: string): boolean {
-  const lower = text.toLowerCase()
-  const patterns = [
+/** Exact-command fallback for terminate intent */
+function _isTerminateCommand(text: string): boolean {
+  const normalized = text.trim().toLowerCase()
+  return new Set([
+    '/stop',
+    '/cancel',
     '取消',
     '停止',
     '退出',
@@ -216,8 +177,7 @@ function _isTerminateKeyword(text: string): boolean {
     'stop',
     'quit',
     'abort',
-  ]
-  return patterns.some((p) => lower.includes(p))
+  ]).has(normalized)
 }
 
 /**

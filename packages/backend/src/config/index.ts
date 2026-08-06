@@ -123,7 +123,8 @@ function normalizeConfigTemplateToText(input: unknown): string {
 function buildInitialConfigContent(
   username?: string,
   password?: string,
-  options?: { dataPath?: string; port?: number }
+  options?: { dataPath?: string; port?: number },
+  existingSecret?: string
 ): string {
   const templateText = normalizeConfigTemplateToText(configExampleContent)
   const parsed = yaml.load(templateText)
@@ -145,7 +146,8 @@ function buildInitialConfigContent(
   auth.password = password ?? randomAlnum(16)
   cfg.auth = auth
 
-  jwt.secret = randomAlnum(48)
+  // Preserve existing jwt.secret to avoid invalidating all tokens on re-setup
+  jwt.secret = existingSecret ?? randomAlnum(48)
   cfg.jwt = jwt
 
   if (options?.port !== undefined) cfg.port = options.port
@@ -233,10 +235,35 @@ export function writeInitialConfig(
     dataDir = resolveDataDir()
   }
   const configPath = path.join(dataDir, 'config.yaml')
+
+  // Preserve existing jwt.secret so re-running setup doesn't invalidate all tokens
+  let existingSecret: string | undefined
+  if (fs.existsSync(configPath)) {
+    try {
+      const existingContent = fs.readFileSync(configPath, 'utf-8')
+      const existingParsed = yaml.load(existingContent) as Record<
+        string,
+        unknown
+      >
+      const existingJwt = existingParsed?.jwt as
+        | Record<string, unknown>
+        | undefined
+      if (
+        existingJwt &&
+        typeof existingJwt.secret === 'string' &&
+        existingJwt.secret
+      ) {
+        existingSecret = existingJwt.secret
+      }
+    } catch {
+      // Ignore read errors, proceed with new config
+    }
+  }
+
   fs.mkdirSync(dataDir, { recursive: true })
   fs.writeFileSync(
     configPath,
-    buildInitialConfigContent(username, password, options),
+    buildInitialConfigContent(username, password, options, existingSecret),
     'utf-8'
   )
   return configPath

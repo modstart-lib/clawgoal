@@ -1,22 +1,26 @@
 <template>
-  <div
-    class="inline-flex items-center gap-2 px-3 py-2 bg-blue-50 hover:bg-blue-100 rounded-lg border border-blue-200 cursor-pointer transition-colors group"
-    @click="$emit('click')"
-  >
-    <Eye class="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-    <span class="text-sm text-gray-700 font-medium truncate flex-1">{{
-      label
-    }}</span>
-    <ExternalLink
-      class="w-3.5 h-3.5 text-blue-500 md:opacity-0 md:group-hover:opacity-100 transition-opacity shrink-0"
-      aria-hidden="true"
-    />
-  </div>
+  <AgentTraceRow :clickable="true" @row-click="$emit('click')">
+    <template #icon>
+      <Eye class="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+    </template>
+    <template #main>
+      <span
+        class="text-xs text-gray-700 dark:text-gray-300 font-medium truncate max-w-[18rem]"
+      >
+        {{ label }}
+      </span>
+      <ExternalLink
+        class="w-3.5 h-3.5 text-blue-500 shrink-0"
+        aria-hidden="true"
+      />
+    </template>
+  </AgentTraceRow>
 </template>
 
 <script setup lang="ts">
 import ExternalLink from '~icons/lucide/external-link'
 import Eye from '~icons/lucide/eye'
+import AgentTraceRow from './AgentTraceRow.vue'
 
 defineProps<{
   label: string

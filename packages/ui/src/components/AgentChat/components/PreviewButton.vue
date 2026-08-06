@@ -1,20 +1,17 @@
 <template>
-  <div
-    class="inline-flex items-center gap-2 px-3 py-2 bg-blue-50 hover:bg-blue-100 rounded-lg border border-blue-200 cursor-pointer transition-colors group"
-    @click="$emit('click')"
-  >
-    <FileCode class="w-4 h-4 text-blue-600 shrink-0" />
-    <span class="text-sm text-gray-700 font-medium truncate flex-1">{{
-      preview.name
-    }}</span>
-    <ExternalLink
-      class="w-3.5 h-3.5 text-blue-500 md:opacity-0 md:group-hover:opacity-100 transition-opacity shrink-0"
-    />
+  <div class="flex items-center gap-1.5 py-0.5">
+    <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center">
+      <FileCode class="w-4 h-4 text-slate-400" aria-hidden="true" />
+    </span>
+    <span
+      class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 cursor-pointer hover:underline transition-colors"
+      @click="$emit('click')"
+      >{{ preview.name }}</span
+    >
   </div>
 </template>
 
 <script setup lang="ts">
-import ExternalLink from '~icons/lucide/external-link'
 import FileCode from '~icons/lucide/file-code'
 import type { FilePreview } from '../types'
 

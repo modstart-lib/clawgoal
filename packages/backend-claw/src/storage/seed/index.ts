@@ -4,36 +4,34 @@
  * 供 seed/index.ts 调用，共享统一的 seed 入口
  */
 
-import { runMigrations } from '../../../../backend/src/storage/migrate.js'
 import { promises as fs } from 'fs'
+import { runMigrations } from '../../../../backend/src/storage/migrate.js'
 import {
   getSharedDb,
   makeSqlHelper,
 } from '../../../../backend/src/storage/sqlite.js'
 import { getUser, setUser } from '../../memory/index.js'
-import { paramDb } from '../../../../backend/src/storage/store/userParam.js'
 import { buildMigrations } from '../sqlite/migrate.js'
 import { buildInitSql } from '../sqlite/schema.js'
-import { taskJobs } from './data/task_jobs.js'
 import { agents } from './data/agent.js'
 import { channels } from './data/channel.js'
 import { tasks as clawTasks } from './data/clawTask.js'
 import { cronLogs, cronTasks } from './data/cron.js'
 import { mcps } from './data/mcp.js'
-import { dailyStats } from './data/model.js'
-import { workspaceHosts } from './data/workspaceHost.js'
-import { objectiveActions, objectives } from './data/objective.js'
 import { metricDefs, metricItems } from './data/metric.js'
+import { dailyStats } from './data/model.js'
 import { notes } from './data/note.js'
 import { projects } from './data/project.js'
 import { projectTodos } from './data/projectTodo.js'
+import { taskJobs } from './data/task_jobs.js'
 import { wikis } from './data/wiki.js'
 import {
-  workflows,
   WORKFLOW_DEMO_DIR,
   WORKFLOW_DEMO_SOURCE,
   WORKFLOW_DEMO_SRT,
+  workflows,
 } from './data/workflow.js'
+import { workspaceHosts } from './data/workspaceHost.js'
 
 /** 将 agent mock id ('agent-001') 映射为数字 id (从 2 开始，跳过 supervisor id=1) */
 function agentMockIdToNumeric(
@@ -81,8 +79,6 @@ export interface ClawSeedCounts {
   cronLogs: number
   clawTasks: number
   clawSubTasks: number
-  objProjects: number
-  objItems: number
   projects: number
   events: number
   todos: number
@@ -92,6 +88,312 @@ export interface ClawSeedCounts {
   metric: number
   metricItems: number
   workflows: number
+  chatSessions: number
+  chatMessages: number
+}
+
+function createAgentChatDemoData(prep: ReturnType<typeof makeSqlHelper>): {
+  sessions: number
+  messages: number
+} {
+  const agentId = 1 // 嬴政（supervisor）
+  const sessionId = 900001
+  const turnId = 900001
+  const workflowLogId = 900001
+  const now = Date.now()
+  const createdAt = new Date(now).toISOString()
+
+  const insertSession = prep(`
+      INSERT OR REPLACE INTO claw_agent_session
+        (id, created_at, updated_at, tenant_id, user_id, agent_id, title, message_count, data)
+      VALUES
+        ($id, $createdAt, $createdAt, 1, 1, $agentId, $title, $messageCount, '{}')
+    `)
+  const insertTurn = prep(`
+      INSERT OR REPLACE INTO claw_agent_turn
+        (id, created_at, updated_at, tenant_id, user_id, agent_id, session_id, source, status, user_message_id, assistant_message_id)
+      VALUES
+        ($id, $createdAt, $createdAt, 1, 1, $agentId, $sessionId, 'web', 'done', $userMessageId, $assistantMessageId)
+    `)
+  const insertMessage = prep(`
+      INSERT OR REPLACE INTO claw_agent_message
+        (id, created_at, updated_at, tenant_id, user_id, agent_id, session_id, turn_id, role, status, content, is_clear)
+      VALUES
+        ($id, $createdAt, $createdAt, 1, 1, $agentId, $sessionId, $turnId, $role, 'done', $content, 0)
+    `)
+  const insertWorkflowLog = prep(`
+      INSERT OR REPLACE INTO claw_workflow_log
+        (id, created_at, updated_at, tenant_id, user_id, workflow_id, workflow_name, name, seq_id, data, logs,
+         status, status_msg, start_time, end_time, session_id, task_id, agent_id)
+      VALUES
+        ($id, $createdAt, $createdAt, 1, 1, 0, $workflowName, $name, 1, $data, $logs,
+         'success', 'done', $startTime, $endTime, $sessionId, 0, $agentId)
+    `)
+
+  insertWorkflowLog.run({
+    id: workflowLogId,
+    createdAt,
+    workflowName: 'programer.coder',
+    name: '程序员 / 编码',
+    data: JSON.stringify({
+      nodes: [
+        {
+          id: 'start',
+          type: 'Start',
+          x: 120,
+          y: 120,
+          properties: { title: '开始', status: 'success' },
+        },
+        {
+          id: 'coder',
+          type: 'AgentModel',
+          x: 340,
+          y: 120,
+          properties: { title: '编码', status: 'success' },
+        },
+      ],
+      edges: [
+        {
+          id: 'edge-start-coder',
+          type: 'polyline',
+          sourceNodeId: 'start',
+          targetNodeId: 'coder',
+          properties: {},
+        },
+      ],
+    }),
+    logs: '[INFO] workflow_execute programer.coder started\n[INFO] workspace_host_execute done\n',
+    startTime: now - 5000,
+    endTime: now - 1000,
+    sessionId,
+    agentId,
+  })
+
+  const insertTool = prep(`
+      INSERT OR REPLACE INTO claw_agent_tool
+        (id, created_at, updated_at, tenant_id, user_id, agent_id, session_id,
+         tool_call_id, tool_name, title, meta, params, status, duration_ms, result, logs, msg_id)
+      VALUES
+        ($id, $createdAt, $createdAt, 1, 1, $agentId, $sessionId,
+         $toolCallId, $toolName, $title, $meta, $params, $status, $durationMs, $result, $logs, $msgId)
+    `)
+  insertTool.run({
+    id: 900001,
+    createdAt,
+    agentId,
+    sessionId,
+    toolCallId: 'seed-tool-project-read',
+    toolName: 'project_read',
+    title: '读取项目上下文',
+    meta: JSON.stringify({
+      toolCallId: 'seed-tool-project-read',
+      toolName: 'project_read',
+      label: 'project_read.context',
+    }),
+    params: JSON.stringify({ scope: 'agent-chat' }),
+    status: 'success',
+    durationMs: 320,
+    result: JSON.stringify({ files: ['package.json', 'src/router/index.ts'] }),
+    logs: '[tool:start] project_read scope=agent-chat\n[read] package.json (2.1KB)\n[read] src/router/index.ts (4.8KB)\n[tool:end] success 320ms',
+    msgId: 900003,
+  })
+  insertTool.run({
+    id: 900002,
+    createdAt,
+    agentId,
+    sessionId,
+    toolCallId: 'seed-tool-workflow',
+    toolName: 'workflow_execute',
+    title: '执行编码工作流',
+    meta: JSON.stringify({
+      toolCallId: 'seed-tool-workflow',
+      toolName: 'workflow_execute',
+      label: 'workflow_execute',
+    }),
+    params: JSON.stringify({ workflow_name: 'programer.coder' }),
+    status: 'success',
+    durationMs: 4200,
+    result: JSON.stringify({
+      workflow_name: 'programer.coder',
+      logId: workflowLogId,
+      status: 'success',
+    }),
+    logs: '[tool:start] workflow_execute workflow_name=programer.coder\n[workflow] 节点 start 执行完成\n[workflow] 节点 coder 调用模型生成代码\n[workflow] 节点 coder 执行完成\n[tool:end] success 4200ms',
+    msgId: 900004,
+  })
+
+  // 消息列表：覆盖所有 Part 类型
+  const messages = [
+    // ── Turn 1: 用户问题 ──────────────────────────────────────────────────
+    {
+      id: 900001,
+      role: 'user',
+      content: {
+        text: '帮我实现 AgentChat 的各类消息类型，包括工具调用、工作流、选项、建议和文件预览。',
+        timestamp: now - 12000,
+      },
+    },
+    // ── text + images + files ─────────────────────────────────────────────
+    {
+      id: 900002,
+      role: 'assistant',
+      content: {
+        text: '好的，我先读取上下文，再执行编码工作流。',
+        images: [
+          {
+            name: 'workflow-preview.png',
+            url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+            size: 128000,
+          },
+        ],
+        files: [
+          {
+            name: 'change-summary.md',
+            size: 2048,
+            type: 'text/markdown',
+            url: '/api/user_temp_file/claw-agent-chat-demo.md',
+          },
+        ],
+        timestamp: now - 11000,
+      },
+    },
+    // ── stage（纯阶段，不带 toolCallId）─────────────────────────────────
+    {
+      id: 900003,
+      role: 'assistant',
+      content: {
+        stage: {
+          title: 'Read project context',
+          status: 'success',
+          success: 'Found package and route information.',
+        },
+        meta: {
+          toolCallId: 'seed-tool-project-read',
+          toolName: 'project_read',
+          label: 'project_read.context',
+          detail: '{"scope":"agent-chat"}',
+        },
+        timestamp: now - 10000,
+      },
+    },
+    // ── stage + workflow_execute（带 toolCallId）──────────────────────────
+    {
+      id: 900004,
+      role: 'assistant',
+      content: {
+        stage: {
+          title: 'programer.coder',
+          status: 'success',
+          success: JSON.stringify({
+            workflow_name: 'programer.coder',
+            logId: workflowLogId,
+            status: 'success',
+          }),
+        },
+        meta: {
+          toolCallId: 'seed-tool-workflow',
+          toolName: 'workflow_execute',
+          label: 'workflow_execute',
+          detail: '{"workflow_name":"programer.coder"}',
+        },
+        timestamp: now - 9000,
+      },
+    },
+    // ── workflow card ─────────────────────────────────────────────────────
+    {
+      id: 900005,
+      role: 'assistant',
+      content: {
+        workflow: {
+          name: 'programer.coder',
+          title: '程序员 / 编码',
+          status: 'success',
+          logId: workflowLogId,
+          summary: '编码工作流已完成，共修改 3 个文件。',
+        },
+        timestamp: now - 8000,
+      },
+    },
+    // ── preview（文件预览按钮）───────────────────────────────────────────
+    {
+      id: 900006,
+      role: 'assistant',
+      content: {
+        text: '这是生成的摘要文件，点击可预览：',
+        preview: {
+          type: 'md',
+          name: 'change-summary.md',
+          content:
+            '## 变更摘要\n\n- 新增 `AgentChat` 组件\n- 优化文件附件展示\n- 修复 `asks` 折叠问题\n',
+        },
+        timestamp: now - 7000,
+      },
+    },
+    // ── asks（交互选项）──────────────────────────────────────────────────
+    {
+      id: 900007,
+      role: 'assistant',
+      content: {
+        text: '请选择下一步操作：',
+        asks: [
+          {
+            id: 'seed-ask-001',
+            question: '是否需要运行测试用例？',
+            options: [
+              { label: '运行全量测试', value: 'full' },
+              { label: '仅运行相关测试', value: 'partial' },
+              { label: '跳过', value: 'skip' },
+            ],
+            optionActive: 0,
+          },
+        ],
+        timestamp: now - 6000,
+      },
+    },
+    // ── suggests（快捷回复建议）──────────────────────────────────────────
+    {
+      id: 900008,
+      role: 'assistant',
+      content: {
+        text: '任务已完成，你可以继续：',
+        suggests: [
+          { text: '查看生成的代码', checked: false },
+          { text: '运行测试', checked: false },
+          { text: '提交代码', checked: false },
+        ],
+        timestamp: now - 5000,
+      },
+    },
+  ]
+
+  insertSession.run({
+    id: sessionId,
+    createdAt,
+    agentId,
+    title: 'AgentChat 全类型消息演示',
+    messageCount: messages.length,
+  })
+  insertTurn.run({
+    id: turnId,
+    createdAt,
+    agentId,
+    sessionId,
+    userMessageId: 900001,
+    assistantMessageId: 900008,
+  })
+  for (const item of messages) {
+    insertMessage.run({
+      id: item.id,
+      createdAt,
+      agentId,
+      sessionId,
+      turnId,
+      role: item.role,
+      content: JSON.stringify(item.content),
+    })
+  }
+
+  return { sessions: 1, messages: messages.length }
 }
 
 /**
@@ -103,10 +405,11 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
 
   let cronCount = 0
   let cronLogCount = 0
-  let objItemCount = 0
   let eventCount = 0
   let modelLogCount = 0
   let workflowCount = 0
+  let chatSessionCount = 0
+  let chatMessageCount = 0
 
   await fs.mkdir(WORKFLOW_DEMO_DIR, { recursive: true })
   await fs.writeFile(
@@ -164,9 +467,9 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
   // ── Agents ───────────────────────────────────────────────────────────────
   const insertAgent = prep(`
       INSERT OR REPLACE INTO claw_agent
-        (id, created_at, updated_at, title, role_name, is_system, enable, status, description, avatar, config, param, project_id)
+        (id, created_at, updated_at, title, role_name, is_system, enable, status, description, avatar, config, param, project_id, agent_type, external_config)
       VALUES
-        ($id, $createdAt, $createdAt, $title, $roleName, 0, 1, $status, $description, $avatar, $config, $param, $projectId)
+        ($id, $createdAt, $createdAt, $title, $roleName, 0, 1, $status, $description, $avatar, $config, $param, $projectId, $agentType, $externalConfig)
     `)
   for (const w of agents) {
     insertAgent.run({
@@ -177,9 +480,13 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
       status: w.workStatus === 'working' ? 'working' : 'idle',
       description: w.description ?? null,
       avatar: w.avatar ?? null,
-      config: w.config ? JSON.stringify(w.config) : null,
+      config: (w as any).config ? JSON.stringify((w as any).config) : null,
       param: (w as any).param ? JSON.stringify((w as any).param) : null,
       projectId: (w as any).projectId ?? null,
+      agentType: (w as any).agentType ?? 'builtin',
+      externalConfig: (w as any).externalConfig
+        ? JSON.stringify((w as any).externalConfig)
+        : null,
     })
   }
 
@@ -321,9 +628,9 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
   }
   const insertTask = prep(`
       INSERT OR REPLACE INTO claw_task
-        (id, created_at, updated_at, agent_id, start_at, end_at, status, status_remark, title, description, processing, key_result_id, source, parent_id, root_id, needs, project_id)
+        (id, created_at, updated_at, agent_id, start_at, end_at, status, status_remark, title, description, processing, source, parent_id, root_id, needs, project_id)
       VALUES
-        ($id, $createdAt, $updatedAt, $agentId, $startAt, $endAt, $status, $statusRemark, $title, $description, $processing, $keyResultId, $source, $parentId, $rootId, $needs, $projectId)
+        ($id, $createdAt, $updatedAt, $agentId, $startAt, $endAt, $status, $statusRemark, $title, $description, $processing, $source, $parentId, $rootId, $needs, $projectId)
     `)
   for (const t of clawTasks) {
     const mappedAgentId = t.agentId != null ? t.agentId + 1 : null
@@ -339,7 +646,6 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
       title: t.title,
       description: t.description ?? null,
       processing: t.processing || null,
-      keyResultId: (t as any).keyResultId ?? null,
       source: (t as any).source ?? 'manual',
       parentId: (t as any).parentId ?? 0,
       rootId: (t as any).rootId ?? 0,
@@ -381,45 +687,6 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
       description: a.input ?? null,
       parentId,
     })
-  }
-
-  // ── Objectives + Actions ───────────────────────────────────────────────────
-  const insertObjective = prep(`
-      INSERT OR REPLACE INTO claw_objective
-        (id, created_at, updated_at, title, description, status, icon, result, project_id, start_at, end_at)
-      VALUES
-        ($id, $createdAt, $createdAt, $title, $description, $status, $icon, $result, $projectId, $startAt, $endAt)
-    `)
-  const insertObjectiveAction = prep(`
-      INSERT OR REPLACE INTO claw_key_result
-        (id, created_at, updated_at, objective_id, title, detail, status)
-      VALUES
-        ($id, $createdAt, $createdAt, $objectiveId, $title, $detail, $status)
-    `)
-  for (const o of objectives) {
-    insertObjective.run({
-      id: o.id,
-      createdAt: o.createdAt,
-      title: o.title,
-      description: o.description ?? null,
-      status: o.status,
-      icon: o.icon,
-      result: o.result ?? null,
-      projectId: (o as any).projectId ?? null,
-      startAt: o.startAt ?? null,
-      endAt: o.endAt ?? null,
-    })
-  }
-  for (const a of objectiveActions) {
-    insertObjectiveAction.run({
-      id: a.id,
-      createdAt: a.createdAt,
-      objectiveId: a.objectiveId,
-      title: a.title,
-      detail: a.detail ?? '',
-      status: a.status,
-    })
-    objItemCount++
   }
 
   // ── Projects + Events + Revenue ───────────────────────────────────────
@@ -613,20 +880,9 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
     await setUser(1, 1, '我是老板，希望通过开发软件让大家共享AI的生产力红利。')
   }
 
-  // ── 目标设置（Objective Setting）────────────────────────────────────────────
-  const existingGoal = await paramDb.getParam(
-    1,
-    1,
-    'claw:objective:setting:goal'
-  )
-  if (!existingGoal) {
-    await paramDb.setParam(
-      1,
-      1,
-      'claw:objective:setting:goal',
-      '我是一个独立开发者，正在独立开发一款面向特定用户群的 SaaS 产品，核心目标是完成 MVP 并获得前 100 个付费用户。'
-    )
-  }
+  const chatDemo = createAgentChatDemoData(prep)
+  chatSessionCount += chatDemo.sessions
+  chatMessageCount += chatDemo.messages
 
   return {
     agents: agents.length,
@@ -637,8 +893,6 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
     cronLogs: cronLogCount,
     clawTasks: clawTasks.length,
     clawSubTasks: taskJobs.length,
-    objProjects: objectives.length,
-    objItems: objItemCount,
     projects: projects.length,
     events: eventCount,
     todos: projectTodos.length,
@@ -648,6 +902,8 @@ export async function createClawDemoData(): Promise<ClawSeedCounts> {
     metric: metricDefs.length,
     metricItems: metricItems.length,
     workflows: workflowCount,
+    chatSessions: chatSessionCount,
+    chatMessages: chatMessageCount,
   }
 }
 

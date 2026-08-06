@@ -1,42 +1,56 @@
 <template>
-  <div
+  <AgentTraceRow
     v-bind="$attrs"
-    data-testid="agent-chat-workflow-card"
-    class="rounded-lg border border-indigo-200 bg-indigo-50/70 dark:border-indigo-800 dark:bg-indigo-950/30 overflow-hidden"
-    :class="workflow.logId ? 'cursor-pointer hover:border-indigo-300' : ''"
-    @click="openWorkflow"
+    test-id="agent-chat-workflow-card"
+    :expandable="true"
   >
-    <div class="flex items-start gap-3 px-3 py-2.5">
-      <div
-        class="shrink-0 h-8 w-8 rounded-md bg-white dark:bg-slate-800 border border-indigo-100 dark:border-indigo-800 flex items-center justify-center"
+    <template #icon>
+      <GitBranch class="w-4 h-4 text-indigo-500 shrink-0" aria-hidden="true" />
+    </template>
+    <template #main>
+      <span
+        class="text-sm font-medium text-slate-800 dark:text-slate-100 truncate shrink-0 max-w-[16rem]"
       >
-        <GitBranch class="w-4 h-4 text-indigo-500" aria-hidden="true" />
-      </div>
-      <div class="flex-1 min-w-0">
-        <div class="flex items-center justify-between gap-2">
-          <span
-            class="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate"
-          >
-            {{ workflow.title || workflow.name }}
-          </span>
-          <span
-            class="shrink-0 text-[11px] px-1.5 py-0.5 rounded border"
-            :class="statusClass"
-          >
-            {{ statusText }}
-          </span>
-        </div>
-        <div
-          class="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400"
+        {{ workflow.title || workflow.name }}
+      </span>
+      <span
+        class="shrink-0 text-[11px] px-1 py-0 rounded border"
+        :class="statusClass"
+      >
+        {{ statusText }}
+      </span>
+      <span
+        class="min-w-0 max-w-[14rem] truncate font-mono text-sm text-slate-500 dark:text-slate-400"
+      >
+        {{ workflow.name }}
+      </span>
+      <span
+        v-if="workflow.logId"
+        class="shrink-0 font-mono text-sm text-slate-400"
+      >
+        #{{ workflow.logId }}
+      </span>
+    </template>
+    <template #detail>
+      <div
+        class="flex min-w-0 items-center gap-2 text-slate-500 dark:text-slate-400"
+      >
+        <span class="shrink-0">{{ statusText }}</span>
+        <span class="min-w-0 truncate font-mono">{{ workflow.name }}</span>
+        <span v-if="workflow.logId" class="shrink-0 font-mono">
+          #{{ workflow.logId }}
+        </span>
+        <a-button
+          v-if="workflow.logId"
+          type="text"
+          class="inline-flex items-center !h-6 px-1"
+          @click.stop="openWorkflow"
         >
-          <span class="font-mono">{{ workflow.name }}</span>
-          <span v-if="workflow.logId" class="font-mono"
-            >#{{ workflow.logId }}</span
-          >
-        </div>
+          {{ t('agentChat.stageDetail') }}
+        </a-button>
       </div>
-    </div>
-  </div>
+    </template>
+  </AgentTraceRow>
 </template>
 
 <script setup lang="ts">
@@ -44,6 +58,7 @@ import GitBranch from '~icons/lucide/git-branch'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { MessageWorkflow } from '../types'
+import AgentTraceRow from './AgentTraceRow.vue'
 
 defineOptions({ inheritAttrs: false })
 

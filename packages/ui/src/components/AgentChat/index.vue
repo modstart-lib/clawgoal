@@ -58,111 +58,66 @@
       </slot>
     </div>
 
-    <!-- 消息列表 -->
+    <!-- 消息列表（虚拟滚动） -->
     <div
       ref="messagesContainer"
       data-testid="agent-chat-message-list"
-      class="flex-1 overflow-y-auto px-4 py-4 flex flex-col"
+      class="flex-1 overflow-y-auto px-4 py-4 relative"
     >
-      <div class="max-w-3xl mx-auto w-full flex-1 flex flex-col space-y-6">
-        <!-- 初始加载状态 -->
-        <div
-          v-if="showInitialLoading"
-          class="flex flex-col items-center justify-center h-full gap-3 text-gray-400 dark:text-gray-500"
-        >
-          <span class="relative flex h-8 w-8">
-            <span
-              class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-50"
-            ></span>
-            <span
-              class="relative inline-flex rounded-full h-8 w-8 bg-primary"
-            ></span>
-          </span>
-          <span class="text-sm">{{ t('agentChat.loading') }}</span>
-        </div>
+      <!-- 初始加载状态 -->
+      <div
+        v-if="showInitialLoading"
+        class="flex flex-col items-center justify-center h-full gap-3 text-gray-400 dark:text-gray-500"
+      >
+        <span class="relative flex h-8 w-8">
+          <span
+            class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-50"
+          ></span>
+          <span
+            class="relative inline-flex rounded-full h-8 w-8 bg-primary"
+          ></span>
+        </span>
+        <span class="text-sm">{{ t('agentChat.loading') }}</span>
+      </div>
 
-        <!-- 无消息空状态 -->
-        <div
-          v-else-if="
-            !showInitialLoading && messages.length === 0 && !internalMsgLoading
-          "
-          class="flex flex-col items-center justify-center h-full text-center px-6 select-none"
-        >
-          <Inbox class="w-12 h-12 text-gray-300 dark:text-gray-600 mb-4" />
-          <div class="space-y-1.5">
-            <div
-              class="text-base font-semibold text-gray-800 dark:text-gray-200"
-            >
-              {{ t('agentChat.noMessages') }}
-            </div>
-            <div class="text-sm text-gray-400 dark:text-gray-500 max-w-60">
-              {{ t('agentChat.noMessagesDesc') }}
-            </div>
+      <!-- 无消息空状态 -->
+      <div
+        v-else-if="
+          !showInitialLoading && messages.length === 0 && !props.sessionRunning
+        "
+        class="flex flex-col items-center justify-center h-full text-center px-6 select-none"
+      >
+        <Inbox class="w-12 h-12 text-gray-300 dark:text-gray-600 mb-4" />
+        <div class="space-y-1.5">
+          <div class="text-base font-semibold text-gray-800 dark:text-gray-200">
+            {{ t('agentChat.noMessages') }}
+          </div>
+          <div class="text-sm text-gray-400 dark:text-gray-500 max-w-60">
+            {{ t('agentChat.noMessagesDesc') }}
           </div>
         </div>
+      </div>
 
-        <!-- 加载更多历史消息按钮（初始加载时不显示，避免和 initialLoading 的加载中重叠） -->
-        <div
-          v-if="!props.initialLoading && (hasMoreHistory || historyLoading)"
-          class="flex justify-center py-2"
-        >
-          <button
-            v-if="hasMoreHistory && !historyLoading"
-            class="text-sm text-blue-500 hover:text-blue-700 px-4 py-1.5 rounded-full border border-blue-200 hover:border-blue-400 bg-white dark:bg-gray-800 dark:border-gray-600 dark:text-blue-400 transition-colors"
-            @click="emit('loadMore')"
-          >
-            {{ t('agentChat.loadMoreHistory') }}
-          </button>
+      <!-- 消息内容（含虚拟滚动） -->
+      <template
+        v-if="messages.length > 0 || props.sessionRunning || !props.connected"
+      >
+        <div class="max-w-3xl mx-auto w-full">
+          <!-- 加载更多历史消息按钮 -->
           <div
-            v-else-if="historyLoading"
-            class="flex items-center gap-2 text-sm text-gray-400 dark:text-gray-500"
+            v-if="!props.initialLoading && (hasMoreHistory || historyLoading)"
+            class="flex justify-center py-2"
           >
-            <span class="relative flex h-2 w-2">
-              <span
-                class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-75"
-              ></span>
-              <span
-                class="relative inline-flex rounded-full h-2 w-2 bg-primary"
-              ></span>
-            </span>
-            {{ t('agentChat.loading') }}
-          </div>
-        </div>
-
-        <MessageItem
-          v-for="msg in messages"
-          :key="msg.id"
-          :msg="msg"
-          :bot-avatar="botAvatar"
-          :fetch-logs="fetchLogs"
-          :hide-workflow="hideWorkflowMessages"
-          @preview-image="previewImage"
-          @preview-file="handlePreviewFile"
-          @questionnaire-submit="handleQuestionnaireSubmit"
-          @suggest-click="handleSuggestClick"
-          @action-view="(data) => emit('action-view', data)"
-        />
-
-        <!-- 加载中：仅在已有消息时展示，避免空列表时"思考中"成为首条 -->
-        <div
-          v-if="
-            (internalMsgLoading || props.sessionRunning) && messages.length > 0
-          "
-          class="flex justify-start max-w-[85%]"
-        >
-          <div class="flex items-start gap-3">
-            <div
-              class="shrink-0 h-9 w-9 bg-white dark:bg-gray-700 rounded-full flex items-center justify-center border border-gray-100 dark:border-gray-600 overflow-hidden mt-1"
+            <button
+              v-if="hasMoreHistory && !historyLoading"
+              class="text-sm text-blue-500 hover:text-blue-700 px-4 py-1.5 rounded-full border border-blue-200 hover:border-blue-400 bg-white dark:bg-gray-800 dark:border-gray-600 dark:text-blue-400 transition-colors"
+              @click="emit('loadMore')"
             >
-              <img
-                v-if="botAvatar"
-                :src="botAvatar"
-                class="w-full h-full object-cover"
-              />
-              <Bot v-else class="w-5 h-5 text-blue-500" />
-            </div>
+              {{ t('agentChat.loadMoreHistory') }}
+            </button>
             <div
-              class="px-4 py-3 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-600 rounded-2xl rounded-tl-none flex items-center gap-2"
+              v-else-if="historyLoading"
+              class="flex items-center gap-2 text-sm text-gray-400 dark:text-gray-500"
             >
               <span class="relative flex h-2 w-2">
                 <span
@@ -172,29 +127,57 @@
                   class="relative inline-flex rounded-full h-2 w-2 bg-primary"
                 ></span>
               </span>
-              <span class="text-sm text-gray-500 dark:text-gray-400">{{
-                t('agentChat.stageThinking')
-              }}</span>
+              {{ t('agentChat.loading') }}
             </div>
           </div>
-        </div>
 
-        <div class="h-2"></div>
-      </div>
+          <!-- Turn list (waterfall layout with single avatar per turn) -->
+          <TurnItem
+            v-for="(turn, index) in turns"
+            :key="turn.turnId"
+            :turn="turn"
+            :bot-avatar="botAvatar"
+            :fetch-logs="fetchLogs"
+            :hide-workflow="hideWorkflowMessages"
+            :session-running="
+              props.sessionRunning && index === turns.length - 1
+            "
+            @preview-image="previewImage"
+            @preview-file="handlePreviewFile"
+            @questionnaire-submit="handleQuestionnaireSubmit"
+            @suggest-click="handleSuggestClick"
+            @action-view="(data) => emit('action-view', data)"
+          />
+
+          <!-- StatusRow: AI 处理状态 -->
+          <StatusRow
+            v-if="
+              !props.connected || (props.sessionRunning && turns.length === 0)
+            "
+            :connected="props.connected"
+            :session-running="props.sessionRunning && turns.length === 0"
+            :has-messages="messages.length > 0"
+            :bot-avatar="botAvatar"
+          />
+          <div class="h-2"></div>
+        </div>
+      </template>
     </div>
 
     <!-- 底部输入栏 -->
     <InputArea
       ref="inputAreaRef"
-      :loading="isLoading || internalMsgLoading || props.sessionRunning"
+      :loading="isLoading || props.sessionRunning"
       :stoppable="stoppable"
       :placeholder="placeholder"
       :max-file-size="maxFileSize"
       :max-image-size="maxImageSize"
       :tool-actions="toolActions"
+      :slash-commands="slashCommands"
       :modal-container="chatContainerEl"
       @send="handleSend"
       @stop="emit('stop')"
+      @slash-command="emit('slash-command', $event)"
     />
 
     <!-- 图片预览模态框 -->
@@ -223,13 +206,17 @@ import History from '~icons/lucide/history'
 import AgentChatImagesPreviewModal from './components/AgentChatImagesPreviewModal.vue'
 import AgentChatPreviewModal from './components/AgentChatPreviewModal.vue'
 import InputArea from './components/InputArea.vue'
-import MessageItem from './components/MessageItem.vue'
+import TurnItem from './components/TurnItem.vue'
+import StatusRow from './components/StatusRow.vue'
 import { getDemoMessages } from './demo'
+import { partitionTurns } from '../../composables/agentChatTurn'
+import type { TurnRecord } from '../../composables/agentChatTurn'
 import type {
   AgentMessage,
   AgentMessageMeta,
   FilePreview,
   MessageAsk,
+  SlashCommand,
   ToolAction,
 } from './types'
 
@@ -247,12 +234,15 @@ interface Props {
   maxImageSize?: number
   demo?: boolean
   toolActions?: ToolAction[]
+  slashCommands?: SlashCommand[]
   hasMoreHistory?: boolean
   historyLoading?: boolean
   initialLoading?: boolean
   hideWorkflowMessages?: boolean
   /** Whether the current session is running on the backend (driven by WS) */
   sessionRunning?: boolean
+  /** Whether WebSocket is connected */
+  connected?: boolean
   /** 获取工具日志的函数，由外部（claw）注入 */
   fetchLogs?: (toolCallId: string) => Promise<{
     items: any[]
@@ -273,11 +263,13 @@ const props = withDefaults(defineProps<Props>(), {
   maxImageSize: 5,
   demo: false,
   toolActions: () => [],
+  slashCommands: () => [],
   hasMoreHistory: false,
   historyLoading: false,
   initialLoading: false,
   hideWorkflowMessages: false,
   sessionRunning: false,
+  connected: true,
   fetchLogs: undefined,
 })
 
@@ -293,6 +285,10 @@ const emit = defineEmits<{
     }
   ): void
   (
+    e: 'answer-ask',
+    payload: { msgId: string; text: string; asks?: MessageAsk[] }
+  ): void
+  (
     e: 'questionnaire-submit',
     payload: { msgId: string; asks: MessageAsk[] }
   ): void
@@ -302,6 +298,7 @@ const emit = defineEmits<{
   (e: 'sessions'): void
   (e: 'stop'): void
   (e: 'action-view', data: any): void
+  (e: 'slash-command', command: SlashCommand): void
 }>()
 
 // computed shim for messages
@@ -315,7 +312,12 @@ const messages = computed({
   set: (value) => emit('update:modelValue', value),
 })
 
-// State
+// Turn-partitioned message list (OpenChamber style)
+const turns = computed<TurnRecord[]>(() => {
+  return partitionTurns(messages.value)
+})
+
+// State (MUST be declared before useVirtualizer)
 const isLoading = computed(() => props.loading)
 const showInitialLoading = computed(
   () => props.initialLoading && messages.value.length === 0
@@ -331,14 +333,7 @@ const previewingImage = ref<any>(null)
 const previewModalVisible = ref(false)
 const currentPreview = ref<FilePreview | null>(null)
 
-// 内部 msgLoading：发送后显示，收到 assistant 消息后隐藏
-const internalMsgLoading = ref(false)
-
-// Scroll position preservation when prepending history messages
-let savedScrollHeight = 0
-let savedScrollTop = 0
-let prepending = false
-let prevFirstMsgId = ''
+// 乐观更新替代了 internalMsgLoading：用户消息即时显示，无需 loading 状态
 
 const scrollToBottom = (behavior: 'smooth' | 'instant' | 'auto' = 'smooth') => {
   nextTick(() => {
@@ -351,67 +346,26 @@ const scrollToBottom = (behavior: 'smooth' | 'instant' | 'auto' = 'smooth') => {
   })
 }
 
-// Detect prepend (load more history) vs append (new messages)
+// Auto-scroll to bottom when new messages arrive
 watch(
-  () => props.modelValue,
-  (newVal, oldVal) => {
-    if (!newVal || !oldVal) return
-    const newLen = newVal.length
-    const oldLen = oldVal.length
-    if (newLen > oldLen && newLen > 0 && oldLen > 0) {
-      const newFirstId = newVal[0]?.id ?? ''
-      if (newFirstId !== prevFirstMsgId && prevFirstMsgId !== '') {
-        // Messages were prepended — preserve scroll position
-        prepending = true
-        if (messagesContainer.value) {
-          savedScrollHeight = messagesContainer.value.scrollHeight
-          savedScrollTop = messagesContainer.value.scrollTop
-        }
-        nextTick(() => {
-          if (prepending && messagesContainer.value) {
-            const delta =
-              messagesContainer.value.scrollHeight - savedScrollHeight
-            messagesContainer.value.scrollTop = savedScrollTop + delta
-            prepending = false
-          }
-        })
-        prevFirstMsgId = newVal[0]?.id ?? ''
-        return
-      }
-    }
-    // 有新消息时滚到底部
-    scrollToBottom()
-    prevFirstMsgId = newVal[0]?.id ?? ''
-  },
-  { deep: false }
-)
-
-watch(
-  () => messages.value.length,
-  () => {
-    // 有新消息且最后一条是 assistant 消息（非 stage 中间状态）时，隐藏 loading
-    const last = messages.value[messages.value.length - 1]
-    if (last && last.role === 'assistant' && !last.stage) {
-      internalMsgLoading.value = false
-    }
-    if (!prepending) {
-      scrollToBottom()
+  () => turns.value.length,
+  (_newLen, oldLen) => {
+    if (oldLen > 0 && _newLen > oldLen) {
+      nextTick(() => {
+        scrollToBottom()
+      })
     }
   }
 )
 
-watch(internalMsgLoading, (val) => {
-  if (val) {
-    scrollToBottom()
-  }
-})
-
+// Scroll to bottom on initial load complete
 watch(
   () => props.initialLoading,
   (val) => {
     if (!val) {
-      // 初始加载完成，直接跳到底部无动画
-      scrollToBottom('instant')
+      nextTick(() => {
+        scrollToBottom('instant')
+      })
     }
   }
 )
@@ -432,7 +386,6 @@ const handleSend = (data: {
   files: any[]
   meta?: AgentMessageMeta
 }) => {
-  internalMsgLoading.value = true
   emit('send', data)
 }
 
@@ -457,13 +410,14 @@ const handleQuestionnaireSubmit = (payload: {
     messages.value[msgIndex].asks = payload.asks
   }
 
-  const content = payload.asks.map((ask) => ask.optionSelected).join('\n')
+  const content = payload.asks
+    .map((ask) => (ask as any).answerValue ?? ask.optionSelected)
+    .join('\n')
 
-  handleSend({
-    content,
-    images: [],
-    files: [],
-    meta: { type: 'asksResponse', msgId: payload.msgId },
+  emit('answer-ask', {
+    msgId: payload.msgId,
+    text: content,
+    asks: payload.asks,
   })
 }
 
@@ -488,6 +442,7 @@ defineExpose({
   },
   getInputState: () => inputAreaRef.value?.getState(),
   setInputState: (state: any) => inputAreaRef.value?.setState(state),
+  focusInput: () => inputAreaRef.value?.focusInput(),
 })
 </script>
 

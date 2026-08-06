@@ -26,9 +26,6 @@
         <a-select-option value="manual">{{
           $t('claw.task.sourceManual')
         }}</a-select-option>
-        <a-select-option value="objective">{{
-          $t('claw.task.sourceObjective')
-        }}</a-select-option>
       </a-select>
       <a-input-search
         v-model:value="searchKeyword"

@@ -244,14 +244,27 @@ export interface Agent {
   param?: Record<string, unknown>
   /** 所属项目 ID */
   projectId?: number | null
+  /** 智能体运行类型 */
+  agentType?: 'builtin' | 'externalTool'
+  /** 外置 Agent 工具配置 */
+  externalConfig?: ExternalAgentConfig | null
 }
 
 export interface AddAgentOptions {
   name: string
-  roleName: string
+  roleName?: string
+  agentType?: 'builtin' | 'externalTool'
+  externalConfig?: ExternalAgentConfig
   telegramToken?: string
   avatar?: string
   /** 3D 角色配置（CharacterConfig） */
   avatarConfig?: Record<string, unknown>
   projectId?: number
+}
+
+export interface ExternalAgentConfig {
+  workspaceHostId: number
+  aiExecutorName: string
+  workdir: string
+  defaultModel: string
 }

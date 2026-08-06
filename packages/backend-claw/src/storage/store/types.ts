@@ -39,6 +39,10 @@ export interface AgentRow {
   param: string | null
   /** 所属项目 ID（NULL 仅用于 supervisor 或历史数据） */
   project_id: number | null
+  /** builtin | externalTool */
+  agent_type: string
+  /** JSON 字符串，外置 Agent 工具配置 */
+  external_config: string | null
 }
 
 export interface AddAgentInput {
@@ -63,6 +67,10 @@ export interface AddAgentInput {
   param?: Record<string, unknown> | null
   /** 所属项目 ID */
   projectId?: number
+  /** 智能体运行类型 */
+  agentType?: 'builtin' | 'externalTool'
+  /** 外置 Agent 工具配置 */
+  externalConfig?: Record<string, unknown> | null
 }
 
 export interface UpdateAgentInput {
@@ -83,6 +91,12 @@ export interface UpdateAgentInput {
   avatarConfig?: Record<string, unknown> | null
   /** 用户填写的角色参数值 */
   param?: Record<string, unknown>
+  /** 所属项目 ID */
+  projectId?: number | null
+  /** 智能体运行类型 */
+  agentType?: 'builtin' | 'externalTool'
+  /** 外置 Agent 工具配置 */
+  externalConfig?: Record<string, unknown> | null
 }
 
 // ─── Channel ──────────────────────────────────────────────────────────────────
@@ -205,7 +219,7 @@ export interface WorkspaceHostRow {
   status: string
   /** 最后活跃时间 */
   active_at: string | null
-  /** 已发现的本地 AI 执行器列表（JSON 字符串，如 [{name,title},...]），null=未同步 */
+  /** 已发现的本地 Agent工具列表（JSON 字符串，如 [{name,title},...]），null=未同步 */
   ai_executors: string | null
   /** 工作主机操作系统平台，如 win32/darwin/linux */
   os_platform?: string | null
@@ -222,7 +236,7 @@ export interface WorkspaceHostRow {
 export interface AiExecutorInfo {
   name: string
   title: string
-  /** AI 执行器本身的可用状态（如是否已登录授权），由工作主机客户端上报 */
+  /** Agent工具本身的可用状态（如是否已登录授权），由工作主机客户端上报 */
   status?: string
   /** 是否启用，由用户在界面上控制，工作主机数据同步时不会覆盖此字段 */
   enable?: boolean
@@ -395,19 +409,13 @@ export interface InsertCronLogInput {
 export type {
   AgentMessageAsk,
   AgentMessageContent,
+  AgentMessagePart,
   AgentMessageRow,
   InsertAgentMessageInput,
 } from './agentMessage.js'
 
-// ─── WorkspaceHost Execute Log ───────────────────────────────────────────────
+// ─── Tool Call Log ───────────────────────────────────────────────────────────
 
-export type {
-  AddWorkspaceHostExecuteLogInput,
-  PaginateExecuteLogInput,
-  UpdateWorkspaceHostExecuteLogInput,
-  WorkspaceHostExecuteLogRow,
-  WorkspaceHostExecuteLogStatus,
-} from './workspaceHostExecuteLog.js'
 export type {
   AddToolCallLogInput,
   PaginateToolCallLogInput,
@@ -455,10 +463,6 @@ export interface ClawTaskRow {
   processing: string | null
   /** 执行结果汇总（成功/失败后写入） */
   result: string | null
-  /** 关联目标 ID（0=无） */
-  objective_id: number
-  /** 关联关键结果 ID（0=无） */
-  key_result_id: number
   /** 当前执行任务的会话 ID */
   session_id: number
   /** 截止时间 */
@@ -467,7 +471,7 @@ export interface ClawTaskRow {
   estimated_hours: number | null
   /** 共享内容（JSON 字符串），同一任务下多个 action 可共享 */
   shared_content: string | null
-  /** 来源：manual=手动创建, objective=目标驱动 */
+  /** 来源：manual=手动创建 */
   source: string
   /** 父级任务 ID（0 表示顶级任务） */
   parent_id: number
@@ -496,8 +500,6 @@ export interface InsertClawTaskInput {
   description?: string
   processing?: string
   result?: string
-  objectiveId?: number
-  keyResultId?: number
   sessionId?: number
   dueAt?: string
   estimatedHours?: number
@@ -521,8 +523,6 @@ export interface UpdateClawTaskInput {
   description?: string | null
   processing?: string | null
   result?: string | null
-  objectiveId?: number | null
-  keyResultId?: number | null
   sessionId?: number
   dueAt?: string | null
   estimatedHours?: number | null
@@ -602,122 +602,6 @@ export interface UpdateMcpInput {
   description?: string
   /** JSON 数组字符串，null 表示清空 */
   tools?: string | null
-}
-
-// ─── Objective Focus ──────────────────────────────────────────────────────────
-
-export type ObjectiveFocusStatus = 'todo' | 'doing' | 'finished' | 'cancel'
-
-export interface ObjectiveFocusRow {
-  id: number
-  created_at: string
-  updated_at: string
-  tenant_id: number
-  user_id: number
-  project_id: number | null
-  agent_id: number | null
-  title: string
-  description: string | null
-  /** todo | doing | finished | cancel */
-  status: string
-  remark: string | null
-  finished_at: string | null
-  cancel_at: string | null
-}
-
-export interface AddObjectiveFocusInput {
-  tenantId: number
-  userId: number
-  projectId?: number
-  agentId?: number
-  title: string
-  description?: string
-  status?: ObjectiveFocusStatus
-}
-
-export interface UpdateObjectiveFocusInput {
-  projectId?: number | null
-  agentId?: number | null
-  title?: string
-  description?: string | null
-  status?: ObjectiveFocusStatus
-  remark?: string | null
-  finishedAt?: string | null
-  cancelAt?: string | null
-}
-
-// ─── Objective Project ────────────────────────────────────────────────────────
-
-export type ObjectiveProjectStatus = 'pending' | 'running' | 'paused' | 'done'
-export type ObjectiveProjectIcon = 'target' | 'rocket' | 'flame'
-
-export interface ObjectiveProjectRow {
-  id: number
-  created_at: string
-  updated_at: string
-  tenant_id: number
-  user_id: number
-  title: string
-  description: string | null
-  /** pending | running | paused | done */
-  status: string
-  /** target | rocket | flame */
-  icon: string
-  result: string | null
-}
-
-export interface AddObjectiveProjectInput {
-  tenantId: number
-  userId: number
-  title: string
-  description?: string
-  status?: ObjectiveProjectStatus
-  icon?: ObjectiveProjectIcon
-  result?: string
-}
-
-export interface UpdateObjectiveProjectInput {
-  title?: string
-  description?: string
-  status?: ObjectiveProjectStatus
-  icon?: ObjectiveProjectIcon
-  result?: string | null
-}
-
-// ─── Objective Item ───────────────────────────────────────────────────────────
-
-export type ObjectiveItemStatus =
-  | 'pending'
-  | 'running'
-  | 'paused'
-  | 'done'
-  | 'cancel'
-
-export interface ObjectiveItemRow {
-  id: number
-  created_at: string
-  updated_at: string
-  project_id: number
-  title: string
-  /** pending | running | paused | done | cancel */
-  status: string
-  note: string | null
-  sort: number
-}
-
-export interface AddObjectiveItemInput {
-  projectId: number
-  title: string
-  status?: ObjectiveItemStatus
-  note?: string
-  sort?: number
-}
-
-export interface UpdateObjectiveItemInput {
-  title?: string
-  status?: ObjectiveItemStatus
-  note?: string | null
-  sort?: number
 }
 
 // ─── Project ──────────────────────────────────────────────────────────────────

@@ -26,9 +26,9 @@ CREATE TABLE IF NOT EXISTS claw_task (
   processing    TEXT,
   -- 执行结果汇总（成功/失败后写入）
   result        TEXT,
-  -- 关联目标 ID（0=无）
+  -- 关联目标 ID（0=无，保留兼容旧数据）
   objective_id    INTEGER  NOT NULL DEFAULT 0,
-  -- 关联关键结果 ID（0=无；objective_id=0 且 key_result_id=0 表示口头任务）
+  -- 关联关键结果 ID（0=无，保留兼容旧数据）
   key_result_id   INTEGER  NOT NULL DEFAULT 0,
   -- 执行会话 ID（用于反馈流程与历史查询，0 = 无）
   session_id      INTEGER  NOT NULL DEFAULT 0,
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS claw_task (
   estimated_hours REAL,
   -- 共享内容（JSON 字符串），同一任务下多个 action 可共享
   shared_content  TEXT,
-  -- 来源：manual=手动创建, objective=目标驱动
+  -- 来源：manual=手动创建
   source          TEXT     NOT NULL DEFAULT 'manual',
   -- 父级任务 ID（0 表示顶级任务；不为 0 表示子任务）
   parent_id       INTEGER  NOT NULL DEFAULT 0,

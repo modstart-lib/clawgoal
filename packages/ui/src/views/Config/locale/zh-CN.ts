@@ -294,12 +294,6 @@ export default {
   'config.memoryModelDesc':
     '更新记忆/风格/用户信息时使用的模型，默认使用系统默认模型。',
   'config.memoryModelSaved': '记忆更新模型已保存',
-  'config.objectivePlanModelTitle': '目标规划模型',
-  'config.objectivePlanModelDesc':
-    '用于智能生成目标的大模型，不设置时使用默认模型',
-  'config.objectiveTitleModelTitle': '目标标题生成模型',
-  'config.objectiveTitleModelDesc':
-    '根据描述自动生成目标标题时使用的模型，不设置时使用默认模型',
   'config.runtime': '运行环境',
   'config.runtimeSaveSuccess': '保存成功',
   'config.runtimeSaveFailed': '保存失败',
@@ -341,6 +335,7 @@ export default {
   'config.builtinSetAsDefault': '设为默认提供商',
   'config.builtinCurrentDefault': '当前默认提供商',
   'config.builtinRecharge': '充值',
+  'config.builtinView': '查看',
   'config.builtinLogin': '登录',
   'config.builtinNoCustomProviders': '暂无自定义模型提供商',
   'config.builtinAddCustom': '添加自定义提供商',

@@ -104,7 +104,7 @@
 import { userParamBatchGet, userParamSet } from '@/api/userParam.ts'
 import { getSystemSetting, saveSystemSetting } from '@/api/setting'
 import { useLocale } from '@/composables/locale.ts'
-import { useSiteUrl, useAppEnvComputed } from '@/composables/setting.ts'
+import { useAppEnvComputed } from '@/composables/setting.ts'
 import { useTheme } from '@/composables/theme.ts'
 import type { LocaleKey } from '@/locale'
 import { message } from 'ant-design-vue'
@@ -122,8 +122,7 @@ const PARAM_THEME = 'UserTheme'
 const { t } = useI18n()
 const localeStore = useLocale()
 const { isDark, setDarkMode } = useTheme()
-const siteUrlStore = useSiteUrl()
-const { viewMode } = useAppEnvComputed()
+const { viewMode, refreshBasic } = useAppEnvComputed()
 const saving = ref(false)
 const fallbackOrigin =
   typeof window !== 'undefined' ? window.location.origin : ''
@@ -201,7 +200,7 @@ async function handleSave() {
   saving.value = true
   try {
     await saveSystemSetting({ url: form.url.trim() })
-    siteUrlStore.configuredUrl = form.url.trim()
+    await refreshBasic()
     message.success(t('settingBasic.saveSuccess'))
   } catch {
     message.error(t('settingBasic.saveFailed'))

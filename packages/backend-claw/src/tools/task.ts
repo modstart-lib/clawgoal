@@ -68,7 +68,6 @@ async function taskBatchAdd(
   args: {
     tasks: Array<{
       title: string
-      key_result_id?: number
       description?: string
       agent_id?: number
       due_at?: string
@@ -94,7 +93,6 @@ async function taskBatchAdd(
           tenantId: context.agentContext.tenantId,
           userId: context.agentContext.userId,
           title: t.title.trim(),
-          keyResultId: t.key_result_id ?? undefined,
           description: t.description || undefined,
           agentId: t.agent_id ?? undefined,
           status: 'ready',
@@ -132,7 +130,6 @@ async function taskBatchAdd(
 async function taskBatchEdit(args: {
   tasks: Array<{
     id: number
-    key_result_id?: number | null
     title?: string
     description?: string
     due_at?: string | null
@@ -153,8 +150,6 @@ async function taskBatchEdit(args: {
       }
       const update: Record<string, any> = {}
       if (t.title?.trim()) update.title = t.title.trim()
-      if (t.key_result_id !== undefined)
-        update.keyResultId = t.key_result_id ?? null
       if (t.description !== undefined)
         update.description = t.description ?? null
       if (t.due_at !== undefined) update.dueAt = t.due_at ?? null
@@ -324,7 +319,7 @@ async function taskBatchDelete(args: { ids: number[] }): Promise<ToolResult> {
 
 export const taskListDefinition: ToolDefinition = {
   name: 'task_list',
-  description: 'List tasks. Filter by status. Associated key_result_id.',
+  description: 'List tasks. Filter by status.',
   parameters: {
     type: 'object',
     properties: {
@@ -355,10 +350,6 @@ export const taskBatchAddDefinition: ToolDefinition = {
           type: 'object',
           properties: {
             title: { type: 'string', description: 'Task title' },
-            key_result_id: {
-              type: 'number',
-              description: 'Associated key_result_id',
-            },
             description: { type: 'string', description: 'Task description' },
             agent_id: { type: 'number', description: 'Assigned Agent id' },
             due_at: {
@@ -391,10 +382,6 @@ export const taskBatchEditDefinition: ToolDefinition = {
           properties: {
             id: { type: 'number', description: 'Task id' },
             title: { type: 'string', description: 'Task title' },
-            key_result_id: {
-              type: 'number',
-              description: 'Associated key_result_id',
-            },
             description: { type: 'string', description: 'Task description' },
             agent_id: { type: 'number', description: 'Assigned Agent id' },
             due_at: {

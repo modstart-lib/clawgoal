@@ -233,7 +233,6 @@ onBeforeUnmount(stopPoll)
     :open="open"
     :title="record?.workflowTitle || record?.workflowName || ''"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @update:open="emit('update:open', $event)"
   >

@@ -32,6 +32,7 @@ const sliderStartX = ref(0)
 const status = ref<'idle' | 'verifying' | 'success' | 'fail'>('idle')
 const countdown = ref(0)
 let countdownTimer: ReturnType<typeof setInterval> | null = null
+let autoRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 function clearCountdown() {
   if (countdownTimer) {
@@ -39,6 +40,19 @@ function clearCountdown() {
     countdownTimer = null
   }
   countdown.value = 0
+}
+
+function clearAutoRefresh() {
+  if (autoRefreshTimer) {
+    clearTimeout(autoRefreshTimer)
+    autoRefreshTimer = null
+  }
+}
+
+/** 清理所有定时器 */
+function clearAllTimers() {
+  clearCountdown()
+  clearAutoRefresh()
 }
 
 function startCountdown() {
@@ -53,7 +67,7 @@ function startCountdown() {
 }
 
 function reset() {
-  clearCountdown()
+  clearAllTimers()
   modalOpen.value = false
   verified.value = false
   manuallyClosed.value = false
@@ -92,8 +106,9 @@ watch(modalOpen, (val) => {
 })
 
 async function load() {
+  if (loading.value) return // 防重入
+  clearAllTimers()
   loading.value = true
-  clearCountdown()
   status.value = 'idle'
   sliderX.value = 0
   bgImg.value = ''
@@ -148,7 +163,7 @@ async function verify() {
   } catch {
     status.value = 'fail'
     startCountdown()
-    setTimeout(() => {
+    autoRefreshTimer = setTimeout(() => {
       load()
     }, 3000)
   }
@@ -162,7 +177,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  clearCountdown()
+  clearAllTimers()
   document.removeEventListener('mousemove', onMouseMove)
   document.removeEventListener('mouseup', onDragEnd)
   document.removeEventListener('touchmove', onTouchMove)
@@ -204,6 +219,7 @@ defineExpose({
   <!-- 验证弹窗 -->
   <a-modal
     v-model:open="modalOpen"
+    :centered="true"
     :keyboard="false"
     :mask-closable="false"
     :footer="null"

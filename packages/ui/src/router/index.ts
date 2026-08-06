@@ -1,6 +1,7 @@
 import {
   useClawRoutes,
   useClawPublicRoutes,
+  useClawStandaloneRoutes,
 } from '../../../ui-claw/src/router/index.ts'
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import MainLayout from '../MainLayout.vue'
@@ -46,6 +47,7 @@ const routes: RouteRecordRaw[] = [
     meta: { title: 'Login' },
   },
   ...useClawPublicRoutes(),
+  ...useClawStandaloneRoutes(),
 
   // ── Each module gets its own route with MainLayout ──
   layoutModule('/claw', useClawRoutes()),

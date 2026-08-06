@@ -128,6 +128,12 @@ export const updateAgentBasic = async (
     webhookEnable?: boolean
     webhookToken?: string | null
     projectId?: number | null
+    externalConfig?: {
+      workspaceHostId: number
+      aiExecutorName: string
+      workdir: string
+      defaultModel: string
+    } | null
   }
 ): Promise<void> => {
   await apiClient.post('/claw/agent/updateBasic', { id, ...data })

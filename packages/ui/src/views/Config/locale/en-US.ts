@@ -313,12 +313,6 @@ export default {
   'config.memoryModelDesc':
     'Model used when updating memory / soul / user info. Falls back to the system default model.',
   'config.memoryModelSaved': 'Memory update model saved',
-  'config.objectivePlanModelTitle': 'Objective Planning Model',
-  'config.objectivePlanModelDesc':
-    'Model for generating objectives. Uses default model if not set.',
-  'config.objectiveTitleModelTitle': 'Objective Title Model',
-  'config.objectiveTitleModelDesc':
-    'Model for generating objective titles from descriptions. Uses default model if not set.',
   'config.runtime': 'Runtime',
   'config.runtimeSaveSuccess': 'Saved successfully',
   'config.runtimeSaveFailed': 'Save failed',
@@ -360,6 +354,7 @@ export default {
   'config.builtinSetAsDefault': 'Set as Default Provider',
   'config.builtinCurrentDefault': 'Current Default Provider',
   'config.builtinRecharge': 'Top Up',
+  'config.builtinView': 'View',
   'config.builtinLogin': 'Login',
   'config.builtinNoCustomProviders': 'No custom providers yet',
   'config.builtinAddCustom': 'Add Custom Provider',

@@ -301,8 +301,8 @@ export function getWorkflowEventGroups(): EventGroup[] {
         },
         {
           name: 'claw:workspaceHost:aiExecutorsChanged',
-          title: 'AI 执行器变更',
-          description: 'WorkspaceHost 的 AI 执行器列表变化时触发',
+          title: 'Agent工具变更',
+          description: 'WorkspaceHost 的 Agent工具列表变化时触发',
           params: ['workspaceHostId', 'workspaceHostTitle'],
         },
       ],

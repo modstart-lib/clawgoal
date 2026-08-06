@@ -19,6 +19,26 @@ export function buildMigrations(db: Database): MigrateItem[] {
   const h = useSqliteManage(db)
   return [
     {
+      name: 'claw_agent: add agent_type column',
+      check: async () =>
+        h.hasTable('claw_agent') &&
+        !(await h.hasColumn('claw_agent', 'agent_type')),
+      execute: async () => {
+        db.exec(
+          `ALTER TABLE claw_agent ADD COLUMN "agent_type" TEXT NOT NULL DEFAULT 'builtin'`
+        )
+      },
+    },
+    {
+      name: 'claw_agent: add external_config column',
+      check: async () =>
+        h.hasTable('claw_agent') &&
+        !(await h.hasColumn('claw_agent', 'external_config')),
+      execute: async () => {
+        db.exec(`ALTER TABLE claw_agent ADD COLUMN "external_config" TEXT`)
+      },
+    },
+    {
       name: 'claw_runtime: copy rows to claw_workspace_host',
       check: async () =>
         h.hasTable('claw_runtime') && (await h.hasTable('claw_workspace_host')),
@@ -141,6 +161,31 @@ export function buildMigrations(db: Database): MigrateItem[] {
       },
     },
     {
+      name: 'claw_agent_message: add turn_id column',
+      check: async () =>
+        h.hasTable('claw_agent_message') &&
+        !(await h.hasColumn('claw_agent_message', 'turn_id')),
+      execute: async () => {
+        db.exec(
+          `ALTER TABLE claw_agent_message ADD COLUMN "turn_id" INTEGER NOT NULL DEFAULT 0`
+        )
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS claw_agent_message_turn_id_idx ON claw_agent_message (turn_id)`
+        )
+      },
+    },
+    {
+      name: 'claw_agent_message: add status column',
+      check: async () =>
+        h.hasTable('claw_agent_message') &&
+        !(await h.hasColumn('claw_agent_message', 'status')),
+      execute: async () => {
+        db.exec(
+          `ALTER TABLE claw_agent_message ADD COLUMN "status" TEXT NOT NULL DEFAULT 'done'`
+        )
+      },
+    },
+    {
       name: 'claw_workflow: add hook_enable and hook_token columns',
       check: async () =>
         h.hasTable('claw_workflow') &&
@@ -210,6 +255,20 @@ export function buildMigrations(db: Database): MigrateItem[] {
       execute: async () => {
         db.exec(
           `ALTER TABLE claw_workflow_log ADD COLUMN "logs" TEXT NOT NULL DEFAULT ''`
+        )
+      },
+    },
+    {
+      name: 'claw_tool_call_log: add source column',
+      check: async () =>
+        h.hasTable('claw_tool_call_log') &&
+        !(await h.hasColumn('claw_tool_call_log', 'source')),
+      execute: async () => {
+        db.exec(
+          `ALTER TABLE claw_tool_call_log ADD COLUMN "source" TEXT NOT NULL DEFAULT ''`
+        )
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS claw_tool_call_log_source_idx ON claw_tool_call_log (source)`
         )
       },
     },

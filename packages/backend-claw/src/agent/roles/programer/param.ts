@@ -1,14 +1,8 @@
 /**
  * param.ts — Parse workdir / workspaceHost / aiExecutor / model from workflow inputs & agent config.
  */
-import {
-  LOCAL_WORKSPACE_HOST_ID,
-  resolveWorkspaceHostController,
-  resolveWorkspaceHostControllerById,
-} from '../../../workspaceHost/controller.js'
+import { LOCAL_WORKSPACE_HOST_ID } from '../../../workspaceHost/controller.js'
 import type { ClawgoalAPI } from '../../../kernel/dynamicCode.js'
-import type { AbstractWorkspaceHostController } from '../../../workspaceHost/controller.js'
-import type { WorkspaceHostFileOps } from '../util.js'
 
 export type WorkspaceHostRef = {
   id: number
@@ -23,65 +17,7 @@ export function parseWorkspaceHostRef(value: unknown): WorkspaceHostRef {
   return { id: LOCAL_WORKSPACE_HOST_ID, legacyName: raw }
 }
 
-export function formatWorkspaceHostRef(ref: WorkspaceHostRef): string {
-  return ref.legacyName ? `${ref.id}/${ref.legacyName}` : String(ref.id)
-}
-
-export async function resolveProgramerWorkspaceHost(
-  ref: WorkspaceHostRef,
-  tenantId: number,
-  userId: number
-) {
-  if (ref.legacyName && !Number.isInteger(Number(ref.legacyName))) {
-    return resolveWorkspaceHostController(tenantId, userId, ref.legacyName)
-  }
-  return resolveWorkspaceHostControllerById(tenantId, userId, ref.id)
-}
-
 export type ShellAiExecutor = (command: string, cwd: string) => Promise<string>
-
-export function makeShellAiExecutor(
-  workspaceHost: WorkspaceHostRef,
-  tenantId: number,
-  userId: number
-): ShellAiExecutor {
-  return async (command: string, cwd: string) => {
-    const resolved = await resolveProgramerWorkspaceHost(
-      workspaceHost,
-      tenantId,
-      userId
-    )
-    if (resolved.error) return ''
-    const result = await resolved.controller.executeShell(command, cwd, 60_000)
-    return result.output ?? ''
-  }
-}
-
-export function makeWorkspaceHostFileOps(
-  workspaceHost: WorkspaceHostRef,
-  tenantId: number,
-  userId: number
-): WorkspaceHostFileOps {
-  let controllerMemo: AbstractWorkspaceHostController | null = null
-  async function getController() {
-    if (!controllerMemo) {
-      const resolved = await resolveProgramerWorkspaceHost(
-        workspaceHost,
-        tenantId,
-        userId
-      )
-      if (resolved.error) throw new Error(resolved.error)
-      controllerMemo = resolved.controller
-    }
-    return controllerMemo
-  }
-  return {
-    exists: async (filePath) => (await getController()).exists(filePath),
-    readFile: async (filePath) => (await getController()).readFile(filePath),
-    writeFile: async (filePath, content, append) =>
-      (await getController()).writeFile(filePath, content, append),
-  }
-}
 
 function getStudioResolvedValue(
   resolved: string | undefined,
@@ -149,26 +85,4 @@ export function resolveFromStudioResolved(
     model: getStudioResolvedValue(resolved, 'model') ?? param.model,
     studioResolvedValid: Boolean(resolved && workdir),
   }
-}
-
-export async function readWorkspaceFile(
-  filePath: string,
-  workspaceHost: WorkspaceHostRef,
-  tenantId: number,
-  userId: number,
-  maxChars: number
-): Promise<string> {
-  const resolved = await resolveProgramerWorkspaceHost(
-    workspaceHost,
-    tenantId,
-    userId
-  )
-  if (resolved.error) return ''
-  const result = await resolved.controller.readFile(filePath, {
-    maxLimits: maxChars,
-  })
-  if (result.error || !result.content) return ''
-  return result.content.length > maxChars
-    ? result.content.slice(0, maxChars) + '\n...(截断)'
-    : result.content
 }

@@ -16,6 +16,21 @@ export function buildWorkspaceResourceKey(input: {
   ].join(':')
 }
 
+/**
+ * 基于 workspaceHostId + workdir 限制同一目录同时只有一个并发执行。
+ * 多个调用方争用相同目录时，后续调用会排队等待前一个完成后再执行。
+ */
+export async function withWorkspaceHostLimit<T>(
+  workspaceHostId: number | string,
+  workdir: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  return runWithWorkflowResourceLimit(
+    buildWorkspaceResourceKey({ workspaceHostId, workdir }),
+    fn
+  )
+}
+
 export async function runWithWorkflowResourceLimit<T>(
   resourceKey: string,
   fn: () => Promise<T>

@@ -1,6 +1,8 @@
 <template>
   <div>
     <LoadingState :loading="loading">
+      <!-- 内置提供商横条 -->
+
       <ListerTop
         :loading="loading"
         :total="customProviders.length"
@@ -19,8 +21,6 @@
           </a-button>
         </template>
       </ListerTop>
-
-      <!-- 内置提供商横条 -->
 
       <!-- 自定义提供商表格 -->
       <div
@@ -499,7 +499,13 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 500;
   color: #7c3aed;
+  cursor: pointer;
   white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.builtin-bar-quota:hover {
+  color: #5b21b6;
 }
 
 .builtin-bar-divider {
@@ -550,5 +556,11 @@ onUnmounted(() => {
 
 .builtin-bar-right {
   flex-shrink: 0;
+}
+
+.builtin-bar-action {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 </style>

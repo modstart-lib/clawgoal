@@ -62,6 +62,8 @@ export default {
       webhookToken: null,
       param: {},
       projectId: agent.projectId,
+      agentType: 'builtin',
+      externalConfig: null,
       createdAt: new Date(),
     }
 

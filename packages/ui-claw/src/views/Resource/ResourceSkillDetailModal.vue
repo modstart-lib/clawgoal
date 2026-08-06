@@ -6,7 +6,6 @@
     :title="$t('claw.resource.skillDetailTitle', { name: skill?.name })"
     :footer="null"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="emit('update:open', false)"
   >
     <div v-if="skill" class="space-y-3 py-2">

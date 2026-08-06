@@ -8,10 +8,7 @@ import { clawDb } from '../storage/store/index.js'
 import { resolveDecision, syncReviewMessageStatus } from './reviewService.js'
 import type { AgentAuditRow } from '../storage/store/agentAudit.js'
 import { agentManager } from '../agent/index.js'
-import {
-  classifyReviewByKeywords,
-  classifyReviewByLLM,
-} from '../utils/reviewClassifier.js'
+import { classifyReviewIntent } from '../utils/reviewClassifier.js'
 /**
  * Audit decision is already recorded in claw_agent_audit.status.
  * Workflow resume is handled by the clone mechanism in workflowCoordinator.
@@ -82,25 +79,16 @@ export function initAuditEventListener(): void {
     const text = (event.content.text ?? '').trim()
     if (!text) return
 
-    // Phase 1: Fast keyword pre-check (synchronous, no LLM)
-    let decision = classifyReviewByKeywords(text)
-    let audit: AgentAuditRow | undefined
-
-    if (decision) {
-      // Keyword matched — verify there's a pending audit
-      audit = findPendingAuditForMessage(event)
-    } else {
-      // No keyword match — check for pending audit before LLM
-      audit = findPendingAuditForMessage(event)
-      if (audit) {
-        const agent = agentManager.get(event.agentId)
-        if (agent) {
-          decision = await classifyReviewByLLM(text, {
-            tenantId: agent.tenantId,
-            userId: event.userId,
-            agent,
-          })
-        }
+    const audit = findPendingAuditForMessage(event)
+    let decision: AuditResolvedEvent['decision'] | undefined
+    if (audit) {
+      const agent = agentManager.get(event.agentId)
+      if (agent) {
+        decision = await classifyReviewIntent(text, {
+          tenantId: agent.tenantId,
+          userId: event.userId,
+          agent,
+        })
       }
     }
 

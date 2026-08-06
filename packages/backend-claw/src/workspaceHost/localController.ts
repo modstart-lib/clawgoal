@@ -1,34 +1,31 @@
+import { spawnSync } from 'child_process'
+import { existsSync, readdirSync, statfsSync } from 'fs'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'path'
+import { config } from '../../../backend/src/config/index.js'
+import { safeJsonParse } from '../../../backend/src/utils/json.js'
+import { getParam, setParam } from '../../../backend/src/utils/userParam.js'
 import { discoverAiExecutors } from '../cli/connect/index.js'
 import { eventBus } from '../event/eventBus.js'
 import { createLogger } from '../kernel/logger.js'
-import { getParam, setParam } from '../../../backend/src/utils/userParam.js'
-import { safeJsonParse } from '../../../backend/src/utils/json.js'
+import { waitForExternalAgentAnswer } from '../kernel/externalAgentAsk.js'
 import type {
   AiExecutorInfo,
   WorkspaceHostRow,
 } from '../storage/store/index.js'
-import {
-  createExecuteLog,
-  appendJsonRpcPacket,
-  finishExecuteLog,
-} from '../storage/store/workspaceHostExecuteLogWrite.js'
+import type { ProgressMessage } from '../cli/connect/types.js'
 import {
   AbstractWorkspaceHostController,
   LOCAL_WORKSPACE_HOST_ID,
+  type SendRunAiExecutorOpts,
   type WorkspaceHostDirEntry,
   type WorkspaceHostDirListResult,
   type WorkspaceHostFileStatResult,
-  type SendRunAiExecutorOpts,
   type WorkspaceHostShellResult,
+  type RunAiExecutorEvent,
 } from './controller.js'
-import { createHash } from 'node:crypto'
-import { spawnSync } from 'child_process'
-import { readdirSync, existsSync, statfsSync } from 'fs'
-import fs from 'node:fs/promises'
-import * as path from 'path'
-import * as os from 'node:os'
-import { config } from '../../../backend/src/config/index.js'
-import { createAcpLogProcessor } from '../util/acp.js'
 
 const logger = createLogger('local-workspace-host')
 
@@ -495,31 +492,8 @@ class LocalWorkspaceHostController extends AbstractWorkspaceHostController {
     const { runAiExecutor } = await import('../cli/connect/index.js')
     const workspaceHostWs = getClawWorkspaceHostWs()
 
-    // 创建执行日志记录
-    const logRow = createExecuteLog({
-      tenantId: opts.tenantId ?? 1,
-      userId: opts.userId ?? 1,
-      workspaceHostId: LOCAL_WORKSPACE_HOST_ID,
-      workspaceHostName: 'local',
-      workspaceHostTitle: config.lang !== 'en-US' ? '本机' : 'Local',
-      aiExecutorName: opts.name,
-      aiExecutorTitle: opts.name,
-      model: opts.model,
-      cwd: opts.cwd,
-      sessionId,
-      promptLen: (opts.prompt ?? '').length,
-    })
-    const logId = logRow.id
-
     // 注入 started 事件
     workspaceHostWs.emitSessionEvent(sessionId, { type: 'started', sessionId })
-
-    const acpLog = createAcpLogProcessor()
-    acpLog.onOutput((packetStr) => {
-      workspaceHostWs.emitSessionEvent(sessionId, {
-        type: 'progress', sessionId, progressType: 'acpJsonRpc', message: packetStr,
-      })
-    })
 
     try {
       const timeoutMs =
@@ -527,6 +501,7 @@ class LocalWorkspaceHostController extends AbstractWorkspaceHostController {
         (Number(process.env.CLAW_AI_EXECUTOR_TIMEOUT_MS || 0) ||
           DEFAULT_AI_EXECUTOR_TIMEOUT_MS)
 
+      let aiExecutorSessionId = opts.sessionContinueId
       const result = await withTimeout(
         runAiExecutor({
           name: opts.name,
@@ -535,48 +510,36 @@ class LocalWorkspaceHostController extends AbstractWorkspaceHostController {
           model: opts.model,
           sessionContinueId: opts.sessionContinueId,
           agentLogger: opts.agentLogger,
+          onSession: (newSessionId) => {
+            aiExecutorSessionId = newSessionId
+          },
           onProgress: (msg) => {
             if (!msg) return
-            // 原始 JSONRPC 数据包写入日志文件
-            if (msg.contentType === 'acpJsonRpc' && msg.acpJsonRpc) {
-              const packet = msg.acpJsonRpc as { direction: 'clientToAgent' | 'agentToClient'; message: unknown }
-              appendJsonRpcPacket(logId, packet.direction, packet.message)
+            workspaceHostWs.emitSessionEvent(
+              sessionId,
+              progressMessageToRunAiExecutorEvent(sessionId, msg)
+            )
+          },
+          // 外部 agent 反问：挂起等待用户回答，回答后返回选中的 optionId 继续执行
+          onAsk: async (req) => {
+            if (!opts.agentId || !opts.sessionId) {
+              return req.options[0]?.optionId ?? 'allow_once'
             }
-
-            if (msg.contentType === 'think') {
-              workspaceHostWs.emitSessionEvent(sessionId, { type: 'progress', sessionId, progressType: 'think', message: msg.content })
-              return
-            }
-
-            if (msg.contentType === 'acpJsonRpc') {
-              acpLog.input(msg.content)
-              return
-            }
-
-            // 其他类型先刷 acp 合并缓冲，再透传
-            acpLog.flush()
-            workspaceHostWs.emitSessionEvent(sessionId, {
-              type: 'progress', sessionId, progressType: msg.contentType || 'message', message: msg.content,
-              level: msg.level as any, source: msg.source,
-              ...(msg.stageEvent ? { fileOp: msg.stageEvent.type === 'start' ? 'start' : 'end', filePath: msg.stageEvent.path, fileSuccess: msg.stageEvent.success } : {}),
+            return waitForExternalAgentAnswer({
+              agentId: opts.agentId,
+              chatId: opts.chatId ?? 0,
+              channelId: opts.channelId ?? 0,
+              userId: opts.userId ?? 0,
+              sessionId: opts.sessionId,
+              askId: req.askId,
+              question: req.question,
+              options: req.options,
             })
           },
         }),
         timeoutMs,
         `AiExecutor "${opts.name}" timed out after ${Math.round(timeoutMs / 1000)}s`
       )
-      acpLog.flush()
-
-      // 更新日志为成功
-      const durationMs = logRow.started_at
-        ? Date.now() - new Date(logRow.started_at).getTime()
-        : 0
-      finishExecuteLog(logId, {
-        status: 'success',
-        resultMsg: result ? result.slice(0, 500) : undefined,
-        durationMs,
-        finishedAt: new Date().toISOString(),
-      })
 
       // 生成 git diff（含新建文件）：遍历 codespace 下各 git 仓库子目录
       // 对每个仓库：stage all → diff --cached → reset，结果以 JSON map 发送
@@ -632,10 +595,13 @@ class LocalWorkspaceHostController extends AbstractWorkspaceHostController {
             0
           )
           workspaceHostWs.emitSessionEvent(sessionId, {
-            type: 'progress',
+            type: 'log',
             sessionId,
-            progressType: 'diff',
-            message: JSON.stringify(diffs),
+            log: {
+              ts: new Date().toISOString(),
+              contentType: 'diff',
+              content: JSON.stringify(diffs),
+            },
           })
           logger.info(
             `[local] diff sent: ${Object.keys(diffs).length} repos, ${totalChars} chars total`
@@ -649,25 +615,41 @@ class LocalWorkspaceHostController extends AbstractWorkspaceHostController {
         type: 'success',
         sessionId,
         message: result,
+        ...(aiExecutorSessionId ? { aiExecutorSessionId } : {}),
       })
     } catch (err) {
-      acpLog.flush()
       const msg = err instanceof Error ? err.message : String(err)
       workspaceHostWs.emitSessionEvent(sessionId, {
-        type: 'fail',
+        type: 'error',
         sessionId,
         message: msg,
       })
-      // 更新日志为失败
-      finishExecuteLog(logId, {
-        status: 'fail',
-        resultMsg: msg.slice(0, 500),
-        durationMs: logRow.started_at
-          ? Date.now() - new Date(logRow.started_at).getTime()
-          : 0,
-        finishedAt: new Date().toISOString(),
-      })
     }
+  }
+}
+
+function progressMessageToRunAiExecutorEvent(
+  sessionId: string,
+  msg: ProgressMessage
+): RunAiExecutorEvent {
+  return {
+    type: 'log',
+    sessionId,
+    log: progressMessageToLog(msg),
+  }
+}
+
+function progressMessageToLog(msg: ProgressMessage): Record<string, unknown> {
+  if (msg.contentType === 'acpJsonRpc' && msg.acpJsonRpc) {
+    return msg.acpJsonRpc as unknown as Record<string, unknown>
+  }
+  return {
+    ts: new Date().toISOString(),
+    ...(msg.contentType ? { contentType: msg.contentType } : {}),
+    content: msg.content,
+    level: msg.level,
+    source: msg.source,
+    ...(msg.stageEvent ? { stageEvent: msg.stageEvent } : {}),
   }
 }
 

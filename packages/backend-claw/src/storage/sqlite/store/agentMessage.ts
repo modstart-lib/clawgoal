@@ -31,15 +31,17 @@ export class SqliteAgentMessageStore {
   insertAgentMessage(input: InsertAgentMessageInput): AgentMessageRow {
     const info = this.sql(
       `
-      INSERT INTO claw_agent_message (created_at, updated_at, tenant_id, user_id, agent_id, session_id, role, content)
-      VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $agentId, $sessionId, $role, $content)
+      INSERT INTO claw_agent_message (created_at, updated_at, tenant_id, user_id, agent_id, session_id, turn_id, role, status, content)
+      VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $agentId, $sessionId, $turnId, $role, $status, $content)
     `
     ).run({
       tenantId: input.tenantId,
       userId: input.userId,
       agentId: input.agentId,
       sessionId: input.sessionId,
+      turnId: input.turnId ?? input.content.turnId ?? 0,
       role: input.role,
+      status: input.status ?? 'done',
       content: JSON.stringify(input.content),
     })
     return this.sql('SELECT * FROM claw_agent_message WHERE id = ?').get(
@@ -151,6 +153,8 @@ export class SqliteAgentMessageStore {
         role: row.role,
         content: this._parseContent(row),
         sessionId: row.session_id,
+        turnId: row.turn_id,
+        status: row.status,
       }))
     return { rows, hasMore }
   }

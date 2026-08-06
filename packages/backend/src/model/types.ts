@@ -23,6 +23,8 @@ export interface AgentContext {
   channelId?: number
   /** Origin source for the current agent turn. */
   source?: string
+  /** Current workflow execution log id when the turn is driven by a workflow. */
+  workflowLogId?: number
 }
 
 /**
@@ -36,6 +38,11 @@ export interface ToolContext {
   agentContext: AgentContext
   /** Unique ID for the current tool call — shared across tool:start / tool:progress / tool:end events. */
   toolCallId: string
+  /** Human-facing detail logger. Logs are persisted for UI/debugging and are never sent back to the model. */
+  logger?: {
+    info(message: unknown, data?: unknown): void
+    error(message: unknown, data?: unknown): void
+  }
   /** Raised when the user cancels the current agent turn. Tools may use it to stop long work early. */
   abortSignal?: AbortSignal
   /**

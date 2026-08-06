@@ -3,6 +3,10 @@ import { config } from '../../../backend/src/config/index.js'
 import { useLocale } from '../locale/index.js'
 import { clawDb } from '../storage/store/index.js'
 import type { WorkspaceHostRow } from '../storage/store/index.js'
+import {
+  createAcpLogProcessor,
+  isAcpStreamProgressMessage,
+} from '../util/acp.js'
 import type { RunAiExecutorEvent } from '../websocket/workspaceHost.js'
 
 export const LOCAL_WORKSPACE_HOST_ID = -1
@@ -30,6 +34,11 @@ export interface SendRunAiExecutorOpts {
   timeoutMs?: number
   tenantId?: number
   userId?: number
+  /** 反问广播上下文（agent 聊天会话），用于外部 agent 反问时定位会话 */
+  agentId?: number
+  chatId?: number
+  channelId?: number
+  sessionId?: number
   /** agent 专属日志记录器，用于将 ACP-STDIO 通信记录同步写入 logs/session/ */
   agentLogger?: pino.Logger
 }
@@ -84,7 +93,7 @@ export interface WorkspaceHostDirListResult {
 }
 
 export abstract class AbstractWorkspaceHostController {
-  /** 返回当前工作主机的 WorkspaceHostRow（含已序列化的 AI 执行器 JSON 字符串） */
+  /** 返回当前工作主机的 WorkspaceHostRow（含已序列化的 Agent工具 JSON 字符串） */
   abstract getWorkspaceHostRow(
     tenantId: number,
     userId: number
@@ -99,6 +108,23 @@ export abstract class AbstractWorkspaceHostController {
     sessionId: string,
     opts: SendRunAiExecutorOpts
   ): boolean | Promise<boolean>
+  async waitForSession(
+    sessionId: string,
+    onEvent: (event: RunAiExecutorEvent) => void,
+    timeoutMs?: number
+  ): Promise<void> {
+    const { getClawWorkspaceHostWs } = await import('../index.js')
+    const preprocessor = this.createRunAiExecutorEventPreprocessor(onEvent)
+    try {
+      await getClawWorkspaceHostWs().waitForSession(
+        sessionId,
+        (event) => preprocessor.input(event),
+        timeoutMs
+      )
+    } finally {
+      preprocessor.flush(sessionId)
+    }
+  }
   /** 请求重新同步 aiExecutor 列表 */
   abstract requestSync(
     tenantId: number,
@@ -155,6 +181,64 @@ export abstract class AbstractWorkspaceHostController {
     searchPath: string,
     opts?: { recursive?: boolean; ignoreCase?: boolean; include?: string }
   ): Promise<{ output?: string; error?: string }>
+
+  protected createRunAiExecutorEventPreprocessor(
+    onEvent: (event: RunAiExecutorEvent) => void
+  ): {
+    input(event: RunAiExecutorEvent): void
+    flush(sessionId: string): void
+  } {
+    const acpLog = createAcpLogProcessor()
+    let currentSessionId = ''
+    let currentAiExecutorSessionId = ''
+    acpLog.onOutput((packet) => {
+      onEvent({
+        type: 'log',
+        sessionId: currentSessionId,
+        ...(currentAiExecutorSessionId
+          ? { aiExecutorSessionId: currentAiExecutorSessionId }
+          : {}),
+        log: packet as unknown as Record<string, unknown>,
+      })
+    })
+
+    return {
+      input(event: RunAiExecutorEvent): void {
+        currentSessionId = event.sessionId
+        const logSessionId = extractAiExecutorSessionIdFromLog(event.log)
+        if (logSessionId) currentAiExecutorSessionId = logSessionId
+        if (event.type !== 'log') {
+          acpLog.flush()
+          onEvent(
+            event.aiExecutorSessionId || !currentAiExecutorSessionId
+              ? event
+              : {
+                  ...event,
+                  aiExecutorSessionId: currentAiExecutorSessionId,
+                }
+          )
+          return
+        }
+
+        const progressMessage = runAiExecutorLogToProgressMessage(event.log)
+        if (isAcpStreamProgressMessage(progressMessage)) {
+          acpLog.input(progressMessage)
+          return
+        }
+
+        acpLog.flush()
+        onEvent(
+          currentAiExecutorSessionId
+            ? { ...event, aiExecutorSessionId: currentAiExecutorSessionId }
+            : event
+        )
+      },
+      flush(sessionId: string): void {
+        currentSessionId = sessionId
+        acpLog.flush()
+      },
+    }
+  }
 }
 
 export type IWorkspaceHostController = AbstractWorkspaceHostController
@@ -267,8 +351,89 @@ async function resolveWorkspaceHostControllerByRow(
         .replace('{id}', String(row.id)),
     }
   }
-  const { RemoteWorkspaceHostController } = await import('./wsController.js')
+  const { RemoteWorkspaceHostController } =
+    await import('./remoteController.js')
   return { row, controller: new RemoteWorkspaceHostController(row.id) }
 }
 
 export type { RunAiExecutorEvent }
+
+function runAiExecutorLogToProgressMessage(log?: Record<string, unknown>): {
+  contentType?: string
+  content?: string
+  level?: string
+  source?: string
+  acpJsonRpc?: { direction: string; message: unknown }
+  stageEvent?: {
+    type: 'start' | 'end'
+    kind?: string
+    title: string
+    path?: string
+    command?: string
+    success?: boolean
+  }
+} {
+  if (!log) return {}
+  if (isRawAcpJsonRpcPacket(log)) {
+    return {
+      contentType: 'acpJsonRpc',
+      content: JSON.stringify(log),
+      acpJsonRpc: {
+        direction: log.direction as string,
+        message: log.message,
+      },
+    }
+  }
+  return {
+    contentType:
+      typeof log.contentType === 'string' ? log.contentType : undefined,
+    content: typeof log.content === 'string' ? log.content : undefined,
+    level: typeof log.level === 'string' ? log.level : undefined,
+    source: typeof log.source === 'string' ? log.source : undefined,
+    stageEvent:
+      log.stageEvent && typeof log.stageEvent === 'object'
+        ? (log.stageEvent as {
+            type: 'start' | 'end'
+            kind?: string
+            title: string
+            path?: string
+            command?: string
+            success?: boolean
+          })
+        : undefined,
+  }
+}
+
+function isRawAcpJsonRpcPacket(log: Record<string, unknown>): boolean {
+  return (
+    typeof log.direction === 'string' &&
+    log.message !== null &&
+    typeof log.message === 'object'
+  )
+}
+
+function extractAiExecutorSessionIdFromLog(
+  log?: Record<string, unknown>
+): string | undefined {
+  if (!log) return undefined
+  const direct = pickSessionId(log)
+  if (direct) return direct
+
+  const message = asRecord(log.message)
+  if (!message) return undefined
+  return pickSessionId(asRecord(message.result)) ?? pickSessionId(message)
+}
+
+function pickSessionId(obj: Record<string, unknown> | undefined | null) {
+  if (!obj) return undefined
+  const value = obj.sessionId
+  if (typeof value === 'string' && value.trim()) return value.trim()
+  return pickSessionId(asRecord(obj.params))
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined
+  }
+  return value as Record<string, unknown>
+}

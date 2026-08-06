@@ -48,15 +48,6 @@
         </template>
         <OSMonitor />
       </a-tab-pane>
-      <a-tab-pane key="executeLog">
-        <template #tab>
-          <span class="inline-flex items-center gap-1.5">
-            <FileText class="w-4 h-4" />
-            {{ $t('claw.resource.tabExecuteLog') }}
-          </span>
-        </template>
-        <ResourceExecuteLog />
-      </a-tab-pane>
     </a-tabs>
   </div>
 </template>
@@ -66,7 +57,6 @@ import PageHeader from '@/components/PageHeader.vue'
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BarChart2 from '~icons/lucide/bar-chart-2'
-import FileText from '~icons/lucide/file-text'
 import Monitor from '~icons/lucide/monitor'
 import Plug from '~icons/lucide/plug'
 import Puzzle from '~icons/lucide/puzzle'
@@ -76,7 +66,6 @@ import DashboardModelLog from '../../../ui/src/views/Dashboard/DashboardModelLog
 import ResourceMcp from './Resource/ResourceMcp.vue'
 import ResourceWorkspaceHost from './Resource/ResourceWorkspaceHost.vue'
 import ResourceSkill from './Resource/ResourceSkill.vue'
-import ResourceExecuteLog from './Resource/ResourceExecuteLog.vue'
 import { testActionSet, testActionUnset } from '@/utils/test'
 
 const route = useRoute()

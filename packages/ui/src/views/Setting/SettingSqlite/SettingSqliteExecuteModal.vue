@@ -128,7 +128,6 @@ function handleSQLGenerated(content: string) {
     :open="open"
     :title="$t('settingSqlite.executeSQL')"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @update:open="emit('update:open', $event)"
   >

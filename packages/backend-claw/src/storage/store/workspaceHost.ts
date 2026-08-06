@@ -16,7 +16,7 @@ export interface WorkspaceHostRow {
   status: string
   /** 最后活跃时间 */
   active_at: string | null
-  /** 已发现的本地 AI 执行器列表（JSON 字符串，如 [{name,title},...]），null=未同步 */
+  /** 已发现的本地 Agent工具列表（JSON 字符串，如 [{name,title},...]），null=未同步 */
   ai_executors: string | null
   /** 工作主机操作系统平台，如 win32/darwin/linux */
   os_platform?: string | null
@@ -33,7 +33,7 @@ export interface WorkspaceHostRow {
 export interface AiExecutorInfo {
   name: string
   title: string
-  /** AI 执行器本身的可用状态（如是否已登录授权），由工作主机客户端上报 */
+  /** Agent工具本身的可用状态（如是否已登录授权），由工作主机客户端上报 */
   status?: string
   /** 是否启用，由用户在界面上控制，工作主机数据同步时不会覆盖此字段 */
   enable?: boolean

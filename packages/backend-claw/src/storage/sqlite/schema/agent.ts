@@ -31,7 +31,11 @@ CREATE TABLE IF NOT EXISTS claw_agent (
   -- JSON 字符串，用户为该 Agent 填写的 param 值（对象），由角色 config.yaml param 字段定义
   param          TEXT,
   -- 所属项目 ID（NULL 仅用于 supervisor 或历史数据）
-  project_id     INTEGER
+  project_id     INTEGER,
+  -- 智能体运行类型：builtin=内置智能体，externalTool=外置 Agent 工具
+  agent_type     TEXT     NOT NULL DEFAULT 'builtin',
+  -- JSON 字符串，外置 Agent 工具配置
+  external_config TEXT
 );
 
 CREATE TRIGGER IF NOT EXISTS claw_agent_updated_at

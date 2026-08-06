@@ -216,7 +216,7 @@ onUnmounted(() => {
     <div
       class="bg-gray-50 dark:bg-gray-700/30 border border-gray-200 dark:border-gray-600 rounded-xl p-4 flex items-center justify-between mb-6"
     >
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3 min-w-0 flex-1">
         <div
           class="w-12 h-12 rounded-full overflow-hidden bg-gray-100 dark:bg-gray-700 shrink-0"
         >
@@ -233,16 +233,18 @@ onUnmounted(() => {
             {{ agent.title?.[0] ?? '?' }}
           </div>
         </div>
-        <div>
-          <p class="font-semibold text-gray-900 dark:text-gray-100">
+        <div class="min-w-0 flex-1">
+          <p class="font-semibold text-gray-900 dark:text-gray-100 truncate">
             {{ agent.title }}
           </p>
-          <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
+          <p
+            class="text-sm text-gray-500 dark:text-gray-400 mt-0.5 line-clamp-2 break-words"
+          >
             {{ agent.description || $t('claw.agent.noIntro') }}
           </p>
         </div>
       </div>
-      <a-button type="default" @click="editOpen = true">{{
+      <a-button type="default" class="shrink-0" @click="editOpen = true">{{
         $t('claw.agent.editBtn')
       }}</a-button>
     </div>

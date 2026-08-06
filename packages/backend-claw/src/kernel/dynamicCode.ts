@@ -15,6 +15,7 @@ import { toolRegistry } from '../tools/index.js'
 import { getBuiltinWorkflow } from '../agent/roles/workflowRegistry.js'
 import { eventBus } from '../event/eventBus.js'
 import { getUserLang } from '../../../backend/src/locale/index.js'
+import { clawDb } from '../storage/store/index.js'
 
 // ─── ClawgoalAPI ─────────────────────────────────────────────────────────────
 
@@ -37,6 +38,8 @@ export interface ClawgoalAPI {
   setContext(key: string, value: unknown): void
   /** Get a context value */
   getContext(key: string): unknown
+  /** Get current agent session data. Returns empty object when workflow is not started from a session. */
+  getSessionData(): Record<string, unknown>
   /** Override workflow output text directly */
   setOutput(text: string): void
   /**
@@ -75,7 +78,7 @@ export interface ClawgoalAPI {
   pushMessage(msg: BaseMessage): void
   /**
    * Set runtime metadata on the current node.
-   * This data (e.g. AI executor prompt, sessionId) is persisted in the node's `meta` property
+   * This data (e.g. Agent Tool prompt, sessionId) is persisted in the node's `meta` property
    * and shown when clicking the node in the workflow editor.
    * Calling multiple times merges with previous meta values.
    */
@@ -138,6 +141,20 @@ export function createClawgoal(
     getContext(key) {
       return agentState.context[key]
     },
+    getSessionData() {
+      const sessionId = Number(agentContext.sessionId ?? 0)
+      if (sessionId <= 0) return {}
+      const session = clawDb.findChatSessionById(sessionId)
+      if (
+        !session ||
+        session.tenant_id !== agentContext.tenantId ||
+        session.user_id !== agentContext.userId ||
+        session.agent_id !== agentContext.agentId
+      ) {
+        return {}
+      }
+      return clawDb.getSessionData(sessionId)
+    },
     setOutput(text) {
       agentState.lastOutput = text
     },
@@ -145,18 +162,20 @@ export function createClawgoal(
     async executeTool(toolName, args) {
       const toolCallId = `cg_${Date.now()}`
       const ts = Date.now()
-      const workflowMeta = (agentContext as any).workflowLogId
+      const workflowLogId = agentContext.workflowLogId
+      const workflowMeta = workflowLogId
         ? {
             source: 'workflow',
-            workflowLogId: (agentContext as any).workflowLogId,
+            workflowLogId,
+            workflowNodeId: context.nodeId ?? 'code',
           }
         : undefined
-      eventBus.emit('claw:tool:start', {
+      await eventBus.emit('claw:tool:start', {
         agentId: agent.id,
         chatId: context.chatId!,
         sessionId: agentContext.sessionId,
         toolName,
-        internal: true,
+        source: 'workflow',
         toolCallId,
         params: args,
         channelId: context.channelId,
@@ -167,12 +186,12 @@ export function createClawgoal(
         meta: workflowMeta,
       })
       const durationMs = Date.now() - ts
-      eventBus.emit('claw:tool:end', {
+      await eventBus.emit('claw:tool:end', {
         agentId: agent.id,
         chatId: context.chatId!,
         sessionId: agentContext.sessionId,
         toolName,
-        internal: true,
+        source: 'workflow',
         toolCallId,
         success: result.success,
         durationMs,

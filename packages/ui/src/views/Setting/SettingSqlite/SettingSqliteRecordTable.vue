@@ -310,7 +310,6 @@ function openJsonPreview(val: any) {
       :title="$t('settingSqlite.jsonPreview')"
       :footer="null"
       width="var(--modal-width-large)"
-      :body-style="{ minHeight: 'var(--modal-height-large)' }"
     >
       <div class="overflow-auto max-h-[60vh]">
         <pre

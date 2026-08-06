@@ -3,7 +3,7 @@
  * Path: /api/websocket/workspaceHost
  *
  * 让工作主机（远端设备，如安装了 opencode / claudeCode 的电脑）通过 token 接入，
- * 实现双向通信：服务端可通过此 WebSocket 向工作主机下发 AI 执行器任务。
+ * 实现双向通信：服务端可通过此 WebSocket 向工作主机下发 Agent工具任务。
  *
  * 协议（socket.io 事件驱动，公共字段：id、timestamp）：
  *
@@ -11,18 +11,8 @@
  *     ping              {}                            心跳
  *     syncAiExecutor        { aiExecutors:[{name,title,models},...] }   上报本地可用工具
  *     runAiExecutorStarted     { sessionId }
- *     runAiExecutorProgress    { sessionId, progressType, message?, level?, source?, fileOp?, filePath?, fileSuccess? }
- *       progressType values:
- *         prompt    — 发送给 aiExecutor 的完整提示词
- *         think     — 模型思考链内容（<think>...</think>）
- *         message   — 流式输出的普通文本内容
- *         fileRead  — 文件读取操作（fileOp=start/end）
- *         fileWrite — 文件写入操作（fileOp=start/end）
- *         command   — 命令执行操作（fileOp=start/end）
- *         diff      — 执行完成后的 git diff HEAD 内容
- *         acpJsonRpc — ACP stdio JSON-RPC packet
- *         other     — 其他未分类消息
- *     runAiExecutorSuccess     { sessionId, message }
+ *     runAiExecutorProgress    { sessionId, log }
+ *     runAiExecutorSuccess     { sessionId, message, aiExecutorSessionId? }
  *     runAiExecutorFail        { sessionId, message }
  *
  *   Server → Client:
@@ -32,20 +22,20 @@
  *     runAiExecutor          { sessionId, name, prompt, model? }
  */
 
-import { safeJsonParse } from '../../../backend/src/utils/json.js'
-import { randomUUID } from 'node:crypto'
 import EventEmitter from 'events'
+import { randomUUID } from 'node:crypto'
 import { type Socket, Server } from 'socket.io'
+import { config } from '../../../backend/src/config/index.js'
+import { safeJsonParse } from '../../../backend/src/utils/json.js'
+import { BaseWebsocketService } from '../../../backend/src/websocket/base.js'
+import { eventBus } from '../event/eventBus.js'
+import { createLogger } from '../kernel/logger.js'
+import { useLocale } from '../locale/index.js'
 import type {
   AiExecutorInfo,
   WorkspaceHostSystemInfoInput,
 } from '../storage/store/index.js'
 import { clawDb } from '../storage/store/index.js'
-import { BaseWebsocketService } from '../../../backend/src/websocket/base.js'
-import { config } from '../../../backend/src/config/index.js'
-import { useLocale } from '../locale/index.js'
-import { eventBus } from '../event/eventBus.js'
-import { createLogger } from '../kernel/logger.js'
 import type {
   WorkspaceHostDirListResult,
   WorkspaceHostFileStatResult,
@@ -55,31 +45,11 @@ const logger = createLogger('ws-workspace-host')
 const { t: tW } = useLocale(config.lang)
 
 export interface RunAiExecutorEvent {
-  type: 'started' | 'progress' | 'success' | 'fail'
+  type: 'started' | 'log' | 'success' | 'error'
   sessionId: string
   message?: string
-  /** progress 子类型（仅 type=progress 时有值） */
-  progressType?:
-    | 'message'
-    | 'fileRead'
-    | 'fileWrite'
-    | 'command'
-    | 'think'
-    | 'prompt'
-    | 'other'
-    | 'diff'
-    | 'model'
-    | 'acpJsonRpc'
-  /** 消息级别（仅 progressType=message 时有值） */
-  level?: 'log' | 'info' | 'warning' | 'error'
-  /** 消息来源（仅 progressType=message 时有值） */
-  source?: 'stdout' | 'stderr'
-  /** 文件操作阶段（仅 progressType=fileRead/fileWrite 时有值） */
-  fileOp?: 'start' | 'end'
-  /** 操作文件路径（仅 progressType=fileRead/fileWrite 时有值） */
-  filePath?: string
-  /** 文件操作是否成功（仅 progressType=fileRead/fileWrite 且 fileOp=end 时有值） */
-  fileSuccess?: boolean
+  aiExecutorSessionId?: string
+  log?: Record<string, unknown>
 }
 
 export class WorkspaceHostWebsocketService extends BaseWebsocketService {
@@ -276,46 +246,33 @@ export class WorkspaceHostWebsocketService extends BaseWebsocketService {
 
     socket.on(
       'runAiExecutorProgress',
-      (data: {
-        sessionId: string
-        progressType?: string
-        message?: string
-        level?: string
-        source?: string
-        fileOp?: string
-        filePath?: string
-        fileSuccess?: boolean
-      }) => {
-        const progressType = (data?.progressType ??
-          'other') as RunAiExecutorEvent['progressType']
-        const progressSummary = `AiExecutor progress [${progressType}]: sessionId=${data?.sessionId} — ${(data?.message ?? data?.filePath ?? '').slice(0, 200)}`
-        if (progressType === 'acpJsonRpc' || progressType === 'think') {
-          logger.debug(progressSummary)
-        } else {
-          logger.info(progressSummary)
-        }
+      (data: { sessionId: string; log?: Record<string, unknown> }) => {
+        const log = data?.log ?? {}
+        const logSummary = `AiExecutor log: sessionId=${data?.sessionId} — ${JSON.stringify(log).slice(0, 200)}`
+        logger.debug(logSummary)
         this.emitRunAiExecutorEvent({
-          type: 'progress',
+          type: 'log',
           sessionId: data?.sessionId,
-          progressType,
-          message: data?.message,
-          level: (data?.level as RunAiExecutorEvent['level']) ?? 'log',
-          source: (data?.source as RunAiExecutorEvent['source']) ?? 'stdout',
-          fileOp: data?.fileOp as RunAiExecutorEvent['fileOp'],
-          filePath: data?.filePath,
-          fileSuccess: data?.fileSuccess,
+          log,
         })
       }
     )
 
     socket.on(
       'runAiExecutorSuccess',
-      (data: { sessionId: string; message?: string }) => {
+      (data: {
+        sessionId: string
+        message?: string
+        aiExecutorSessionId?: string
+      }) => {
         logger.info(`AiExecutor success: sessionId=${data?.sessionId}`)
         this.emitRunAiExecutorEvent({
           type: 'success',
           sessionId: data?.sessionId,
           message: data?.message,
+          ...(data?.aiExecutorSessionId
+            ? { aiExecutorSessionId: data.aiExecutorSessionId }
+            : {}),
         })
       }
     )
@@ -327,7 +284,7 @@ export class WorkspaceHostWebsocketService extends BaseWebsocketService {
           `AiExecutor fail: sessionId=${data?.sessionId} message=${data?.message}`
         )
         this.emitRunAiExecutorEvent({
-          type: 'fail',
+          type: 'error',
           sessionId: data?.sessionId,
           message: data?.message,
         })
@@ -553,7 +510,7 @@ export class WorkspaceHostWebsocketService extends BaseWebsocketService {
       let handler: (event: RunAiExecutorEvent) => void
       handler = (event: RunAiExecutorEvent) => {
         onEvent(event)
-        if (event.type === 'success' || event.type === 'fail') {
+        if (event.type === 'success' || event.type === 'error') {
           cleanup()
           if (event.type === 'success') resolve()
           else reject(new Error(event.message ?? 'AiExecutor run failed'))
@@ -596,7 +553,7 @@ export class WorkspaceHostWebsocketService extends BaseWebsocketService {
 
   private emitRunAiExecutorEvent(event: RunAiExecutorEvent): void {
     if (!event.sessionId) return
-    if (event.type === 'success' || event.type === 'fail') {
+    if (event.type === 'success' || event.type === 'error') {
       this.sessionWorkspaceHost.delete(event.sessionId)
       this.setSessionFinalEvent(event)
     }
@@ -619,7 +576,7 @@ export class WorkspaceHostWebsocketService extends BaseWebsocketService {
     for (const [sessionId, hostId] of this.sessionWorkspaceHost.entries()) {
       if (hostId !== workspaceHostId) continue
       this.emitRunAiExecutorEvent({
-        type: 'fail',
+        type: 'error',
         sessionId,
         message,
       })

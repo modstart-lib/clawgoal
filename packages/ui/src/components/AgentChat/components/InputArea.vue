@@ -154,7 +154,41 @@
         <div
           class="relative flex-1 bg-gray-100 dark:bg-gray-700 rounded-[20px] px-4 py-2 focus-within:bg-white dark:focus-within:bg-gray-600 focus-within:ring-2 focus-within:ring-blue-100 focus-within:shadow-sm border border-transparent focus-within:border-blue-200 transition-all"
         >
+          <!-- Slash 命令提示 -->
+          <div
+            v-if="slashMenuVisible"
+            class="absolute bottom-full left-0 mb-1 w-80 max-w-[calc(100vw-7rem)] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-xl shadow-lg z-50 overflow-hidden"
+          >
+            <div
+              v-for="(cmd, idx) in filteredSlashCommands"
+              :key="cmd.name"
+              class="flex items-center gap-2 px-3 py-2 cursor-pointer transition-colors"
+              :class="
+                slashMenuIndex === idx
+                  ? 'bg-blue-50 dark:bg-blue-900/30'
+                  : 'hover:bg-gray-50 dark:hover:bg-gray-700'
+              "
+              @mousedown.prevent="selectSlashCommand(cmd)"
+            >
+              <span
+                class="font-mono text-blue-600 dark:text-blue-400 text-sm shrink-0"
+                >{{ cmd.name }}</span
+              >
+              <div class="min-w-0 flex-1">
+                <div class="text-gray-700 dark:text-gray-200 text-xs truncate">
+                  {{ cmd.title }}
+                </div>
+                <div
+                  v-if="cmd.description"
+                  class="text-gray-500 dark:text-gray-400 text-[11px] truncate"
+                >
+                  {{ cmd.description }}
+                </div>
+              </div>
+            </div>
+          </div>
           <a-textarea
+            ref="textareaRef"
             v-model:value="userInput"
             :placeholder="
               selectedImages.length || selectedFiles.length
@@ -166,6 +200,7 @@
             :bordered="false"
             class="bg-transparent! border-0! text-sm shadow-none! px-0! pb-0! resize-none! hover:bg-transparent focus:bg-transparent"
             @keydown="handleKeydown"
+            @input="handleInput"
           />
           <!-- 快捷键切换提示（绝对定位到右下角），仅在输入框为空时显示 -->
           <span
@@ -245,7 +280,7 @@ import Send from '~icons/lucide/send'
 import Square from '~icons/lucide/square'
 import X from '~icons/lucide/x'
 import Zap from '~icons/lucide/zap'
-import type { ToolAction } from '../types'
+import type { SlashCommand, ToolAction } from '../types'
 import ToolActionFormModal from './ToolActionFormModal.vue'
 
 const { t } = useI18n()
@@ -263,6 +298,7 @@ interface Props {
   maxFileSize?: number // MB
   maxImageSize?: number // MB
   toolActions?: ToolAction[]
+  slashCommands?: SlashCommand[]
   modalContainer?: HTMLElement | null
 }
 
@@ -273,12 +309,14 @@ const props = withDefaults(defineProps<Props>(), {
   maxFileSize: 10,
   maxImageSize: 5,
   toolActions: () => [],
+  slashCommands: () => [],
   modalContainer: null,
 })
 
 const emit = defineEmits<{
   (e: 'send', data: { content: string; images: any[]; files: any[] }): void
   (e: 'stop'): void
+  (e: 'slash-command', command: SlashCommand): void
 }>()
 
 // State
@@ -288,6 +326,45 @@ const selectedImages = ref<any[]>([])
 const selectedFiles = ref<any[]>([])
 const imageInput = ref<HTMLInputElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
+const textareaRef = ref<{ focus: () => void } | null>(null)
+
+// Slash 命令
+const slashMenuVisible = ref(false)
+const slashMenuIndex = ref(0)
+const filteredSlashCommands = computed(() => {
+  if (!userInput.value.startsWith('/')) return []
+  const keyword = userInput.value.slice(1).trim().toLowerCase()
+  if (!keyword) return props.slashCommands
+  return props.slashCommands.filter((cmd) =>
+    [cmd.name, cmd.title, cmd.description ?? '']
+      .join(' ')
+      .toLowerCase()
+      .includes(keyword)
+  )
+})
+
+const updateSlashMenu = () => {
+  slashMenuVisible.value =
+    userInput.value.startsWith('/') && filteredSlashCommands.value.length > 0
+  if (slashMenuIndex.value >= filteredSlashCommands.value.length) {
+    slashMenuIndex.value = 0
+  }
+}
+
+const focusInput = () => {
+  textareaRef.value?.focus()
+}
+
+const selectSlashCommand = (cmd: SlashCommand) => {
+  if (cmd.action) {
+    slashMenuVisible.value = false
+    emit('slash-command', cmd)
+    return
+  }
+  userInput.value = cmd.insertText ?? `${cmd.name} `
+  slashMenuVisible.value = false
+  focusInput()
+}
 
 // Tool action modal state
 const toolActionModalVisible = ref(false)
@@ -313,6 +390,32 @@ const toggleEnterMode = () => {
 
 const handleKeydown = (e: KeyboardEvent) => {
   if (e.isComposing) return
+  updateSlashMenu()
+  if (slashMenuVisible.value) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      slashMenuIndex.value =
+        (slashMenuIndex.value + 1) % filteredSlashCommands.value.length
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      slashMenuIndex.value =
+        (slashMenuIndex.value - 1 + filteredSlashCommands.value.length) %
+        filteredSlashCommands.value.length
+      return
+    }
+    if (e.key === 'Tab' || e.key === 'Enter') {
+      e.preventDefault()
+      const cmd = filteredSlashCommands.value[slashMenuIndex.value]
+      if (cmd) selectSlashCommand(cmd)
+      return
+    }
+    if (e.key === 'Escape') {
+      slashMenuVisible.value = false
+      return
+    }
+  }
   if (enterToSubmit.value) {
     // Enter 提交，Shift+Enter 换行
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -326,6 +429,10 @@ const handleKeydown = (e: KeyboardEvent) => {
       sendMessage()
     }
   }
+}
+
+const handleInput = () => {
+  updateSlashMenu()
 }
 
 const canSend = computed(() => {
@@ -452,9 +559,10 @@ const setState = (
     selectedImages.value = []
     selectedFiles.value = []
   }
+  slashMenuVisible.value = false
 }
 
-defineExpose({ clearInput, getState, setState })
+defineExpose({ clearInput, getState, setState, focusInput })
 </script>
 
 <style scoped>

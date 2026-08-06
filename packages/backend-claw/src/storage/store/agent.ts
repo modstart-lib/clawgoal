@@ -26,6 +26,10 @@ export interface AgentRow {
   param: string | null
   /** 所属项目 ID（NULL 仅用于 supervisor 或历史数据） */
   project_id: number | null
+  /** builtin | externalTool */
+  agent_type: string
+  /** JSON 字符串，外置 Agent 工具配置 */
+  external_config: string | null
 }
 
 export interface AddAgentInput {
@@ -50,6 +54,10 @@ export interface AddAgentInput {
   param?: Record<string, unknown> | null
   /** 所属项目 ID */
   projectId?: number
+  /** 智能体运行类型 */
+  agentType?: 'builtin' | 'externalTool'
+  /** 外置 Agent 工具配置 */
+  externalConfig?: Record<string, unknown> | null
 }
 
 export interface UpdateAgentInput {
@@ -72,6 +80,10 @@ export interface UpdateAgentInput {
   param?: Record<string, unknown> | null
   /** 所属项目 ID */
   projectId?: number | null
+  /** 智能体运行类型 */
+  agentType?: 'builtin' | 'externalTool'
+  /** 外置 Agent 工具配置 */
+  externalConfig?: Record<string, unknown> | null
 }
 
 export interface AgentMemoryRow {

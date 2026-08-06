@@ -2,11 +2,12 @@
 import { updateAgentBasic } from '@/claw/api/agent'
 import AgentAvatarSelector from '@/claw/components/AgentAvatarSelector.vue'
 import type { CharacterConfig } from 'cube-character'
-import type { Agent } from '@/types'
+import type { Agent, ExternalAgentConfig } from '@/types'
 import { message } from 'ant-design-vue'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { testActionSet, testActionUnset } from '@/utils/test'
+import AgentExternalConfigForm from './AgentExternalConfigForm.vue'
 
 const { t } = useI18n()
 
@@ -24,6 +25,7 @@ const submitting = ref(false)
 const form = ref({ title: '', description: '' })
 const avatarUrl = ref<string | null>(null)
 const avatarConfig = ref<CharacterConfig | null>(null)
+const externalConfig = ref<ExternalAgentConfig | null>(null)
 
 watch(
   () => props.open,
@@ -36,6 +38,7 @@ watch(
       avatarUrl.value = props.agent.avatar ?? null
       avatarConfig.value =
         (props.agent.avatarConfig as CharacterConfig | null | undefined) ?? null
+      externalConfig.value = props.agent.externalConfig ?? null
     }
   }
 )
@@ -58,6 +61,16 @@ const handleOk = async () => {
     message.warning(t('claw.agent.titleRequired'))
     return
   }
+  if (
+    props.agent.agentType === 'externalTool' &&
+    (!externalConfig.value ||
+      !externalConfig.value.aiExecutorName ||
+      !externalConfig.value.workdir.trim() ||
+      !externalConfig.value.defaultModel)
+  ) {
+    message.warning(t('claw.agent.externalConfigRequired'))
+    return
+  }
   submitting.value = true
   try {
     await updateAgentBasic(props.agent.id, {
@@ -65,6 +78,9 @@ const handleOk = async () => {
       description: form.value.description || undefined,
       avatar: avatarUrl.value,
       avatarConfig: avatarConfig.value,
+      ...(props.agent.agentType === 'externalTool'
+        ? { externalConfig: externalConfig.value }
+        : {}),
     })
     message.success(t('claw.agent.editSuccess'))
     emit('updated', {
@@ -72,6 +88,9 @@ const handleOk = async () => {
       description: form.value.description || null,
       avatar: avatarUrl.value,
       avatarConfig: avatarConfig.value,
+      ...(props.agent.agentType === 'externalTool'
+        ? { externalConfig: externalConfig.value }
+        : {}),
     })
     emit('update:open', false)
   } catch (e: any) {
@@ -119,6 +138,11 @@ const handleOk = async () => {
           :rows="3"
         />
       </a-form-item>
+
+      <template v-if="agent.agentType === 'externalTool'">
+        <a-divider class="my-3" />
+        <AgentExternalConfigForm v-model="externalConfig" />
+      </template>
     </a-form>
   </a-modal>
 </template>

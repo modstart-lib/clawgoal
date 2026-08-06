@@ -18,7 +18,6 @@ async function taskJobDispatch(
     agent_id: number
     input: string
     task_id?: number
-    key_result_id?: number
     sort?: number
   },
   context: ToolContext
@@ -49,7 +48,6 @@ async function taskJobDispatch(
       userId: context.agentContext.userId,
       agentId: Number(args.agent_id),
       title: args.input.trim(),
-      keyResultId: args.key_result_id ?? undefined,
       status: 'ready',
       parentId: parentId ?? undefined,
       rootId,
@@ -158,10 +156,6 @@ export const taskJobDispatchDefinition: ToolDefinition = {
         type: 'number',
         description:
           'Parent task_id (optional, defaults to current context task)',
-      },
-      key_result_id: {
-        type: 'number',
-        description: 'Optional key result association',
       },
       sort: {
         type: 'number',

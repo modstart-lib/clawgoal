@@ -15,52 +15,34 @@ export interface ReviewClassifierAgent {
 }
 
 /**
- * Fast keyword-based classification for review decisions.
- * Returns the decision when a clear keyword is found, undefined otherwise.
- * Always prefer this before calling classifyReviewByLLM.
+ * Exact command classification for review decisions.
  */
-export function classifyReviewByKeywords(
+export function classifyReviewByExactCommand(
   text: string
 ): ReviewDecision | undefined {
   const normalized = text.trim()
   if (!normalized) return undefined
 
-  // English word-boundary patterns (unambiguous — match at start of text only)
-  if (/^(approve|merge|accepted)\b/i.test(normalized)) return 'approved'
-  if (/^cancel\b/i.test(normalized)) return 'cancelled'
-  if (/^reject\b/i.test(normalized)) return 'rejected'
+  const command = normalized
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)[0]
+  if (command === 'approved') return 'approved'
+  if (command === 'cancelled') return 'cancelled'
+  if (command === 'rejected') return 'rejected'
 
-  // Chinese patterns — if multiple categories match, defer to LLM
-  // (e.g. "审核代码变更，选择合并、取消" contains both 合并 and 取消)
-  if (
-    /^(取消|终止|放弃|不合并)/.test(normalized) ||
-    normalized.includes('取消合并') ||
-    normalized.includes('终止当前')
-  ) {
-    return 'cancelled'
-  }
-  const hasApprove = normalized.includes('合并') || normalized.includes('通过')
-  const hasCancel = normalized.includes('取消')
-  const hasReject =
-    normalized.includes('拒绝') ||
-    normalized.includes('驳回') ||
-    normalized.includes('继续修改') ||
-    normalized.includes('继续调整') ||
-    normalized.includes('修改') ||
-    normalized.includes('追加') ||
-    normalized.includes('添加')
-
-  const matchCount = [hasApprove, hasCancel, hasReject].filter(Boolean).length
-  if (matchCount === 1) {
-    if (hasApprove) return 'approved'
-    if (hasCancel) return 'cancelled'
-    if (hasReject) return 'rejected'
-  }
+  const lower = normalized.toLowerCase()
+  if (lower === 'approved' || lower === 'approve') return 'approved'
+  if (lower === 'cancelled' || lower === 'cancel') return 'cancelled'
+  if (lower === 'rejected' || lower === 'reject') return 'rejected'
+  if (normalized === '审核合并') return 'approved'
+  if (normalized === '取消合并') return 'cancelled'
+  if (normalized === '继续修改') return 'rejected'
   return undefined
 }
 
 /**
- * Use LLM to classify review intent when keywords are insufficient.
+ * Use LLM to classify review intent when exact commands are insufficient.
  * Only call this when you have a pending audit and need accurate understanding.
  */
 export async function classifyReviewByLLM(
@@ -108,7 +90,7 @@ export async function classifyReviewByLLM(
 }
 
 /**
- * Classify review intent: keywords first (fast, synchronous), LLM second (accurate fallback).
+ * Classify review intent: exact commands first, LLM second (accurate fallback).
  * Use this when you already have the agent context and want a single call.
  */
 export async function classifyReviewIntent(
@@ -118,9 +100,9 @@ export async function classifyReviewIntent(
   const normalized = text.trim()
   if (!normalized) return undefined
 
-  // 1. Fast keyword pre-check (no LLM call needed for common patterns)
-  const keywordResult = classifyReviewByKeywords(normalized)
-  if (keywordResult) return keywordResult
+  // 1. Exact command pre-check
+  const exactResult = classifyReviewByExactCommand(normalized)
+  if (exactResult) return exactResult
 
   // 2. LLM fallback for ambiguous cases
   return classifyReviewByLLM(normalized, options)

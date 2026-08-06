@@ -8,7 +8,6 @@
     :cancel-text="$t('common.cancel')"
     :confirm-loading="submitting"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     destroy-on-close
     @ok="handleOk"
     @cancel="emit('update:open', false)"

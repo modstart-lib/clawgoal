@@ -6,8 +6,16 @@ export interface AgentMessageAsk {
   answered?: string
 }
 
+/** Part types for the new Part-based message model */
+export interface AgentMessagePart {
+  type: string
+  [key: string]: any
+}
+
 export interface AgentMessageContent {
   role: 'user' | 'assistant'
+  /** 所属 turn，0 表示旧消息兼容 */
+  turnId?: number
   /** 纯文本 / Markdown */
   text?: string
   /** 图片 URL 列表 */
@@ -46,6 +54,8 @@ export interface AgentMessageContent {
   }
   /** 操作视图（点击弹窗查看详情），data 为业务参数 */
   actionView?: { label: string; data?: Record<string, any> }
+  /** Part-based message parts (new model, forward-compat) */
+  parts?: AgentMessagePart[]
   /** 消息来源渠道，如 telegram / web / cron */
   source?: string
   /** unix 毫秒时间戳字符串 */
@@ -61,7 +71,9 @@ export interface AgentMessageRow {
   agent_id: number
   /** 会话 ID，0 表示无会话（旧消息兼容） */
   session_id: number
+  turn_id: number
   role: string
+  status: string
   /** JSON 序列化的 AgentMessageContent */
   content: string
   /** 0 = 正常，1 = 已被清空消息标记（逻辑删除） */
@@ -75,6 +87,8 @@ export interface InsertAgentMessageInput {
   agentId: number
   /** 会话 ID，0 表示无会话（cron/task_job 等非交互场景） */
   sessionId: number
+  turnId?: number
+  status?: 'ready' | 'streaming' | 'done' | 'error'
   role: 'user' | 'assistant'
   content: AgentMessageContent
 }
@@ -88,4 +102,6 @@ export interface AgentMessageItem {
   role: string
   content: AgentMessageContent
   sessionId: number
+  turnId: number
+  status: string
 }

@@ -11,41 +11,10 @@ import { getClawWorkflowStore } from '../../../storage/workflowStore.js'
 import { safeJsonParse } from '../../../../../backend/src/utils/json.js'
 import type { ClawgoalAPI } from '../../../kernel/dynamicCode.js'
 
-export interface ReviewRef {
-  repo: string
-  mainBranch: string
-  devBranch: string
-  baseCommit: string
-  headCommit: string
-  conflictBaseCommit?: string
-  lastReviewDiff: string
-}
-
-export interface MergedRepo {
-  repo: string
-  mainBranch: string
-  mergedCommit: string
-  pushedAt: string
-}
-
-export type ProgramerPhase =
-  | 'preCoder'
-  | 'coder'
-  | 'postCoder'
-  | 'waitingReview'
-  | 'merging'
-  | 'done'
-  | 'failed'
+export type ProgramerPhase = 'coder' | 'done' | 'failed'
 
 export interface ProgramerRuntime {
-  devBranch?: string
-  mode?: 'develop' | 'conflict'
   phase?: ProgramerPhase
-  reviewRefs?: ReviewRef[]
-  mergedRepos?: MergedRepo[]
-  lastAuditId?: number
-  aiExecutorSessionId?: string
-  sourceWorkflowLogId?: number
   workdir?: string
   workspaceHostId?: number
   aiExecutor?: string

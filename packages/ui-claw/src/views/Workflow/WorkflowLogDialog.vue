@@ -137,7 +137,6 @@ defineExpose({ show })
     :title="$t('flow.log.title')"
     :footer="null"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
   >
     <div class="flex items-center gap-2 mb-3">
       <!-- 左侧筛选 -->

@@ -211,6 +211,60 @@ function stopProcess(child, label) {
   } catch {}
 }
 
+function latestMtime(paths) {
+  let latest = 0
+  for (const item of paths) {
+    const full = path.join(ROOT, item)
+    if (!fs.existsSync(full)) continue
+    const stat = fs.statSync(full)
+    if (stat.isFile()) {
+      latest = Math.max(latest, stat.mtimeMs)
+      continue
+    }
+    const stack = [full]
+    while (stack.length > 0) {
+      const dir = stack.pop()
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (
+          entry.name === 'node_modules' ||
+          entry.name === 'dist' ||
+          entry.name === 'data'
+        ) {
+          continue
+        }
+        const child = path.join(dir, entry.name)
+        const childStat = fs.statSync(child)
+        if (entry.isDirectory()) stack.push(child)
+        else latest = Math.max(latest, childStat.mtimeMs)
+      }
+    }
+  }
+  return latest
+}
+
+function ensureClawConnectBinary() {
+  const clawgoalBin = path.join(ROOT, 'dist/clawgoal')
+  const binMtime = fs.existsSync(clawgoalBin)
+    ? fs.statSync(clawgoalBin).mtimeMs
+    : 0
+  const sourceMtime = latestMtime([
+    'packages/backend/src',
+    'packages/backend-claw/src',
+    'tools/claw-connect/Makefile',
+  ])
+  if (binMtime >= sourceMtime) return clawgoalBin
+
+  console.log('🔨 构建 claw-connect-local 测试二进制...')
+  execFileSync('make', ['-C', 'tools/claw-connect', 'build'], {
+    cwd: ROOT,
+    stdio: 'inherit',
+  })
+  if (!fs.existsSync(clawgoalBin)) {
+    throw new Error('claw-connect-local 二进制构建失败：未找到 dist/clawgoal')
+  }
+  return clawgoalBin
+}
+
 function runLogged(cmd, args, env, logPaths, append = false) {
   return new Promise((resolve, reject) => {
     const streams = writeStream(logPaths, append ? 'a' : 'w')
@@ -468,6 +522,7 @@ async function ensureUiServers(kind) {
   const frontendLog = `_temp/clawgoal-${kind}-frontend.log`
   let backendChild = null
   let frontendChild = null
+  let clawConnectChild = null
   console.log('🔌 清理前后端测试端口...')
   killPort(FRONTEND_PORT)
   killPort(BACKEND_PORT)
@@ -488,6 +543,19 @@ async function ensureUiServers(kind) {
   )
   await waitFor('后端', `${BACKEND_URL}/api/ping`, 'POST', 60, backendLog)
 
+  // frontend-biz 测试需要本地工作主机连接，启动 claw-connect-local
+  if (kind === 'frontend-biz') {
+    const clawgoalBin = ensureClawConnectBinary()
+    const connectUrl = `${BACKEND_URL.replace('localhost', '127.0.0.1')}/api/websocket/workspaceHost/a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6`
+    const connectLog = '_temp/claw-connect-local-client.log'
+    console.log('🔗 启动 claw-connect-local...')
+    console.log(`   地址: ${connectUrl}`)
+    clawConnectChild = startProcess(clawgoalBin, ['connect', connectUrl], {}, connectLog)
+    // 稍等片刻让连接建立
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    console.log('✅ claw-connect-local 已启动')
+  }
+
   console.log('🖥️  启动前端 Vite dev server...')
   frontendChild = startProcess(
     'pnpm',
@@ -500,13 +568,13 @@ async function ensureUiServers(kind) {
     frontendLog
   )
   await waitFor('前端', FRONTEND_URL, 'GET', 60, frontendLog)
-  return { backendChild, frontendChild }
+  return { backendChild, frontendChild, clawConnectChild }
 }
 
 async function runFrontend(kind, appType, testArg, eachMode) {
   const testKind = kind === 'frontend-biz' ? 'biz' : 'ui'
   const mainLog = `_temp/dev-seed-test-${kind}.log`
-  const { backendChild, frontendChild } = await ensureUiServers(kind)
+  const { backendChild, frontendChild, clawConnectChild } = await ensureUiServers(kind)
 
   let fileArg = ''
   let grep = ''
@@ -552,9 +620,12 @@ async function runFrontend(kind, appType, testArg, eachMode) {
         console.log('')
         console.log(`▶ ${relative(item)}`)
         const fileStart = Date.now()
+        const eachArgs = ['test', '--config', 'packages/ui/playwright.config.ts']
+        if (testKind === 'biz') eachArgs.push('--timeout', '300000')
+        eachArgs.push(item)
         await runLogged(
           findPlaywrightBin(),
-          ['test', '--config', 'packages/ui/playwright.config.ts', item],
+          eachArgs,
           env,
           [mainLog],
           appendLog
@@ -567,6 +638,7 @@ async function runFrontend(kind, appType, testArg, eachMode) {
       printDurationSummary(results)
     } else {
       const args = ['test', '--config', 'packages/ui/playwright.config.ts']
+      if (testKind === 'biz') args.push('--timeout', '300000')
       if (grep) args.push('--grep', grep)
       if (playwrightFile) args.push(playwrightFile)
       await runLogged(findPlaywrightBin(), args, env, [mainLog])
@@ -577,6 +649,7 @@ async function runFrontend(kind, appType, testArg, eachMode) {
   } finally {
     stopProcess(frontendChild, '前端 Vite')
     stopProcess(backendChild, '后端服务')
+    stopProcess(clawConnectChild, 'claw-connect-local')
   }
 }
 

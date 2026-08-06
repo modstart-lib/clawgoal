@@ -165,44 +165,10 @@ export async function routeWorkflowBranch(input: {
   userMessage: string
   branches: Array<{ name: string; description?: string }>
 }): Promise<string> {
-  const branchNames = new Set(input.branches.map((item) => item.name))
-  if (
-    branchNames.has('approved') &&
-    branchNames.has('rejected') &&
-    branchNames.has('cancelled')
-  ) {
-    const text = input.userMessage.toLowerCase()
-    if (
-      text.includes('取消') ||
-      text.includes('放弃') ||
-      text.includes('不需要合并') ||
-      text.includes('不要合并') ||
-      text.includes('cancel') ||
-      text.includes('abort')
-    ) {
-      return 'cancelled'
-    }
-    if (
-      text.includes('拒绝') ||
-      text.includes('不通过') ||
-      text.includes('退回') ||
-      text.includes('重新提交') ||
-      text.includes('reject') ||
-      text.includes('change request')
-    ) {
-      return 'rejected'
-    }
-    if (
-      text.includes('通过') ||
-      text.includes('批准') ||
-      text.includes('同意') ||
-      text.includes('合并') ||
-      text.includes('approve') ||
-      text.includes('merge')
-    ) {
-      return 'approved'
-    }
-  }
+  const exactBranch = input.branches.find(
+    (item) => input.userMessage.trim() === item.name
+  )
+  if (exactBranch) return exactBranch.name
   const config = await getPlatformRouterConfig()
   const branchList = input.branches
     .map((item) =>

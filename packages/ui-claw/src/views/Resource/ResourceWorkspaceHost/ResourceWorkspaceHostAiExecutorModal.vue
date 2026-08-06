@@ -10,7 +10,6 @@
     "
     :footer="null"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="emit('update:open', false)"
   >
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">

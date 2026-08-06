@@ -85,7 +85,6 @@ function handleFilterSearch() {
     :title="$t('settingNotice.logTitle')"
     :footer="null"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="emit('update:open', false)"
   >
     <ListerTop :loading="loading" :total="total" @refresh="load">

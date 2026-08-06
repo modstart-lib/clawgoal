@@ -433,7 +433,6 @@ watch(
     :title="null"
     :footer="null"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :styles="{ body: { padding: 0 } }"
     @cancel="emit('update:open', false)"
     @after-open-change="onAfterOpenChange"

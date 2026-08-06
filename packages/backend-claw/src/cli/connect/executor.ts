@@ -1,5 +1,5 @@
 /**
- * AI 执行器基类与通用实现
+ * Agent工具基类与通用实现
  *
  * - AbstractWorkspaceHostExecutor — 抽象基类，所有执行器继承
  * - AcpHttpExecutor            — ACP HTTP REST API 执行器
@@ -13,7 +13,13 @@ import type {
   ProgressMessage,
   RunExecutorOptions,
 } from './types.js'
-import { commandExists, detectLevel, detectModelsForExecutor } from './utils.js'
+import {
+  buildCommandEnv,
+  commandExists,
+  detectLevel,
+  detectModelsForExecutor,
+  resolveCommandPath,
+} from './utils.js'
 import * as acp from './acp.js'
 
 export abstract class AbstractWorkspaceHostExecutor {
@@ -69,7 +75,8 @@ export class AcpHttpExecutor extends AbstractWorkspaceHostExecutor {
   constructor(
     private agentName: string,
     description?: string,
-    private baseUrl: string = process.env['ACP_BASE_URL'] ?? acp.DEFAULT_BASE_URL
+    private baseUrl: string = process.env['ACP_BASE_URL'] ??
+      acp.DEFAULT_BASE_URL
   ) {
     super()
     this.name = `acp:${agentName}`
@@ -129,12 +136,17 @@ export class SpawnExecutor extends AbstractWorkspaceHostExecutor {
 
   override async run(opts: RunExecutorOptions): Promise<string> {
     const { prompt, cwd = process.cwd(), model, onProgress } = opts
-    const cmd = this.config.cmd
+    // 解析为绝对路径并注入完整环境，避免 PATH 不完整导致命令找不到
+    const cmd = (await resolveCommandPath(this.config.cmd)) ?? this.config.cmd
     const args = this.config.buildArgs({ prompt, model })
 
     return new Promise<string>((resolve, reject) => {
       const chunks: string[] = []
-      const proc = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+      const proc = spawn(cmd, args, {
+        cwd,
+        env: buildCommandEnv(),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
 
       const onData = (source: ProgressMessage['source']) => (data: Buffer) => {
         const text = data.toString()

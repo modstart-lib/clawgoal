@@ -1,4 +1,5 @@
 import { agentManager } from '../agent/index.js'
+import { getCurrentSystemUrlSetting } from '../../../backend/src/utils/setting.js'
 import {
   eventBus,
   type IncomingMessageEvent,
@@ -182,6 +183,7 @@ export abstract class ChannelAdapterBase implements BaseChannelAdapter {
         timestamp: Date.now().toString(),
       },
       capabilities: IM_CHANNEL_CAPABILITIES,
+      webBaseUrl: getCurrentSystemUrlSetting() || undefined,
     })
     if (!rendered.shouldSend) return
     const rawText = rendered.text
@@ -309,6 +311,8 @@ export abstract class ChannelAdapterBase implements BaseChannelAdapter {
 
     this._boundOnToolStart = (evt: ToolStartEvent) => {
       if (evt.channelId !== this.channelId) return
+      // 外部 agent 的执行进度通过最终回复呈现，渠道端不发送工具调用文本
+      if (evt.toolName === 'externalAgent') return
       const startText = this._buildToolStartText(evt.toolName, evt.params ?? {})
       const key = `${evt.agentId}:${evt.toolName}`
       const timer = setTimeout(() => {
@@ -324,6 +328,7 @@ export abstract class ChannelAdapterBase implements BaseChannelAdapter {
 
     this._boundOnToolEnd = (evt: ToolEndEvent) => {
       if (evt.channelId !== this.channelId) return
+      if (evt.toolName === 'externalAgent') return
       const key = `${evt.agentId}:${evt.toolName}`
       const pending = this._pendingToolStarts.get(key)
       if (pending) {

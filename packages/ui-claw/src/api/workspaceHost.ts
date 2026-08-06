@@ -8,7 +8,7 @@ export interface IconConfig {
 export interface AiExecutorInfo {
   name: string
   title: string
-  /** AI 执行器本身的可用状态（如是否已登录授权），由工作主机客户端上报 */
+  /** Agent工具本身的可用状态（如是否已登录授权），由工作主机客户端上报 */
   status?: string
   /** 是否启用，由用户在界面上控制 */
   enable?: boolean
@@ -43,7 +43,7 @@ export interface WorkspaceHostRow {
   os_platform?: string | null
   os_arch?: string | null
   os_release?: string | null
-  /** JSON 字符串解析后的 AI 执行器列表，null=未同步 */
+  /** JSON 字符串解析后的 Agent工具列表，null=未同步 */
   aiExecutors: AiExecutorInfo[] | null
   /** 图标配置 { icon, color } */
   icon?: IconConfig | null
@@ -114,60 +114,4 @@ export const requestWorkspaceHostSync = async (
 ): Promise<{ sent: boolean }> => {
   const res = await apiClient.post('/claw/workspaceHost/requestSync', { id })
   return res.data.data
-}
-
-// ─── WorkspaceHost Execute Log ────────────────────────────────────────────
-
-export interface WorkspaceHostExecuteLogRow {
-  id: number
-  created_at: string
-  updated_at: string
-  workspace_host_id: number
-  workspace_host_name: string | null
-  workspace_host_title: string | null
-  ai_executor_name: string
-  ai_executor_title: string | null
-  model: string | null
-  cwd: string | null
-  session_id: string | null
-  prompt_len: number | null
-  status: 'running' | 'success' | 'fail'
-  result_msg: string | null
-  started_at: string | null
-  finished_at: string | null
-  duration_ms: number | null
-}
-
-export interface PaginateExecuteLogResult {
-  records: WorkspaceHostExecuteLogRow[]
-  total: number
-}
-
-export const paginateExecuteLogs = async (data: {
-  page: number
-  pageSize: number
-  keyword?: string
-  status?: string
-  workspaceHostId?: number
-}): Promise<PaginateExecuteLogResult> => {
-  const res = await apiClient.post(
-    '/claw/workspaceHost/executeLog/paginate',
-    data
-  )
-  return res.data.data
-}
-
-export const getExecuteLogDetail = async (
-  id: number
-): Promise<{
-  record: WorkspaceHostExecuteLogRow
-  logLines: Record<string, unknown>[] | null
-  fileSize: number | null
-}> => {
-  const res = await apiClient.post('/claw/workspaceHost/executeLog/get', { id })
-  return res.data.data
-}
-
-export const deleteExecuteLog = async (id: number): Promise<void> => {
-  await apiClient.post('/claw/workspaceHost/executeLog/delete', { id })
 }

@@ -461,7 +461,12 @@ export function mergeWorkflowInputs(input: {
   inputs?: Record<string, unknown>
 }): Record<string, unknown> {
   const requestInputs = input.inputs ?? {}
-  const systemInputKeys = ['sourceWorkflowLogId', 'asksChoice', 'reviewChoice']
+  const systemInputKeys = [
+    'sourceWorkflowLogId',
+    'asksChoice',
+    'reviewChoice',
+    'retryFromRejected',
+  ]
   if (!input.agentId) return requestInputs
   const setting = getClawWorkflowStore().agentWorkflowSetting.get(
     input.tenantId,
@@ -579,6 +584,7 @@ export function resumeWorkflowFrom(input: {
   sessionId?: number
   sourceWorkflowLogId?: unknown
   asksChoice?: unknown
+  retryFromRejected?: unknown
   workflowName: string
 }): { workflowData: WorkflowData; resumeFrom: WorkflowResumeFrom } | null {
   const sourceLogId = Number(input.sourceWorkflowLogId ?? 0)
@@ -594,7 +600,12 @@ export function resumeWorkflowFrom(input: {
   ) {
     throw new Error('source workflow log not found')
   }
-  if (sourceLog.status !== 'paused') {
+  const retryFromRejected = input.retryFromRejected === true
+  const canRetryFromConsumedPausedLog =
+    retryFromRejected &&
+    sourceLog.status === 'success' &&
+    sourceLog.status_msg === 'resumed'
+  if (sourceLog.status !== 'paused' && !canRetryFromConsumedPausedLog) {
     throw new Error('source workflow log is not paused')
   }
 
@@ -607,6 +618,9 @@ export function resumeWorkflowFrom(input: {
   )
   workflowData.status = 'running'
   const choice = String(input.asksChoice ?? '').trim()
+  if (retryFromRejected) {
+    resetProgramerRetryNodes(workflowData)
+  }
   if (choice) {
     const asksNode = workflowData.nodes.find(
       (node) => node.type === 'Asks' && node.properties?.status === 'pause'
@@ -635,6 +649,9 @@ export function resumeWorkflowFrom(input: {
   const executedNodes = Array.isArray(state.executedNodes)
     ? state.executedNodes.map(String)
     : collectExecutedNodeIds(workflowData)
+  const resumeExecutedNodes = retryFromRejected
+    ? executedNodes.filter((nodeId) => nodeId !== 'coder')
+    : executedNodes
 
   return {
     workflowData,
@@ -646,9 +663,24 @@ export function resumeWorkflowFrom(input: {
         typeof sourceLog.updated_at === 'string'
           ? sourceLog.updated_at
           : new Date().toISOString(),
-      executedNodes,
+      executedNodes: resumeExecutedNodes,
       workflowData,
     },
+  }
+}
+
+function resetProgramerRetryNodes(workflowData: WorkflowData): void {
+  const retryNodeIds = new Set(['coder'])
+  for (const node of workflowData.nodes ?? []) {
+    if (!retryNodeIds.has(node.id)) continue
+    node.properties = {
+      ...(node.properties ?? {}),
+      status: 'idle',
+      statusMsg: '',
+    }
+    if (node.properties.data && typeof node.properties.data === 'object') {
+      delete (node.properties.data as Record<string, unknown>).selectedChoice
+    }
   }
 }
 
@@ -732,6 +764,7 @@ export async function runClawWorkflow(input: {
       workflowName: workflow.roleWorkflowKey,
       sourceWorkflowLogId: mergedInputs.sourceWorkflowLogId,
       asksChoice: mergedInputs.asksChoice ?? mergedInputs.reviewChoice,
+      retryFromRejected: mergedInputs.retryFromRejected,
     })
     const seqId = store.workflowLog.getNextSeqId(0, input.tenantId)
     const logId = store.workflowLog.add({
@@ -751,6 +784,10 @@ export async function runClawWorkflow(input: {
       taskId: input.taskId,
       agentId: input.agentId,
     })
+    const sourceWorkflowLogId = Number(mergedInputs.sourceWorkflowLogId ?? 0)
+    if (sourceWorkflowLogId > 0) {
+      store.workflowLog.updateStatus(sourceWorkflowLogId, 'success', 'resumed')
+    }
     store.workflowLog.appendLog(
       logId,
       `[${new Date().toLocaleString('zh-CN', { hour12: false })}] [INFO] 工作流开始执行：${workflow.title || workflow.name}\n`

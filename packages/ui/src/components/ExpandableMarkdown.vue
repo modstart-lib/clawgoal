@@ -72,7 +72,6 @@ const handleToggle = () => {
       :keyboard="false"
       :footer="null"
       width="var(--modal-width-large)"
-      :body-style="{ minHeight: 'var(--modal-height-large)' }"
     >
       <div class="max-h-[70vh] overflow-y-auto py-2">
         <MarkdownViewer :content="text" />

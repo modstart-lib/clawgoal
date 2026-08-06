@@ -12,7 +12,7 @@ export interface ToolCallLogRow {
   args: string
   result: string | null
   success: number
-  internal: number
+  source: string
   meta_json: string | null
   started_at: string
   finished_at: string | null
@@ -30,7 +30,8 @@ export interface AddToolCallLogInput {
   args: string
   result?: string
   success: boolean
-  internal: boolean
+  /** Origin source, for example workflow. Kept separate from model-visible result. */
+  source?: string
   meta: Record<string, any>
   startedAt: string
   finishedAt: string

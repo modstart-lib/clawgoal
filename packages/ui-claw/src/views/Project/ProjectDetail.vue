@@ -31,18 +31,6 @@
               <BacklogPanel v-if="project" :project="project" />
             </a-tab-pane>
 
-            <!-- 目标 Tab -->
-            <a-tab-pane key="objective">
-              <template #tab>
-                <span class="flex items-center">
-                  <Target class="w-4 h-4 mr-1.5" />{{
-                    t('claw.project.tabObjective')
-                  }}
-                </span>
-              </template>
-              <ObjectivePanel v-if="project" :project-id="project.id" />
-            </a-tab-pane>
-
             <!-- 任务 Tab -->
             <a-tab-pane key="task">
               <template #tab>
@@ -161,7 +149,6 @@ import Flag from '~icons/lucide/flag'
 import Layers from '~icons/lucide/layers'
 import ListTodo from '~icons/lucide/list-todo'
 import Settings from '~icons/lucide/settings'
-import Target from '~icons/lucide/target'
 import Users from '~icons/lucide/users'
 import { testActionSet, testActionUnset } from '@/utils/test'
 import BacklogPanel from '../Backlog/BacklogPanel.vue'
@@ -169,7 +156,6 @@ import EventPanel from '../Event/EventPanel.vue'
 import ProjectDetailManage from './ProjectDetail/ProjectDetailManage.vue'
 import MetricPanel from '../Metric/MetricPanel.vue'
 import NotePanel from '../Note/NotePanel.vue'
-import ObjectivePanel from '../Objective/ObjectivePanel.vue'
 import ProjectDetailAgent from './ProjectDetail/ProjectDetailAgent.vue'
 import TaskPanel from '../Task/TaskPanel.vue'
 import WikiPanel from '../Wiki/WikiPanel.vue'

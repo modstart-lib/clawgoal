@@ -3,8 +3,8 @@
  *
  * Workspace host tools expose workspaceHost capabilities to agents:
  *
- *   workspace_host_list        — list all workspace hosts with id, name, title, status and available AI executors
- *   workspace_host_execute     — dispatch an AI executor task to a specific workspace host and wait for result
+ *   workspace_host_list        — list all workspace hosts with id, name, title, status and available Agent Tools
+ *   workspace_host_execute     — dispatch an Agent Tool task to a specific workspace host and wait for result
  *   workspace_host_system_info — get system information from a workspace host
  *   workspace_host_shell       — execute a shell command on a workspace host
  *   workspace_host_file_read   — read a file from a workspace host
@@ -14,121 +14,31 @@
  *   workspace_host_grep        — search files on a workspace host
  */
 
-import { generateId } from '../../../backend/src/utils/utils.js'
 import { safeJsonParse } from '../../../backend/src/utils/json.js'
-import { getClawWorkspaceHostWs } from '../index.js'
+import { generateId } from '../../../backend/src/utils/utils.js'
 import { eventBus } from '../event/eventBus.js'
-import { localWorkspaceHostController } from '../workspaceHost/localController.js'
+import { withWorkspaceHostLimit } from '../kernel/workflowResourceLimiter.js'
 import { clawDb } from '../storage/store/index.js'
 import type {
   AiExecutorInfo,
   WorkspaceHostRow,
 } from '../storage/store/types.js'
 import {
-  LOCAL_WORKSPACE_HOST_ID,
-  resolveWorkspaceHostControllerById,
-  resolveWorkspaceHostController,
-} from '../workspaceHost/controller.js'
-import {
-  appendLogLine,
-  createExecuteLog,
-  finishExecuteLog,
-} from '../storage/store/workspaceHostExecuteLogWrite.js'
-import {
   type ToolContext,
   type ToolDefinition,
   type ToolResult,
 } from '../types/index.js'
 import {
-  buildWorkspaceResourceKey,
-  runWithWorkflowResourceLimit,
-} from '../kernel/workflowResourceLimiter.js'
+  LOCAL_WORKSPACE_HOST_ID,
+  resolveWorkspaceHostController,
+  resolveWorkspaceHostControllerById,
+} from '../workspaceHost/controller.js'
+import { localWorkspaceHostController } from '../workspaceHost/localController.js'
 
 /** 将可能含换行的字符串序列化为单行日志（JSON 转义，避免打断日志行） */
 function logSnippet(s: string | undefined | null, maxLen?: number): string {
   const t = s ?? ''
   return JSON.stringify(maxLen !== undefined ? t.slice(0, maxLen) : t)
-}
-
-function progressTypeFromAcpKind(
-  kind?: string
-): 'fileRead' | 'fileWrite' | 'command' | 'other' {
-  if (kind === 'read') return 'fileRead'
-  if (kind === 'edit') return 'fileWrite'
-  if (kind === 'run') return 'command'
-  return 'other'
-}
-
-function acpToolOperationFromRaw(raw: string): {
-  type: 'start' | 'end'
-  progressType: 'fileRead' | 'fileWrite' | 'command' | 'other'
-  baseTitle: string
-  content: string
-  success?: boolean
-} | null {
-  const packet = safeJsonParse(raw, null, 'workspaceHost.acpJsonRpc') as {
-    message?: Record<string, any>
-  } | null
-  const message = packet?.message
-  if (!message || message['jsonrpc'] !== '2.0') return null
-  if (message['method'] !== 'session/update') return null
-  const params = message['params'] as Record<string, any> | undefined
-  const update = params?.['update'] as Record<string, any> | undefined
-  if (
-    !update ||
-    (update['sessionUpdate'] !== 'tool_call' &&
-      update['sessionUpdate'] !== 'tool_call_update')
-  ) {
-    return null
-  }
-
-  const status = String(update['status'] ?? '')
-  const type =
-    status === 'pending' || status === 'in_progress'
-      ? 'start'
-      : status === 'completed' || status === 'failed'
-        ? 'end'
-        : null
-  if (!type) return null
-
-  const kind = typeof update['kind'] === 'string' ? update['kind'] : undefined
-  const progressType = progressTypeFromAcpKind(kind)
-  const rawInput =
-    update['rawInput'] && typeof update['rawInput'] === 'object'
-      ? (update['rawInput'] as Record<string, unknown>)
-      : {}
-  const locations = Array.isArray(update['locations'])
-    ? (update['locations'] as Array<{ path?: string }>)
-    : []
-  const pathValue =
-    locations[0]?.path ??
-    (typeof rawInput['path'] === 'string' ? rawInput['path'] : undefined) ??
-    (typeof rawInput['filePath'] === 'string'
-      ? rawInput['filePath']
-      : undefined)
-  const command =
-    typeof rawInput['command'] === 'string' ? rawInput['command'] : undefined
-  const content =
-    command ||
-    pathValue ||
-    (typeof update['title'] === 'string' ? update['title'] : '') ||
-    String(kind ?? 'tool')
-  const baseTitle =
-    progressType === 'fileRead'
-      ? '读取文件'
-      : progressType === 'fileWrite'
-        ? '写入文件'
-        : progressType === 'command'
-          ? '执行命令'
-          : '其他操作'
-
-  return {
-    type,
-    progressType,
-    baseTitle,
-    content,
-    success: type === 'end' ? status === 'completed' : undefined,
-  }
 }
 
 type WorkspaceHostShellExecResult = {
@@ -148,10 +58,7 @@ async function runWithWorkspacePathLock<T>(
   cwd: string,
   fn: () => Promise<T>
 ): Promise<T> {
-  return runWithWorkflowResourceLimit(
-    buildWorkspaceResourceKey({ workspaceHostId, workdir: cwd }),
-    fn
-  )
+  return withWorkspaceHostLimit(workspaceHostId, cwd, fn)
 }
 
 async function resolveWorkspaceHost(
@@ -441,7 +348,7 @@ async function workspaceHostExecute(
       fullPrompt,
     ].join('\n')
 
-    // 检查 AI 执行器是否存在且已启用
+    // 检查 Agent工具是否存在且已启用
     let aiExecutors: AiExecutorInfo[] = []
     if (workspaceHost.ai_executors) {
       aiExecutors = safeJsonParse(
@@ -477,14 +384,20 @@ async function workspaceHostExecute(
     // any model the agent chooses (the actual model will be resolved downstream).
     const isUnrestricted = models.some((m) => m.name === 'default')
 
-    if (!isUnrestricted) {
-      const modelInfo = models.find((item) => item.name === selectedModel)
+    // Resolve effective model: if 'default' and not unrestricted, pick the first enabled model
+    const enabledModels = models.filter((m) => m.enable !== false)
+    const effectiveModel =
+      !isUnrestricted && selectedModel === 'default' && enabledModels.length > 0
+        ? enabledModels[0]!.name
+        : selectedModel
+
+    if (!isUnrestricted && effectiveModel !== selectedModel) {
+      // silently fell back to first available model
+    } else if (!isUnrestricted) {
+      const modelInfo = models.find((item) => item.name === effectiveModel)
       if (!modelInfo) {
         const available =
-          models
-            .filter((item) => item.enable !== false)
-            .map((item) => item.name)
-            .join(', ') || '(none)'
+          enabledModels.map((item) => item.name).join(', ') || '(none)'
         return {
           success: false,
           output: '',
@@ -501,33 +414,17 @@ async function workspaceHostExecute(
     }
 
     const sessionId = `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
+    let aiExecutorSessionId = session_id || ''
     const timeoutMs = (timeout_seconds ?? 3600 * 10) * 1_000
-    const remoteExecuteLog =
-      workspaceHost.id === LOCAL_WORKSPACE_HOST_ID
-        ? undefined
-        : createExecuteLog({
-            tenantId: context.agentContext.tenantId,
-            userId: context.agentContext.userId,
-            workspaceHostId: workspaceHost.id,
-            workspaceHostName: workspaceHost.name,
-            workspaceHostTitle: workspaceHost.title,
-            aiExecutorName: aiExecutor.name,
-            aiExecutorTitle: aiExecutor.title,
-            model: selectedModel,
-            cwd,
-            sessionId,
-            promptLen: fullPrompt.length,
-          })
-    const remoteExecuteStartedAt = Date.now()
 
     // 下发任务
     context.agentContext.logger.debug(
-      `Dispatching aiExecutor task: sessionId=${sessionId} aiExecutor=${ai_executor_name} model=${selectedModel} workspaceHost=${workspaceHost.title} cwd=${cwd ?? '(unset)'} prompt=${logSnippet(fullPrompt, 200)}`
+      `Dispatching aiExecutor task: runSessionId=${sessionId} resumeSessionId=${session_id ?? '(new)'} aiExecutor=${ai_executor_name} model=${effectiveModel} workspaceHost=${workspaceHost.title} cwd=${cwd ?? '(unset)'} prompt=${logSnippet(fullPrompt, 200)}`
     )
     const sent = await controller.sendExecute(sessionId, {
       name: ai_executor_name,
       prompt: fullPrompt,
-      model: selectedModel,
+      model: effectiveModel,
       sessionContinueId: session_id,
       cwd,
       tenantId: context.agentContext.tenantId,
@@ -535,14 +432,6 @@ async function workspaceHostExecute(
       agentLogger: context.agentContext.logger,
     })
     if (!sent) {
-      if (remoteExecuteLog) {
-        finishExecuteLog(remoteExecuteLog.id, {
-          status: 'fail',
-          resultMsg: 'Failed to dispatch executor task',
-          durationMs: Date.now() - remoteExecuteStartedAt,
-          finishedAt: new Date().toISOString(),
-        })
-      }
       return {
         success: false,
         output: '',
@@ -565,15 +454,9 @@ async function workspaceHostExecute(
       content: string
     }
     const steps: StepItem[] = []
-    const operationSteps = new Map<
-      string,
-      StepItem & { baseTitle: string; lastContent: string }
-    >()
-    let operationLogSeq = 0
     let thinkBuffer = ''
     const emitProgress = (step: StepItem, extraMeta?: Record<string, any>) => {
       if (!agentId) return
-      const isInternal = context.meta?.source === 'workflow'
       void eventBus.emit('claw:tool:progress', {
         agentId,
         chatId,
@@ -586,58 +469,71 @@ async function workspaceHostExecute(
         stepContent: step.content,
         meta: {
           ...context.meta,
-          internal: isInternal || undefined,
           ...extraMeta,
         },
       })
     }
-    const buildOperationStep = (
-      baseTitle: string,
-      status: StepItem['status'],
-      content: string
-    ): StepItem => ({
-      id: generateId(),
-      title: `${baseTitle}日志${++operationLogSeq}`,
-      status,
-      content,
-    })
-    const upsertOperationProgress = (
-      type: 'fileRead' | 'fileWrite' | 'command' | 'other',
-      baseTitle: string,
+    const emitLogProgress = (
+      title: string,
       status: StepItem['status'],
       content: string
     ) => {
-      const key = `${type}:${baseTitle}`
-      const existing = operationSteps.get(key)
-      if (existing && existing.status === 'running') {
-        const next = {
-          ...existing,
-          status,
-          content: content || existing.content,
-          lastContent: content || existing.lastContent,
-        }
-        operationSteps.set(key, next)
-        const idx = steps.findIndex((item) => item.id === existing.id)
-        if (idx >= 0) steps[idx] = next
-        emitProgress(next)
-        return
+      if (!content) return
+      const step = {
+        id: generateId(),
+        title,
+        status,
+        content,
+      }
+      emitProgress(step)
+    }
+    const handleLogEvent = (log: Record<string, unknown>) => {
+      if (context.meta?.source === 'workflow') context.logger?.info(log)
+
+      const packet = log as {
+        type?: string
+        text?: string
+        content?: string
+        contentType?: string
       }
 
-      const step = {
-        ...buildOperationStep(baseTitle, status, content),
-        baseTitle,
-        lastContent: content,
+      if (packet.type === 'thought' && packet.text) {
+        thinkBuffer += packet.text
+        emitLogProgress('思考', 'success', packet.text)
+        return
       }
-      operationSteps.set(key, step)
-      steps.push(step)
-      emitProgress(step)
+      if (packet.type === 'output' && packet.text) {
+        messageContent += packet.text
+        emitLogProgress('输出', 'success', packet.text)
+        return
+      }
+      if (packet.contentType === 'prompt' && packet.content) {
+        promptContent = packet.content
+        emitLogProgress('提示词', 'success', packet.content)
+        return
+      }
+      if (packet.contentType === 'model' && packet.content) {
+        const modelStep: StepItem = {
+          id: generateId(),
+          title: `使用模型: ${packet.content}`,
+          status: 'success',
+          content: packet.content,
+        }
+        steps.push(modelStep)
+        emitProgress(modelStep)
+        return
+      }
+      if (!packet.contentType && packet.content) {
+        messageContent += packet.content
+        emitLogProgress('输出', 'success', packet.content)
+      }
     }
 
     // 立即发送会话步骤，并将 sessionId 写入 stageItem.meta
     {
       const isNewSession = !session_id
       const sessionNote = isNewSession
-        ? `开启会话 ID=${sessionId}`
+        ? `开启执行 ID=${sessionId}`
         : `恢复会话 ID=${session_id}`
       const sessionStep: StepItem = {
         id: generateId(),
@@ -650,19 +546,15 @@ async function workspaceHostExecute(
     }
 
     try {
-      await getClawWorkspaceHostWs().waitForSession(
+      await controller.waitForSession(
         sessionId,
         (event) => {
-          if (remoteExecuteLog) {
-            appendLogLine(remoteExecuteLog.id, {
-              ts: new Date().toISOString(),
-              type: 'workspace_host_event',
-              event,
-            })
+          if (event.aiExecutorSessionId) {
+            aiExecutorSessionId = event.aiExecutorSessionId
           }
           if (event.type === 'started') {
             context.agentContext.logger.debug(
-              `AiExecutor started: sessionId=${sessionId} name=${ai_executor_name}`
+              `AiExecutor started: runSessionId=${sessionId} name=${ai_executor_name}`
             )
             steps.push({
               id: generateId(),
@@ -671,131 +563,15 @@ async function workspaceHostExecute(
               content: workspaceHost.title,
             })
             emitProgress(steps[steps.length - 1]!)
-          } else if (event.type === 'progress') {
-            if (event.progressType === 'prompt' && event.message) {
-              promptContent = event.message
-            } else if (event.progressType === 'think' && event.message) {
-              thinkBuffer += event.message
-            } else if (event.progressType === 'model' && event.message) {
-              context.agentContext.logger.info(
-                `[${ai_executor_name}] model: ${event.message}`
-              )
-              const modelStep: StepItem = {
-                id: generateId(),
-                title: `使用模型: ${event.message}`,
-                status: 'success',
-                content: event.message,
-              }
-              steps.push(modelStep)
-              emitProgress(modelStep)
-            } else if (event.progressType === 'message' && event.message) {
-              messageContent += event.message
-            } else if (event.progressType === 'fileRead' && event.message) {
-              if (event.fileOp === 'start') {
-                context.agentContext.logger.info(
-                  `AiExecutor file op start: sessionId=${sessionId} title=${logSnippet(event.message)}`
-                )
-                upsertOperationProgress(
-                  'fileRead',
-                  '读取文件',
-                  'running',
-                  event.filePath || event.message
-                )
-              } else if (event.fileOp === 'end') {
-                context.agentContext.logger.info(
-                  `AiExecutor file op end: sessionId=${sessionId} title=${logSnippet(event.message)} success=${event.fileSuccess}`
-                )
-                upsertOperationProgress(
-                  'fileRead',
-                  '读取文件',
-                  event.fileSuccess !== false ? 'success' : 'error',
-                  event.filePath || event.message
-                )
-              }
-            } else if (event.progressType === 'fileWrite' && event.message) {
-              if (event.fileOp === 'start') {
-                context.agentContext.logger.info(
-                  `AiExecutor file op start: sessionId=${sessionId} title=${logSnippet(event.message)}`
-                )
-                upsertOperationProgress(
-                  'fileWrite',
-                  '写入文件',
-                  'running',
-                  event.filePath || event.message
-                )
-              } else if (event.fileOp === 'end') {
-                context.agentContext.logger.info(
-                  `AiExecutor file op end: sessionId=${sessionId} title=${logSnippet(event.message)} success=${event.fileSuccess}`
-                )
-                upsertOperationProgress(
-                  'fileWrite',
-                  '写入文件',
-                  event.fileSuccess !== false ? 'success' : 'error',
-                  event.filePath || event.message
-                )
-              }
-            } else if (event.progressType === 'command' && event.message) {
-              if (event.fileOp === 'start') {
-                context.agentContext.logger.info(
-                  `AiExecutor command start: sessionId=${sessionId} title=${logSnippet(event.message)}`
-                )
-                upsertOperationProgress(
-                  'command',
-                  '执行命令',
-                  'running',
-                  event.message
-                )
-              } else if (event.fileOp === 'end') {
-                context.agentContext.logger.info(
-                  `AiExecutor command end: sessionId=${sessionId} title=${logSnippet(event.message)} success=${event.fileSuccess}`
-                )
-                upsertOperationProgress(
-                  'command',
-                  '执行命令',
-                  event.fileSuccess !== false ? 'success' : 'error',
-                  event.message
-                )
-              }
-            } else if (event.progressType === 'other' && event.message) {
-              if (event.fileOp === 'start' || event.fileOp === 'end') {
-                upsertOperationProgress(
-                  'other',
-                  '其他操作',
-                  event.fileOp === 'end' && event.fileSuccess === false
-                    ? 'error'
-                    : event.fileOp === 'end'
-                      ? 'success'
-                      : 'running',
-                  event.message
-                )
-              } else {
-                messageContent += event.message
-              }
-            } else if (event.progressType === 'acpJsonRpc' && event.message) {
-              const operation = acpToolOperationFromRaw(event.message)
-              if (operation) {
-                upsertOperationProgress(
-                  operation.progressType,
-                  operation.baseTitle,
-                  operation.type === 'end' && operation.success === false
-                    ? 'error'
-                    : operation.type === 'end'
-                      ? 'success'
-                      : 'running',
-                  operation.content
-                )
-              }
-              context.agentContext.logger.debug(
-                `[${ai_executor_name}] acpJsonRpc: ${logSnippet(event.message, 300)}`
-              )
-            }
+          } else if (event.type === 'log' && event.log) {
+            handleLogEvent(event.log)
           } else if (event.type === 'success') {
             // event.message 为 aiExecutor 返回的最终消息内容
             if (event.message && !messageContent) {
               messageContent = event.message
             }
             context.agentContext.logger.info(
-              `AiExecutor success: sessionId=${sessionId} name=${ai_executor_name}`
+              `AiExecutor success: runSessionId=${sessionId} aiExecutorSessionId=${aiExecutorSessionId || '(unknown)'} name=${ai_executor_name}`
             )
             if (thinkBuffer) {
               context.agentContext.logger.debug(
@@ -817,9 +593,9 @@ async function workspaceHostExecute(
                 emitProgress(steps[i]!)
               }
             }
-          } else if (event.type === 'fail') {
+          } else if (event.type === 'error') {
             context.agentContext.logger.warn(
-              `AiExecutor fail: sessionId=${sessionId} name=${ai_executor_name} message=${logSnippet(event.message ?? '')}`
+              `AiExecutor error: runSessionId=${sessionId} aiExecutorSessionId=${aiExecutorSessionId || '(unknown)'} name=${ai_executor_name} message=${logSnippet(event.message ?? '')}`
             )
             // 将所有 running 步骤标记为错误
             for (let i = 0; i < steps.length; i++) {
@@ -837,16 +613,21 @@ async function workspaceHostExecute(
       )
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      if (remoteExecuteLog) {
-        finishExecuteLog(remoteExecuteLog.id, {
-          status: 'fail',
-          resultMsg: msg.slice(0, 500),
-          durationMs: Date.now() - remoteExecuteStartedAt,
-          finishedAt: new Date().toISOString(),
-        })
+      // 记录本次执行的 Agent工具会话 ID，供"继续上一个任务"恢复会话使用
+      const chatSessionId = context.agentContext.sessionId
+      if (chatSessionId > 0 && aiExecutorSessionId) {
+        try {
+          const sd = clawDb.getSessionData(chatSessionId)
+          clawDb.updateSessionData(chatSessionId, {
+            ...sd,
+            _aiExecutorSessionId: aiExecutorSessionId,
+          })
+        } catch {
+          // non-blocking
+        }
       }
       context.agentContext.logger.error(
-        `AiExecutor session error: sessionId=${sessionId} error=${logSnippet(msg)}`
+        `AiExecutor session error: runSessionId=${sessionId} aiExecutorSessionId=${aiExecutorSessionId || '(unknown)'} error=${logSnippet(msg)}`
       )
       return {
         success: false,
@@ -855,18 +636,26 @@ async function workspaceHostExecute(
       }
     }
 
-    if (remoteExecuteLog) {
-      finishExecuteLog(remoteExecuteLog.id, {
-        status: 'success',
-        resultMsg: messageContent.slice(0, 500),
-        durationMs: Date.now() - remoteExecuteStartedAt,
-        finishedAt: new Date().toISOString(),
-      })
+    // 记录本次执行的 Agent工具会话 ID，供"继续上一个任务"恢复会话使用
+    if (aiExecutorSessionId) {
+      const chatSessionId = context.agentContext.sessionId
+      if (chatSessionId > 0) {
+        try {
+          const sd = clawDb.getSessionData(chatSessionId)
+          clawDb.updateSessionData(chatSessionId, {
+            ...sd,
+            _aiExecutorSessionId: aiExecutorSessionId,
+          })
+        } catch {
+          // non-blocking
+        }
+      }
     }
 
     const outputLines: string[] = []
+    const resumableSessionId = aiExecutorSessionId || session_id || sessionId
     outputLines.push(
-      `**Session ID** (pass as \`session_id\` to resume this session): ${sessionId}`
+      `**Session ID** (pass as \`session_id\` to resume this session): ${resumableSessionId}`
     )
     if (promptContent) {
       outputLines.push(`**Prompt:**\n${promptContent}`)
@@ -877,7 +666,7 @@ async function workspaceHostExecute(
 
     if (outputLines.length === 1) {
       outputLines.push(
-        `✅ AI 执行器 "${ai_executor_name}" 在工作主机 "${workspaceHost.title}" 执行完成。`
+        `✅ Agent工具 "${ai_executor_name}" 在工作主机 "${workspaceHost.title}" 执行完成。`
       )
     }
 
@@ -885,9 +674,11 @@ async function workspaceHostExecute(
       success: true,
       output: outputLines.join('\n\n'),
       meta: {
-        sessionId,
+        sessionId: resumableSessionId,
+        runSessionId: sessionId,
+        ...(aiExecutorSessionId ? { aiExecutorSessionId } : {}),
         aiExecutor: ai_executor_name,
-        model: selectedModel,
+        model: effectiveModel,
         prompt: fullPrompt,
       },
     }
@@ -1121,7 +912,7 @@ async function workspaceHostGrep(
 export const workspaceHostListDefinition: ToolDefinition = {
   name: 'workspace_host_list',
   description:
-    'List all workspace hosts with id, title, status and available AI executors. Use id=-1 for localhost.',
+    'List all workspace hosts with id, title, status and available Agent Tools. Use id=-1 for localhost.',
   parameters: {
     type: 'object',
     properties: {
@@ -1137,7 +928,7 @@ export const workspaceHostListDefinition: ToolDefinition = {
 export const workspaceHostExecuteDefinition: ToolDefinition = {
   name: 'workspace_host_execute',
   description:
-    'Delegate ALL coding/file tasks to an AI executor. Set prompt with full requirements; set ai_executor_name to an AI executor name from workspace_host_list (e.g. opencode, claudeCode). NEVER set command here.',
+    'Delegate ALL coding/file tasks to an Agent Tool. Set prompt with full requirements; set ai_executor_name to an Agent Tool name from workspace_host_list (e.g. opencode, claudeCode). NEVER set command here.',
   parameters: {
     type: 'object',
     properties: {
@@ -1154,17 +945,17 @@ export const workspaceHostExecuteDefinition: ToolDefinition = {
       ai_executor_name: {
         type: 'string',
         description:
-          'AI executor name from workspace_host_list (e.g. opencode, claudeCode, githubCopilot). Must match an available AI executor. NEVER use bash/sh/shell here.',
+          'Agent Tool name from workspace_host_list (e.g. opencode, claudeCode, githubCopilot). Must match an available Agent Tool. NEVER use bash/sh/shell here.',
       },
       model: {
         type: 'string',
         description:
-          'Model name for the AI executor from workspace_host_list. Use the bound workflow model; default is default.',
+          'Model name for the Agent Tool from workspace_host_list. Use the bound workflow model; default is default.',
       },
       prompt: {
         type: 'string',
         description:
-          'Full task description for the AI executor. Include all file paths, requirements and context. Do NOT set command when using workspace_host_execute.',
+          'Full task description for the Agent Tool. Include all file paths, requirements and context. Do NOT set command when using workspace_host_execute.',
       },
       session_id: {
         type: 'string',
@@ -1436,13 +1227,13 @@ export const workspaceHostGrepDefinition: ToolDefinition = {
 }
 
 export {
-  workspaceHostList,
+  workspaceHostDirList,
   workspaceHostExecute,
-  workspaceHostSystemInfo,
-  workspaceHostShell,
   workspaceHostFileRead,
   workspaceHostFileStat,
-  workspaceHostDirList,
   workspaceHostFileWrite,
   workspaceHostGrep,
+  workspaceHostList,
+  workspaceHostShell,
+  workspaceHostSystemInfo,
 }

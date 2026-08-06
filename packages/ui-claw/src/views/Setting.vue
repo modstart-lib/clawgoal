@@ -17,17 +17,19 @@
       </a-tab-pane>
 
       <!-- 账号安全（仅管理员显示） -->
-      <a-tab-pane v-if="isSupervisor && viewMode !== 'client'" key="security">
+      <a-tab-pane v-if="isSupervisor && viewMode !== 'client'" key="account">
         <template #tab>
           <span class="inline-flex items-center gap-1.5">
             <Shield class="w-4 h-4" />
-            {{ $t('setting.tabSecurity') }}
+            {{ $t('setting.tabAccount') }}
           </span>
         </template>
         <div class="bg-white dark:bg-gray-800 rounded-xl p-5">
           <SettingAccount />
         </div>
       </a-tab-pane>
+
+      <!-- 远程账号（TYPE_PRO） -->
 
       <!-- API Token 管理 -->
       <a-tab-pane v-if="isSupervisor && viewMode !== 'client'" key="apiToken">
@@ -165,6 +167,7 @@ import SettingUpload from '@/views/Setting/SettingUpload.vue'
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Bell from '~icons/lucide/bell'
+import CloudIcon from '~icons/lucide/cloud'
 import Database from '~icons/lucide/database'
 import FolderOpen from '~icons/lucide/folder-open'
 import GitBranch from '~icons/lucide/git-branch'
@@ -185,6 +188,14 @@ const activeTab = ref((route.query.tab as string) || 'basic')
 watch(activeTab, (val) => {
   router.replace({ query: { ...route.query, tab: val } })
 })
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (typeof tab === 'string' && tab !== activeTab.value) {
+      activeTab.value = tab
+    }
+  }
+)
 
 onMounted(() => {
   testActionSet('page.ready', () => {})

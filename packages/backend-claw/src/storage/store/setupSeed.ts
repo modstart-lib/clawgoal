@@ -38,6 +38,10 @@ interface AgentEntry {
   avatar?: string
   /** 圆色参数初始值，对应角色 config.yaml 中定义的 param 字段 */
   param?: Record<string, unknown>
+  /** 智能体运行类型 */
+  agentType?: 'builtin' | 'externalTool'
+  /** 外置 Agent 工具配置 */
+  externalConfig?: Record<string, unknown> | null
   /** 关联的项目标题，需与 setup.yaml projects 中的 title 一致 */
   projectTitle?: string
 }
@@ -211,6 +215,8 @@ async function seedAgents(
       avatar: resolveAvatar(rawAvatar) ?? rawAvatar,
       param: entry.param ?? null,
       projectId,
+      agentType: entry.agentType ?? 'builtin',
+      externalConfig: entry.externalConfig ?? null,
     })
 
     logger.info(`Auto-imported agent "${entry.title}" (role=${entry.roleName})`)

@@ -13,7 +13,13 @@ import { getAgentLogger } from '../utils/logger.js'
 import type { AgentMessageContent } from '../storage/store/types.js'
 import { getClawWorkflowStore } from '../storage/workflowStore.js'
 import { safeJsonParse } from '../../../backend/src/utils/json.js'
+import { generateId } from '../../../backend/src/utils/utils.js'
+import { eventBus } from '../event/eventBus.js'
+import { answerExternalAgentAsk } from './externalAgentAsk.js'
 import { clawDb } from '../storage/store/index.js'
+import type { AiExecutorInfo } from '../storage/store/types.js'
+import { resolveWorkspaceHostControllerById } from '../workspaceHost/controller.js'
+import { writeSessionLogEvent } from '../storage/store/sessionLogWriter.js'
 
 /**
  * Discriminated union of all possible sources from which an agent turn can be initiated.
@@ -109,22 +115,30 @@ function resolveWorkflowAskChoice(
     : asksNode.properties?.data?.options
   if (!Array.isArray(options) || options.length === 0) return null
 
+  const answerLines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
   const answer = extractWorkflowAskAnswer(text)
-  const lowerAnswer = answer.toLowerCase()
   const numeric = answer.match(/^[①②③④⑤1-9]/)
   if (numeric) {
     const idx = '①②③④⑤'.indexOf(answer[0]!)
     const optionIndex = idx >= 0 ? idx : Number(answer[0]) - 1
     const option = options[optionIndex]
-    if (option?.id) return String(option.id)
+    const optionValue = option?.id ?? option?.value
+    if (optionValue) return String(optionValue)
   }
 
   const matched = options.find((option: any) => {
     const id = String(option?.id ?? '').trim()
+    const value = String(option?.value ?? '').trim()
     const label = String(option?.label ?? '').trim()
-    return id === answer || label.toLowerCase() === lowerAnswer
+    return answerLines.some(
+      (line) => line === id || line === value || line === label
+    )
   })
-  return matched?.id ? String(matched.id) : null
+  const matchedValue = matched?.id ?? matched?.value
+  return matchedValue ? String(matchedValue) : null
 }
 
 async function tryResumePausedClawWorkflow(input: {
@@ -145,22 +159,6 @@ async function tryResumePausedClawWorkflow(input: {
     sessionId: input.sessionId,
   })
   if (!log) return false
-  const hasPendingProgramerAudit = clawDb
-    .listAgentAudits(input.tenantId, input.userId, {
-      agentId: input.agentId,
-      sessionId: input.sessionId,
-      status: 'pending',
-      limit: 5,
-    })
-    .some((item) => {
-      const content = safeJsonParse(
-        item.content,
-        {} as Record<string, unknown>,
-        'agentTurnService.programerAudit'
-      )
-      return content.type === 'programer' || Array.isArray(content.reviewRefs)
-    })
-  if (hasPendingProgramerAudit) return false
   const choice = resolveWorkflowAskChoice(log.data, input.text)
   if (!choice) return false
   const { resumeClawWorkflow } = await import('./clawWorkflowService.js')
@@ -177,6 +175,465 @@ async function tryResumePausedClawWorkflow(input: {
   })
   return true
 }
+
+interface AgentTurnRuntime {
+  agent: Agent
+  agentContext: AgentContext
+  chatId: number
+  channelId: number
+  sessionId: number
+}
+
+export type ExternalAgentVisibleLog = {
+  kind: 'prompt' | 'think' | 'model' | 'output'
+  title: string
+  content: string
+  appendToOutput: boolean
+} | null
+
+export function normalizeExternalAgentToolLog(
+  log: Record<string, unknown>
+): ExternalAgentVisibleLog {
+  const packetType = typeof log.type === 'string' ? log.type : ''
+  const contentType = typeof log.contentType === 'string' ? log.contentType : ''
+  const content = typeof log.content === 'string' ? log.content : ''
+  const text = typeof log.text === 'string' ? log.text : ''
+
+  if (packetType === 'thought' && text) {
+    return {
+      kind: 'think',
+      title: 'Thinking',
+      content: text,
+      appendToOutput: false,
+    }
+  }
+  if (packetType === 'output' && text) {
+    return {
+      kind: 'output',
+      title: 'Output',
+      content: text,
+      appendToOutput: true,
+    }
+  }
+  if (contentType === 'prompt' && content) {
+    return {
+      kind: 'prompt',
+      title: 'Prompt',
+      content,
+      appendToOutput: false,
+    }
+  }
+  if (contentType === 'think' && content) {
+    return {
+      kind: 'think',
+      title: 'Thinking',
+      content,
+      appendToOutput: false,
+    }
+  }
+  if (contentType === 'model' && content) {
+    return {
+      kind: 'model',
+      title: 'Model',
+      content,
+      appendToOutput: false,
+    }
+  }
+  if (!contentType && !packetType) {
+    const output = text || content
+    if (output) {
+      return {
+        kind: 'output',
+        title: 'Output',
+        content: output,
+        appendToOutput: true,
+      }
+    }
+  }
+  if (contentType === 'output') {
+    const output = text || content
+    if (output) {
+      return {
+        kind: 'output',
+        title: 'Output',
+        content: output,
+        appendToOutput: true,
+      }
+    }
+  }
+  return null
+}
+
+interface AgentTurnStrategy {
+  run(
+    input: AgentTurnInput,
+    runtime: AgentTurnRuntime
+  ): Promise<AgentTurnResult>
+}
+
+function parseAiExecutors(raw: string | null | undefined): AiExecutorInfo[] {
+  if (!raw) return []
+  return safeJsonParse(raw, [], 'externalAgent.aiExecutors') as AiExecutorInfo[]
+}
+
+function resolveAiExecutorModel(
+  aiExecutor: AiExecutorInfo,
+  model: string
+): string {
+  const selectedModel = model.trim() || 'default'
+  const models =
+    aiExecutor.models && aiExecutor.models.length > 0
+      ? aiExecutor.models
+      : [{ name: 'default', title: 'default', enable: true }]
+  const isUnrestricted = models.some((item) => item.name === 'default')
+  const enabledModels = models.filter((item) => item.enable !== false)
+  const effectiveModel =
+    !isUnrestricted && selectedModel === 'default' && enabledModels.length > 0
+      ? enabledModels[0]!.name
+      : selectedModel
+  if (isUnrestricted) return effectiveModel
+  const modelInfo = models.find((item) => item.name === effectiveModel)
+  if (!modelInfo) {
+    const available = enabledModels.map((item) => item.name).join(', ')
+    throw new Error(
+      `Model "${selectedModel}" not found. Available: ${available || '(none)'}`
+    )
+  }
+  if (modelInfo.enable === false) {
+    throw new Error(`Model "${selectedModel}" is disabled.`)
+  }
+  return effectiveModel
+}
+
+class ExternalAgentToolTurnStrategy implements AgentTurnStrategy {
+  async run(
+    input: AgentTurnInput,
+    runtime: AgentTurnRuntime
+  ): Promise<AgentTurnResult> {
+    const { agent, agentContext, chatId, channelId, sessionId } = runtime
+    const externalConfig = agent.externalConfig
+    if (!externalConfig) {
+      return {
+        type: 'failed',
+        error: 'External agent config is missing.',
+        sessionId,
+      }
+    }
+
+    if (!externalConfig.workdir.trim()) {
+      return {
+        type: 'failed',
+        error: 'External agent workdir is required.',
+        sessionId,
+      }
+    }
+
+    const toolCallId = generateId()
+    const startedAt = Date.now()
+    const outputChunks: string[] = []
+    const runSessionId = `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
+    let aiExecutorSessionId = ''
+    const messageSource =
+      input.source === 'session' && channelId === 0 ? 'web' : 'channel'
+    const emitChatId = messageSource === 'web' ? 0 : chatId
+
+    const emitProgress = (
+      title: string,
+      status: 'running' | 'success' | 'error',
+      content: string,
+      meta?: Record<string, unknown>
+    ) => {
+      void eventBus.emit('claw:tool:progress', {
+        agentId: agent.id,
+        chatId: emitChatId,
+        sessionId,
+        toolName: 'externalAgent',
+        toolCallId,
+        stepId: generateId(),
+        stepTitle: title,
+        stepStatus: status,
+        stepContent: content,
+        meta,
+      })
+    }
+
+    // 累积外部 agent 的完整执行输出，作为单条流式文本消息广播给聊天界面
+    let streamText = ''
+    const emitStream = (text: string, done = false, error = false) => {
+      void eventBus.emit('claw:externalAgent:stream', {
+        agentId: agent.id,
+        chatId: emitChatId,
+        channelId,
+        sessionId,
+        toolCallId,
+        msgId: `ext-${toolCallId}`,
+        text,
+        done,
+        error,
+      })
+    }
+    const appendStream = (content: string, isThink: boolean) => {
+      const chunk = isThink ? `> ${content}` : content
+      streamText = streamText ? `${streamText}\n\n${chunk}` : chunk
+      emitStream(streamText)
+    }
+
+    void eventBus.emit('claw:session:running', {
+      agentId: agent.id,
+      sessionId,
+      running: true,
+    })
+    void eventBus.emit('claw:tool:start', {
+      agentId: agent.id,
+      chatId: emitChatId,
+      sessionId,
+      toolName: 'externalAgent',
+      toolCallId,
+      channelId,
+      params: {
+        action: 'run',
+        reasoning: externalConfig.aiExecutorName,
+        workspaceHostId: externalConfig.workspaceHostId,
+        workdir: externalConfig.workdir,
+      },
+    })
+    // 先广播空文本占位，让聊天界面立即出现一条 assistant 消息，随后流式填充
+    emitStream('')
+
+    try {
+      const resolved = await resolveWorkspaceHostControllerById(
+        input.tenantId,
+        input.userId,
+        externalConfig.workspaceHostId
+      )
+      if (resolved.error) throw new Error(resolved.error)
+
+      const aiExecutors = parseAiExecutors(resolved.row.ai_executors)
+      const aiExecutor = aiExecutors.find(
+        (item) => item.name === externalConfig.aiExecutorName
+      )
+      if (!aiExecutor) {
+        const available = aiExecutors.map((item) => item.name).join(', ')
+        throw new Error(
+          `AiExecutor "${externalConfig.aiExecutorName}" not found. Available: ${available || '(none)'}`
+        )
+      }
+      if (aiExecutor.enable === false) {
+        throw new Error(
+          `AiExecutor "${externalConfig.aiExecutorName}" is disabled.`
+        )
+      }
+
+      const effectiveModel = resolveAiExecutorModel(
+        aiExecutor,
+        externalConfig.defaultModel
+      )
+      const previousSession = this.resolvePreviousSession(
+        sessionId,
+        externalConfig
+      )
+      aiExecutorSessionId = previousSession
+
+      emitProgress('Session', 'success', previousSession || runSessionId, {
+        sessionId: runSessionId,
+      })
+
+      const sent = await resolved.controller.sendExecute(runSessionId, {
+        name: externalConfig.aiExecutorName,
+        prompt: input.content.text ?? '',
+        cwd: externalConfig.workdir,
+        model: effectiveModel,
+        sessionContinueId: previousSession || undefined,
+        tenantId: input.tenantId,
+        userId: input.userId,
+        agentId: agent.id,
+        chatId,
+        channelId,
+        sessionId,
+        agentLogger: agentContext.logger,
+      })
+      if (!sent) {
+        throw new Error(
+          `Failed to send task to workspaceHost "${resolved.row.title}".`
+        )
+      }
+
+      await resolved.controller.waitForSession(
+        runSessionId,
+        (event) => {
+          if (event.aiExecutorSessionId) {
+            aiExecutorSessionId = event.aiExecutorSessionId
+          }
+          if (event.type === 'started') {
+            emitProgress('Started', 'success', externalConfig.aiExecutorName)
+            return
+          }
+          if (event.type === 'log' && event.log) {
+            this.handleLog(
+              event.log,
+              outputChunks,
+              emitProgress,
+              appendStream,
+              {
+                sessionId,
+                toolCallId,
+              }
+            )
+            return
+          }
+          if (event.type === 'success') {
+            if (event.message) {
+              outputChunks.push(event.message)
+              appendStream(event.message, false)
+            }
+            emitProgress('Completed', 'success', event.message ?? '')
+            emitStream(streamText, true)
+          }
+        },
+        10 * 60 * 60 * 1_000
+      )
+
+      this.persistPreviousSession(
+        sessionId,
+        externalConfig,
+        aiExecutorSessionId
+      )
+      const text =
+        outputChunks.join('').trim() ||
+        `AiExecutor "${externalConfig.aiExecutorName}" completed.`
+      void eventBus.emit('claw:tool:end', {
+        agentId: agent.id,
+        chatId: emitChatId,
+        sessionId,
+        toolName: 'externalAgent',
+        toolCallId,
+        success: true,
+        durationMs: Date.now() - startedAt,
+        result: text,
+        channelId,
+      })
+      return {
+        type: 'completed',
+        text,
+        sessionId,
+        dbContent: {
+          role: 'assistant',
+          text,
+          source: messageSource,
+          timestamp: String(Date.now()),
+        },
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      emitProgress('Failed', 'error', msg)
+      emitStream(streamText || msg, true, true)
+      void eventBus.emit('claw:tool:end', {
+        agentId: agent.id,
+        chatId: emitChatId,
+        sessionId,
+        toolName: 'externalAgent',
+        toolCallId,
+        success: false,
+        durationMs: Date.now() - startedAt,
+        result: msg,
+        channelId,
+      })
+      return { type: 'failed', error: msg, sessionId }
+    } finally {
+      void eventBus.emit('claw:session:running', {
+        agentId: agent.id,
+        sessionId,
+        running: false,
+      })
+    }
+  }
+
+  private handleLog(
+    log: Record<string, unknown>,
+    outputChunks: string[],
+    emitProgress: (
+      title: string,
+      status: 'running' | 'success' | 'error',
+      content: string,
+      meta?: Record<string, unknown>
+    ) => void,
+    appendStream: (content: string, isThink: boolean) => void,
+    logContext: { sessionId: number; toolCallId: string }
+  ): void {
+    const visible = normalizeExternalAgentToolLog(log)
+    if (!visible) {
+      writeSessionLogEvent(logContext.sessionId, {
+        type: 'log',
+        ts: new Date().toISOString(),
+        level: 'debug',
+        msg: 'external_agent_tool_ignored_log',
+        data: {
+          toolCallId: logContext.toolCallId,
+          log,
+        },
+      })
+      return
+    }
+    writeSessionLogEvent(logContext.sessionId, {
+      type: 'log',
+      ts: new Date().toISOString(),
+      level: 'info',
+      msg: 'external_agent_tool_visible_log',
+      data: {
+        toolCallId: logContext.toolCallId,
+        kind: visible.kind,
+        title: visible.title,
+        content: visible.content,
+        raw: log,
+      },
+    })
+    if (visible.appendToOutput) outputChunks.push(visible.content)
+    emitProgress(visible.title, 'success', visible.content)
+    // 仅累积输出与思考内容作为流信息（prompt/model 等元信息不展示）
+    if (visible.kind === 'output' || visible.kind === 'think') {
+      appendStream(visible.content, visible.kind === 'think')
+    }
+  }
+
+  private resolvePreviousSession(
+    sessionId: number,
+    config: NonNullable<Agent['externalConfig']>
+  ): string {
+    if (sessionId <= 0) return ''
+    const data = clawDb.getSessionData(sessionId)
+    const saved = data['_externalAgent']
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return ''
+    const item = saved as Record<string, unknown>
+    const sameTarget =
+      Number(item['workspaceHostId']) === config.workspaceHostId &&
+      item['aiExecutorName'] === config.aiExecutorName &&
+      item['workdir'] === config.workdir
+    if (!sameTarget) return ''
+    return typeof item['aiExecutorSessionId'] === 'string'
+      ? item['aiExecutorSessionId']
+      : ''
+  }
+
+  private persistPreviousSession(
+    sessionId: number,
+    config: NonNullable<Agent['externalConfig']>,
+    aiExecutorSessionId: string
+  ): void {
+    if (sessionId <= 0 || !aiExecutorSessionId) return
+    const data = clawDb.getSessionData(sessionId)
+    clawDb.updateSessionData(sessionId, {
+      ...data,
+      _externalAgent: {
+        workspaceHostId: config.workspaceHostId,
+        aiExecutorName: config.aiExecutorName,
+        workdir: config.workdir,
+        aiExecutorSessionId,
+      },
+    })
+  }
+}
+
+const externalAgentToolTurnStrategy = new ExternalAgentToolTurnStrategy()
 
 export async function handleAgentTurn(
   input: AgentTurnInput
@@ -216,6 +673,27 @@ export async function handleAgentTurn(
     ...(input.taskId ? { taskId: input.taskId } : {}),
     ...(input.context ?? {}),
   } as AgentContext
+
+  const runtime: AgentTurnRuntime = {
+    agent,
+    agentContext,
+    chatId,
+    channelId,
+    sessionId,
+  }
+  if (agent.agentType === 'externalTool') {
+    // 外部 agent 反问回答：若该会话有挂起的反问，消息文本作为回答回传给外部执行器，
+    // 不触发新的执行（渠道端用户直接回复序号/选项文字即可回答反问）
+    const askText = input.content.text ?? ''
+    if (
+      sessionId > 0 &&
+      askText.trim() &&
+      answerExternalAgentAsk(agent.id, sessionId, '', askText.trim())
+    ) {
+      return { type: 'completed', text: '', sessionId }
+    }
+    return externalAgentToolTurnStrategy.run(input, runtime)
+  }
 
   try {
     const pausedWorkflow =

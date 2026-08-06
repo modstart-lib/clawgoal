@@ -52,7 +52,7 @@ const editorStyle = computed(() => ({
   maxHeight: 'calc(100vh - 200px)',
 }))
 
-const defaultToolbarsExclude: ToolbarNames[] = ['save', 'github']
+const defaultToolbarsExclude: ToolbarNames[] = ['save', 'github', 'preview']
 
 const mergedToolbarsExclude = computed(() => [
   ...defaultToolbarsExclude,

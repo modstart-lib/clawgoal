@@ -10,7 +10,7 @@ const router = Router()
 /**
  * @Api /api/account/current
  * @Summary Get current
- * @ReturnDataExample {"username":"admin","isSupervisor":true,"isCreator":false}
+ * @ReturnDataExample {"authType":"fixed","username":"admin","isSupervisor":true,"isCreator":false}
  */
 router.post(
   '/account/current',
@@ -30,6 +30,7 @@ router.post(
     }
 
     return success(res, {
+      authType: config.auth.type,
       username: config.auth.username,
       isSupervisor: isSup,
       isCreator: isCreatorVal,

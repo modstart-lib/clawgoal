@@ -157,6 +157,8 @@ router.post(
  * @Summary Add agent
  * @BodyParam name string Unique agent name
  * @BodyParam roleName string Role name to assign
+ * @BodyParam agentType string? builtin or externalTool
+ * @BodyParam externalConfig object? External Agent tool config
  * @BodyParam enable boolean? Enable on creation
  * @BodyParam avatar string? Avatar URL or system:xxx
  * @BodyParam avatarConfig object? 3D character config (CharacterConfig)
@@ -171,6 +173,8 @@ router.post(
     const {
       name,
       roleName,
+      agentType,
+      externalConfig,
       enable,
       avatar,
       avatarConfig,
@@ -179,7 +183,8 @@ router.post(
       projectId,
     } = req.body
     const { t } = useI18n(req)
-    if (!name || !roleName) {
+    const isExternal = agentType === 'externalTool'
+    if (!name || (!isExternal && !roleName)) {
       return error(
         res,
         ResponseCodes.DEFAULT_ERROR,
@@ -200,6 +205,8 @@ router.post(
       userId,
       name,
       roleName,
+      agentType: isExternal ? 'externalTool' : 'builtin',
+      externalConfig,
       enable,
       avatar,
       avatarConfig,
@@ -292,6 +299,7 @@ router.post(
  * @BodyParam webhookEnable boolean? Enable webhook
  * @BodyParam webhookToken string? Webhook token
  * @BodyParam projectId number? 所属项目 ID
+ * @BodyParam externalConfig object? 外置 Agent 工具配置
  * @ReturnDataExample {"id":1,"title":"Updated Agent"}
  */
 router.post(
@@ -306,6 +314,7 @@ router.post(
       webhookEnable,
       webhookToken,
       projectId,
+      externalConfig,
     } = req.body
     const id = Number(req.body.id)
     const { t } = useI18n(req)
@@ -323,6 +332,7 @@ router.post(
       if (webhookToken !== undefined) patch.webhookToken = webhookToken
       if ('projectId' in req.body)
         patch.projectId = projectId != null ? Number(projectId) : null
+      if ('externalConfig' in req.body) patch.externalConfig = externalConfig
       const agent = agentManager.updateBasic(id, patch)
       return success(res, agent, t('claw.agentBasicUpdated'))
     } catch (err) {
@@ -353,6 +363,14 @@ router.post(
         res,
         ResponseCodes.DEFAULT_ERROR,
         t('claw.agentIdOverridesRequired')
+      )
+    }
+    const currentAgent = agentManager.get(id)
+    if (currentAgent?.agentType === 'externalTool') {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        t('claw.externalAgentBuiltinFeatureUnsupported')
       )
     }
     try {

@@ -69,6 +69,14 @@ registerAgentNodes()
 
 const logger = createLogger('agent')
 
+export function updateWorkflowSessionContext(
+  sessionId: number,
+  context: Record<string, unknown>
+): void {
+  const current = clawDb.getSessionData(sessionId)
+  clawDb.updateSessionData(sessionId, { ...current, ...context })
+}
+
 function findPausedAsksNode(workflowData: any): any | null {
   return (
     (
@@ -148,8 +156,7 @@ function emitAgentWorkflowAsksMessage(input: {
 }
 
 function getExternalWorkflowLogId(agentContext: AgentContext): number {
-  const raw = (agentContext as AgentContext & { workflowLogId?: unknown })
-    .workflowLogId
+  const raw = agentContext.workflowLogId
   const logId = Number(raw)
   return Number.isFinite(logId) && logId > 0 ? logId : 0
 }
@@ -1110,7 +1117,7 @@ export class AgentWorkflowRunner {
       })
     }
     if (agentContext.sessionId) {
-      clawDb.updateSessionData(agentContext.sessionId, state.context)
+      updateWorkflowSessionContext(agentContext.sessionId, state.context)
       setWorkflowIdle(agentContext.sessionId)
     }
     eventBus.emit('claw:workflow:end', {

@@ -9,7 +9,6 @@
         : t('claw.project.wikiAddTitle')
     "
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @cancel="handleCancel"
     @update:open="emit('update:open', $event)"

@@ -21,7 +21,6 @@ import {
   promptTaskGenerate,
   promptTaskBatchGenerate,
 } from '../prompts.js'
-import { getProjectSummary } from '../../utils/projectSummary.js'
 import { buildUserSystemInfoLangPrompt } from '../../utils/prompt.js'
 import { Router } from 'express'
 import type { AuthRequest } from '../../../../backend/src/api/middlewares/auth.js'
@@ -72,11 +71,7 @@ router.post(
       )
     }
 
-    const {
-      parentId: addParentId,
-      keyResultId: addKeyResultId,
-      needs,
-    } = req.body
+    const { parentId: addParentId, needs } = req.body
     let addRootId: number | undefined
     if (addParentId) {
       const parentTask = clawDb.findTaskById(Number(addParentId))
@@ -101,11 +96,9 @@ router.post(
       dueAt: dueAt || undefined,
       estimatedHours:
         estimatedHours != null ? Number(estimatedHours) : undefined,
-      source:
-        source && ['manual', 'objective'].includes(source) ? source : 'manual',
+      source: source && source === 'manual' ? source : 'manual',
       parentId: addParentId ? Number(addParentId) : 0,
       rootId: addRootId,
-      keyResultId: addKeyResultId ? Number(addKeyResultId) : 0,
       sort: addSort,
       needs: needsArr,
       projectId: projectId ? Number(projectId) : undefined,
@@ -733,74 +726,6 @@ router.post(
   })
 )
 
-/**
- * @Api /api/claw/task/addToKeyResult
- * @Summary Add to key result task
- * @BodyParam keyResultId number KeyResult ID
- * @BodyParam title string Task title
- * @BodyParam agentId number? Agent ID
- * @BodyParam description string? Description
- * @ReturnDataExample {"id":3,"title":"Task","status":"draft","keyResultId":1}
- */
-router.post(
-  '/claw/task/addToKeyResult',
-  apiHandler(async (req, res) => {
-    const { keyResultId, title, agentId, description } = req.body
-    const { t, locale } = useI18n(req)
-    const userId = (req as unknown as AuthRequest).user.userId
-    const tenantId = (req as unknown as AuthRequest).user.tenantId
-
-    if (!keyResultId)
-      return error(res, ResponseCodes.DEFAULT_ERROR, t('idRequired'))
-    if (!title || !String(title).trim()) {
-      return error(
-        res,
-        ResponseCodes.DEFAULT_ERROR,
-        t('claw.taskTitleRequired')
-      )
-    }
-
-    const keyResult = clawDb.findKeyResultById(Number(keyResultId))
-    if (!keyResult)
-      return error(
-        res,
-        ResponseCodes.DEFAULT_ERROR,
-        '\u5173\u952e\u7ed3\u679c\u4e0d\u5b58\u5728'
-      )
-
-    // 从关联目标获取 projectId，使任务归属于正确的项目
-    const objective = keyResult.objective_id
-      ? clawDb.findObjectiveById(keyResult.objective_id)
-      : null
-    const projectId = objective?.project_id ?? undefined
-
-    const task = clawDb.insertTask({
-      tenantId,
-      userId,
-      title: String(title).trim(),
-      description: description ? String(description).trim() : undefined,
-      agentId: agentId ? Number(agentId) : undefined,
-      status: 'draft',
-      source: 'objective',
-      keyResultId: Number(keyResultId),
-      objectiveId: keyResult.objective_id ?? 0,
-      projectId,
-    })
-
-    const agentMap = new Map<number, { title: string; avatar: string | null }>()
-    if (task.agent_id) {
-      const w = clawDb.findById(task.agent_id)
-      if (w)
-        agentMap.set(task.agent_id, {
-          title: w.title,
-          avatar: w.avatar ?? null,
-        })
-    }
-
-    return success(res, formatTask(task, agentMap, locale))
-  })
-)
-
 const GeneratedTaskSchema = z.object({
   title: z.string(),
   description: z.string(),
@@ -812,8 +737,6 @@ const GeneratedTaskSchema = z.object({
 /**
  * @Api /api/claw/task/generate
  * @Summary AI generate task based on context
- * @BodyParam keyResultId? number Key result ID
- * @BodyParam objectiveId? number Objective ID
  * @BodyParam parentId? number Parent task ID (for subtasks)
  * @BodyParam userPrompt? string User hint when no context is available
  * @ReturnDataExample {"task":{"title":"调研竞品SEO策略","description":"...","agentId":1,"dueAt":"2026-05-01","estimatedHours":4}}
@@ -822,7 +745,7 @@ router.post(
   '/claw/task/generate',
   apiHandler(async (req, res) => {
     const { t } = useI18n(req)
-    const { keyResultId, objectiveId, parentId, userPrompt } = req.body
+    const { parentId, userPrompt } = req.body
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
 
@@ -830,7 +753,7 @@ router.post(
       paramDb,
       tenantId,
       userId,
-      'ObjectivePlanModel'
+      'TaskTitleModel'
     )
 
     const langInstruction = await buildUserSystemInfoLangPrompt(
@@ -847,55 +770,6 @@ router.post(
 
     // 构建上下文
     const contextLines: string[] = []
-
-    // 项目 + 目标信息
-    let resolvedObjectiveId = objectiveId ? Number(objectiveId) : 0
-    let objectiveRow = resolvedObjectiveId
-      ? clawDb.findObjectiveById(resolvedObjectiveId)
-      : null
-
-    if (!objectiveRow && keyResultId) {
-      const kr = clawDb.findKeyResultById(Number(keyResultId))
-      if (kr?.objective_id) {
-        resolvedObjectiveId = kr.objective_id
-        objectiveRow = clawDb.findObjectiveById(resolvedObjectiveId)
-      }
-    }
-
-    if (objectiveRow) {
-      contextLines.push(`Objective: ${objectiveRow.title}`)
-      if (objectiveRow.description)
-        contextLines.push(`Objective Description: ${objectiveRow.description}`)
-
-      // 项目信息
-      if (objectiveRow.project_id) {
-        contextLines.push('\nProject Context:')
-        contextLines.push(getProjectSummary(objectiveRow.project_id))
-      }
-    }
-
-    // 关键结果信息
-    if (keyResultId) {
-      const kr = clawDb.findKeyResultById(Number(keyResultId))
-      if (kr) {
-        contextLines.push(`\nKey Result: ${kr.title}`)
-        if (kr.detail) contextLines.push(`Key Result Detail: ${kr.detail}`)
-        contextLines.push(`Key Result Status: ${kr.status}`)
-
-        // 关键结果关联的已有任务
-        const existingTasks = clawDb.findTasksByKeyResultId(
-          tenantId,
-          userId,
-          Number(keyResultId)
-        )
-        if (existingTasks.length > 0) {
-          contextLines.push('\nExisting tasks for this Key Result:')
-          existingTasks.slice(0, 20).forEach((t) => {
-            contextLines.push(`  - [id=${t.id}][${t.status}] ${t.title}`)
-          })
-        }
-      }
-    }
 
     // 父任务信息
     if (parentId) {
@@ -987,8 +861,6 @@ const GeneratedTasksSchema = z.object({
 /**
  * @Api /api/claw/task/batchGenerate
  * @Summary AI batch generate multiple tasks based on context
- * @BodyParam keyResultId? number Key result ID
- * @BodyParam objectiveId? number Objective ID
  * @BodyParam parentId? number Parent task ID (for subtasks)
  * @BodyParam userPrompt? string User hint when no context is available
  * @ReturnDataExample {"tasks":[{"title":"调研竞品SEO策略","description":"...","agentId":1,"dueAt":"2026-05-01","estimatedHours":4,"needs":[]}]}
@@ -996,7 +868,7 @@ const GeneratedTasksSchema = z.object({
 router.post(
   '/claw/task/batchGenerate',
   apiHandler(async (req, res) => {
-    const { keyResultId, objectiveId, parentId, userPrompt } = req.body
+    const { parentId, userPrompt } = req.body
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const { t } = useI18n(req)
@@ -1005,7 +877,7 @@ router.post(
       paramDb,
       tenantId,
       userId,
-      'ObjectivePlanModel'
+      'TaskTitleModel'
     )
 
     const langInstruction = await buildUserSystemInfoLangPrompt(
@@ -1020,51 +892,6 @@ router.post(
         : '  (no agents available)'
 
     const contextLines: string[] = []
-
-    let resolvedObjectiveId = objectiveId ? Number(objectiveId) : 0
-    let objectiveRow = resolvedObjectiveId
-      ? clawDb.findObjectiveById(resolvedObjectiveId)
-      : null
-
-    if (!objectiveRow && keyResultId) {
-      const kr = clawDb.findKeyResultById(Number(keyResultId))
-      if (kr?.objective_id) {
-        resolvedObjectiveId = kr.objective_id
-        objectiveRow = clawDb.findObjectiveById(resolvedObjectiveId)
-      }
-    }
-
-    if (objectiveRow) {
-      contextLines.push(`Objective: ${objectiveRow.title}`)
-      if (objectiveRow.description)
-        contextLines.push(`Objective Description: ${objectiveRow.description}`)
-
-      if (objectiveRow.project_id) {
-        contextLines.push('\nProject Context:')
-        contextLines.push(getProjectSummary(objectiveRow.project_id))
-      }
-    }
-
-    if (keyResultId) {
-      const kr = clawDb.findKeyResultById(Number(keyResultId))
-      if (kr) {
-        contextLines.push(`\nKey Result: ${kr.title}`)
-        if (kr.detail) contextLines.push(`Key Result Detail: ${kr.detail}`)
-        contextLines.push(`Key Result Status: ${kr.status}`)
-
-        const existingTasks = clawDb.findTasksByKeyResultId(
-          tenantId,
-          userId,
-          Number(keyResultId)
-        )
-        if (existingTasks.length > 0) {
-          contextLines.push('\nExisting tasks for this Key Result:')
-          existingTasks.slice(0, 20).forEach((t) => {
-            contextLines.push(`  - [id=${t.id}][${t.status}] ${t.title}`)
-          })
-        }
-      }
-    }
 
     if (parentId) {
       const parentTask = clawDb.findTaskById(Number(parentId))

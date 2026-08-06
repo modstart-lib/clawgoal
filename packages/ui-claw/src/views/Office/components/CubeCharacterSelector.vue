@@ -4,9 +4,16 @@
     :open="open"
     :footer="null"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
+    :body-style="{ height: 'var(--modal-height-large)' }"
     class="pb-cube-character-selector"
-    :styles="{ body: { padding: 0, overflow: 'hidden', borderRadius: '8px' } }"
+    :styles="{
+      body: {
+        padding: 0,
+        overflow: 'hidden',
+        borderRadius: '8px',
+        height: 'var(--modal-height-large)',
+      },
+    }"
     centered
     @cancel="emit('update:open', false)"
   >
@@ -18,8 +25,8 @@
       </div>
     </template>
     <div
-      class="flex overflow-hidden rounded-lg"
-      style="height: min(600px, calc(90vh - 110px)); background: #0a0a1a"
+      class="flex h-full overflow-hidden rounded-lg"
+      style="background: #0a0a1a"
     >
       <!-- Left: 3D viewport -->
       <div

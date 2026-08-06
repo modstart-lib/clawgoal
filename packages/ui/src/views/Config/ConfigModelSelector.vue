@@ -168,7 +168,7 @@ function getProviderLabel(provider: string): string {
         v-for="m in builtinVisibleModels"
         :key="`builtin|${m.builtinId ?? m.name}`"
         :value="`builtin|${m.builtinId ?? m.name}`"
-        :label="`${t('config.builtinGroupLabel')}/${m.name}`"
+        :label="`${t('config.builtinGroupLabel')}/${m.label ?? m.name}`"
       >
         <span class="flex items-center justify-between gap-2">
           <span class="flex items-center gap-1.5">
@@ -176,7 +176,7 @@ function getProviderLabel(provider: string): string {
               class="w-3 h-3 text-violet-400 shrink-0"
               aria-hidden="true"
             />
-            <span class="font-mono text-xs">{{ m.name }}</span>
+            <span class="font-mono text-xs">{{ m.label ?? m.name }}</span>
           </span>
           <span v-if="m.builtinRate" class="text-xs text-gray-400 shrink-0"
             >×{{ m.builtinRate }}</span

@@ -346,25 +346,12 @@ const resetFromRole = async () => {
       <h3 class="text-lg font-bold text-gray-900 dark:text-gray-100">
         {{ $t('claw.agent.configTitle') }}
       </h3>
-      <div class="flex items-center gap-2">
-        <a-button :loading="resetting" @click="resetFromRole">
-          <div class="inline-flex items-center gap-1">
-            <RefreshCw class="w-4 h-4" aria-hidden="true" />
-            {{ $t('claw.agent.resetFromRole') }}
-          </div>
-        </a-button>
-        <a-button
-          type="primary"
-          :loading="saving"
-          :disabled="!hasChanges"
-          @click="saveAgentConfig"
-        >
-          <div class="inline-flex items-center gap-1">
-            <CheckCircle2 class="w-4 h-4" aria-hidden="true" />
-            {{ $t('claw.agent.saveConfig') }}
-          </div>
-        </a-button>
-      </div>
+      <a-button :loading="resetting" @click="resetFromRole">
+        <div class="inline-flex items-center gap-1">
+          <RefreshCw class="w-4 h-4" aria-hidden="true" />
+          {{ $t('claw.agent.resetFromRole') }}
+        </div>
+      </a-button>
     </div>
 
     <!-- 角色信息 -->
@@ -382,7 +369,9 @@ const resetFromRole = async () => {
           <span class="text-gray-500 font-medium w-16 shrink-0">{{
             $t('claw.agent.agentNameLabel')
           }}</span>
-          <span class="font-mono">{{ agentConfig.name || '-' }}</span>
+          <span class="font-mono break-all min-w-0">{{
+            agentConfig.name || '-'
+          }}</span>
         </div>
         <div class="flex items-start gap-2">
           <span class="text-gray-500 font-medium w-16 shrink-0">{{
@@ -510,8 +499,23 @@ const resetFromRole = async () => {
     </div>
 
     <!-- 聊天快捷操作 -->
-    <div class="mb-2">
+    <div class="mb-6">
       <ToolActionBuilder v-model:value="agentConfig.chats.toolActions" />
+    </div>
+
+    <!-- 底部操作 -->
+    <div class="flex items-center gap-2">
+      <a-button
+        type="primary"
+        :loading="saving"
+        :disabled="!hasChanges"
+        @click="saveAgentConfig"
+      >
+        <div class="inline-flex items-center gap-1">
+          <CheckCircle2 class="w-4 h-4" aria-hidden="true" />
+          {{ $t('claw.agent.saveConfig') }}
+        </div>
+      </a-button>
     </div>
   </div>
 </template>

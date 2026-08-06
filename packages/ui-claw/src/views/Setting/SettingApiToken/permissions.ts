@@ -108,63 +108,6 @@ export const EXTRA_PERMISSION_OPTIONS = [
     ],
   },
   {
-    label: 'setting.perm.claw.objective',
-    options: [
-      {
-        label: 'setting.perm.claw.objectiveProjectList',
-        value: 'claw/objective/project/list',
-      },
-      {
-        label: 'setting.perm.claw.objectiveProjectAdd',
-        value: 'claw/objective/project/add',
-      },
-      {
-        label: 'setting.perm.claw.objectiveProjectEdit',
-        value: 'claw/objective/project/edit',
-      },
-      {
-        label: 'setting.perm.claw.objectiveProjectDelete',
-        value: 'claw/objective/project/delete',
-      },
-      {
-        label: 'setting.perm.claw.objectiveItemAdd',
-        value: 'claw/objective/item/add',
-      },
-      {
-        label: 'setting.perm.claw.objectiveItemEdit',
-        value: 'claw/objective/item/edit',
-      },
-      {
-        label: 'setting.perm.claw.objectiveItemDelete',
-        value: 'claw/objective/item/delete',
-      },
-      {
-        label: 'setting.perm.claw.objectiveItemToggle',
-        value: 'claw/objective/item/toggle',
-      },
-      {
-        label: 'setting.perm.claw.objectiveFocusList',
-        value: 'claw/objective/focus/list',
-      },
-      {
-        label: 'setting.perm.claw.objectiveFocusAdd',
-        value: 'claw/objective/focus/add',
-      },
-      {
-        label: 'setting.perm.claw.objectiveFocusEdit',
-        value: 'claw/objective/focus/edit',
-      },
-      {
-        label: 'setting.perm.claw.objectiveFocusDelete',
-        value: 'claw/objective/focus/delete',
-      },
-      {
-        label: 'setting.perm.claw.objectiveFocusStatus',
-        value: 'claw/objective/focus/status',
-      },
-    ],
-  },
-  {
     label: 'setting.perm.claw.option',
     options: [
       { label: 'setting.perm.claw.optionGet', value: 'claw/option/get' },

@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS claw_workspace_host (
   status        TEXT     NOT NULL DEFAULT 'offline',
   -- 最后活跃时间
   active_at     TEXT,
-  -- 已发现的本地 AI 执行器列表（JSON 字符串，如 [{name,title},...]）
+  -- 已发现的本地 Agent工具列表（JSON 字符串，如 [{name,title},...]）
   ai_executors       TEXT,
   -- 工作主机操作系统信息（连接时由 workspace host 主动上报）
   os_platform        TEXT,

@@ -2,7 +2,7 @@
  * clawgoal connector --url <ws-url>
  *
  * Standalone connector client that does NOT start the backend HTTP server.
- * Connects to a remote backend via WebSocket, discovers local AI executors
+ * Connects to a remote backend via WebSocket, discovers local Agent Tools
  * and executes runAiExecutor requests on demand.
  *
  * Protocol (socket.io events):
@@ -12,6 +12,7 @@
  */
 
 import { spawnSync } from 'child_process'
+import { Command } from 'commander'
 import {
   appendFileSync,
   existsSync,
@@ -21,9 +22,8 @@ import {
   statSync,
   writeFileSync,
 } from 'fs'
-import * as path from 'path'
 import * as os from 'os'
-import { Command } from 'commander'
+import * as path from 'path'
 import { io, type Socket } from 'socket.io-client'
 import {
   discoverAiExecutors,
@@ -31,6 +31,7 @@ import {
   type AiExecutorInfo,
 } from './executors.js'
 import type { ProgressMessage } from './types.js'
+import { buildCommandEnv } from './utils.js'
 import {
   grepForRequest,
   listDirForRequest,
@@ -38,7 +39,6 @@ import {
   sha256FileSync,
   statPathForRequest,
 } from './workspaceHostFileRequest.js'
-import { createAcpLogProcessor, acpToolOperationFromPacket } from '../../util/acp.js'
 
 export type { AiExecutorInfo }
 
@@ -60,6 +60,30 @@ function logError(icon: string, action: string, detail = ''): void {
   console.error(formatLog(icon, action, detail))
 }
 
+function progressMessageToRunAiExecutorProgress(
+  sessionId: string,
+  msg: ProgressMessage
+): Record<string, unknown> {
+  return {
+    sessionId,
+    log: progressMessageToLog(msg),
+  }
+}
+
+function progressMessageToLog(msg: ProgressMessage): Record<string, unknown> {
+  if (msg.contentType === 'acpJsonRpc' && msg.acpJsonRpc) {
+    return msg.acpJsonRpc as unknown as Record<string, unknown>
+  }
+  return {
+    ts: new Date().toISOString(),
+    ...(msg.contentType ? { contentType: msg.contentType } : {}),
+    content: msg.content,
+    level: msg.level,
+    source: msg.source,
+    ...(msg.stageEvent ? { stageEvent: msg.stageEvent } : {}),
+  }
+}
+
 function shortId(id?: string): string {
   return id ? id.slice(0, 8) : '-'
 }
@@ -73,15 +97,6 @@ function oneLine(value: unknown, maxLen = 160): string {
 
 function formatResult(success: boolean): string {
   return success ? 'ok' : 'failed'
-}
-
-function progressTypeFromToolKind(
-  kind?: string
-): 'fileRead' | 'fileWrite' | 'command' | 'other' {
-  if (kind === 'read') return 'fileRead'
-  if (kind === 'edit') return 'fileWrite'
-  if (kind === 'run') return 'command'
-  return 'other'
 }
 
 // ─── Workspace Host Client ──────────────────────────────────────────────────
@@ -126,9 +141,6 @@ class WorkspaceHostCli {
   private readonly token: string
   private aiOutputOpen = false
   private aiOutputKey = ''
-  private aiOperationSeq = 0
-  private aiOperationLog = new Map<string, string>()
-
 
   constructor(rawUrl: string, token?: string) {
     const parsed = parseWorkspaceHostConnectUrl(rawUrl, token)
@@ -183,7 +195,7 @@ class WorkspaceHostCli {
       }
     )
 
-    // Server → client: request AI executor list
+    // Server → client: request Agent Tool list
     this.socket.on('syncAiExecutor', async () => {
       const aiExecutors = await discoverAiExecutors()
       logInfo(
@@ -199,7 +211,7 @@ class WorkspaceHostCli {
       logInfo('💓', 'heartbeat ok')
     })
 
-    // Server → client: run an AI executor
+    // Server → client: run an Agent Tool
     this.socket.on(
       'runAiExecutor',
       async (data: {
@@ -219,7 +231,7 @@ class WorkspaceHostCli {
         )
 
         if (!prompt || !prompt.trim()) {
-          const errMsg = `AI executor "${name}" requires a non-empty prompt`
+          const errMsg = `Agent Tool "${name}" requires a non-empty prompt`
           logError(
             '⛔',
             'ai rejected',
@@ -231,12 +243,8 @@ class WorkspaceHostCli {
 
         this.socket?.emit('runAiExecutorStarted', { sessionId })
 
-        const acpLog = createAcpLogProcessor()
-        acpLog.onOutput((packetStr) => {
-          this.socket?.emit('runAiExecutorProgress', { sessionId, progressType: 'acpJsonRpc', message: packetStr })
-        })
-
         let output: string
+        let aiExecutorSessionId = sessionContinueId
         try {
           output = await runAiExecutor({
             name,
@@ -244,32 +252,20 @@ class WorkspaceHostCli {
             model,
             cwd,
             sessionContinueId,
+            onSession: (newSessionId) => {
+              aiExecutorSessionId = newSessionId
+            },
             onProgress: (msg) => {
               if (!msg) return
-              // 副作用（基于原始 msg）
-              if (msg.stageEvent) this.writeAiOperation(name, msg.stageEvent)
-              if (msg.contentType === 'acpJsonRpc' && msg.acpJsonRpc) {
-                const op = acpToolOperationFromPacket(msg.acpJsonRpc)
-                if (op) this.writeAiOperation(name, op)
-              }
+              // 本地文件日志副作用（基于原始 msg）
               if (!msg.contentType) this.writeAiOutput(name, msg)
 
-              if (msg.contentType === 'think') {
-                this.socket?.emit('runAiExecutorProgress', { sessionId, progressType: 'think', message: msg.content })
-                return
-              }
-
-              if (msg.contentType === 'acpJsonRpc') {
-                acpLog.input(msg.content)
-                return
-              }
-
-              // 其他类型先刷 acp 合并缓冲，再透传
-              acpLog.flush()
-              this.socket?.emit('runAiExecutorProgress', { sessionId, progressType: msg.contentType || 'message', message: msg.content })
+              this.socket?.emit(
+                'runAiExecutorProgress',
+                progressMessageToRunAiExecutorProgress(sessionId, msg)
+              )
             },
           })
-          acpLog.flush()
 
           // 生成 git diff，让服务端知道本次执行改动了哪些文件
           // codespace 下可能含多个 git 仓库子目录，需逐一采集
@@ -319,8 +315,11 @@ class WorkspaceHostCli {
               )
               this.socket?.emit('runAiExecutorProgress', {
                 sessionId,
-                progressType: 'diff',
-                message: JSON.stringify(diffs),
+                log: {
+                  ts: new Date().toISOString(),
+                  contentType: 'diff',
+                  content: JSON.stringify(diffs),
+                },
               })
               this.flushAiOutput()
               logInfo(
@@ -337,11 +336,11 @@ class WorkspaceHostCli {
           this.socket?.emit('runAiExecutorSuccess', {
             sessionId,
             message: summary,
+            ...(aiExecutorSessionId ? { aiExecutorSessionId } : {}),
           })
           this.flushAiOutput()
           logInfo('✅', 'ai success', `session=${shortId(sessionId)}`)
         } catch (err) {
-          acpLog.flush()
           const message = err instanceof Error ? err.message : String(err)
           this.socket?.emit('runAiExecutorFail', {
             sessionId,
@@ -395,6 +394,7 @@ class WorkspaceHostCli {
           const shellArgs = isWindows ? ['/c', command] : ['-c', command]
           const result = spawnSync(shell, shellArgs, {
             cwd: cwd ?? process.cwd(),
+            env: buildCommandEnv(),
             encoding: 'utf8',
             timeout: timeoutMs ?? 60_000,
             maxBuffer: 2 * 1024 * 1024,
@@ -812,24 +812,6 @@ class WorkspaceHostCli {
     process.stdout.write(content.replace(/\r?\n/g, '\\n'))
   }
 
-  private writeAiOperation(
-    name: string,
-    event: NonNullable<ProgressMessage['stageEvent']>
-  ): void {
-    const type = progressTypeFromToolKind(event.kind)
-    const detail = event.path || event.command || event.title || '-'
-    const key = `${name}:${type}:${detail}`
-    const label = this.aiOperationLog.get(key) ?? `日志${++this.aiOperationSeq}`
-    this.aiOperationLog.set(key, label)
-    this.flushAiOutput()
-    logInfo(
-      '🧩',
-      'ai operation',
-      `${name}/${label}: type=${type} status=${event.type}${event.success === false ? ' failed' : ''} detail="${oneLine(detail, 120)}"`
-    )
-    if (event.type === 'end') this.aiOperationLog.delete(key)
-  }
-
   private flushAiOutput(): void {
     if (!this.aiOutputOpen) return
     process.stdout.write('\n')
@@ -893,7 +875,7 @@ export function registerWorkspaceHostCommand(program: Command): void {
     )
     .option(
       '--list-ai-executors',
-      'Print discovered local AI executors and exit'
+      'Print discovered local Agent Tools and exit'
     )
     .action(
       async (
@@ -905,9 +887,9 @@ export function registerWorkspaceHostCommand(program: Command): void {
         if (opts.listAiExecutors) {
           const aiExecutors = await discoverAiExecutors()
           if (aiExecutors.length === 0) {
-            console.log('No AI executors found.')
+            console.log('No Agent Tools found.')
           } else {
-            console.log('Discovered AI executors:')
+            console.log('Discovered Agent Tools:')
             for (const c of aiExecutors) {
               console.log(`  ${c.name.padEnd(18)} ${c.title}`)
             }

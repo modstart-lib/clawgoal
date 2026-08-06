@@ -13,8 +13,11 @@
 
 import { Router } from 'express'
 import type { AuthRequest } from '../../../../backend/src/api/middlewares/auth.js'
+import { ResponseCodes } from '../../../../backend/src/api/types/constants.js'
 import { apiHandler } from '../../../../backend/src/utils/api'
-import { success } from '../../../../backend/src/utils/response'
+import { error, success } from '../../../../backend/src/utils/response'
+import { agentManager } from '../../agent/index.js'
+import { useI18n } from '../../locale/index.js'
 import {
   getMemory,
   getUser,
@@ -25,6 +28,15 @@ import {
 } from '../../memory/index.js'
 
 const router: Router = Router()
+
+function isExternalToolAgent(agentId: number): boolean {
+  return agentManager.get(agentId)?.agentType === 'externalTool'
+}
+
+function unsupportedExternalAgentMessage(req: unknown): string {
+  const { t } = useI18n(req)
+  return t('claw.externalAgentBuiltinFeatureUnsupported')
+}
 
 /**
  * @Api /api/claw/memory/global/get
@@ -102,6 +114,13 @@ router.post(
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const { agentId } = req.body
+    if (isExternalToolAgent(Number(agentId))) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        unsupportedExternalAgentMessage(req)
+      )
+    }
     const content = await getMemory(tenantId, userId, Number(agentId))
     return success(res, { content })
   })
@@ -120,6 +139,13 @@ router.post(
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const { agentId, content = '' } = req.body
+    if (isExternalToolAgent(Number(agentId))) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        unsupportedExternalAgentMessage(req)
+      )
+    }
     await setMemory(tenantId, userId, content, Number(agentId))
     return success(res)
   })
@@ -137,6 +163,13 @@ router.post(
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const { agentId } = req.body
+    if (isExternalToolAgent(Number(agentId))) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        unsupportedExternalAgentMessage(req)
+      )
+    }
     const content = await getSoul(tenantId, userId, Number(agentId))
     return success(res, { content })
   })
@@ -155,6 +188,13 @@ router.post(
     const userId = (req as unknown as AuthRequest).user.userId
     const tenantId = (req as unknown as AuthRequest).user.tenantId
     const { agentId, content = '' } = req.body
+    if (isExternalToolAgent(Number(agentId))) {
+      return error(
+        res,
+        ResponseCodes.DEFAULT_ERROR,
+        unsupportedExternalAgentMessage(req)
+      )
+    }
     await setSoul(tenantId, userId, content, Number(agentId))
     return success(res)
   })

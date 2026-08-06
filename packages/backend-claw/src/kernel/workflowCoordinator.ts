@@ -18,13 +18,7 @@ import {
 import { getUserLang } from '../../../backend/src/locale/index.js'
 import { safeJsonParse } from '../../../backend/src/utils/json.js'
 import { eventBus } from '../event/eventBus.js'
-import { clawDb } from '../storage/store/index.js'
 import { getClawWorkflowStore } from '../storage/workflowStore.js'
-import { resolveDecision, syncReviewMessageStatus } from './reviewService.js'
-import {
-  classifyReviewByKeywords,
-  classifyReviewByLLM,
-} from '../utils/reviewClassifier.js'
 import {
   clearActiveWorkflowExecuteToolCallId,
   setActiveWorkflowExecuteToolCallId,
@@ -55,121 +49,6 @@ function resolveAgentWorkflowTitle(agent: Agent, workflowName: string): string {
     findWorkflowByName(visibleWorkflowName, agent.id)?.title ??
     visibleWorkflowName
   )
-}
-
-function parseProgramerAuditContent(auditContent: string) {
-  return safeJsonParse(
-    auditContent,
-    {} as Record<string, unknown>,
-    'workflowCoordinator.programerAudit'
-  )
-}
-
-function isProgramerAuditContent(content: Record<string, unknown>): boolean {
-  return content.type === 'programer' || Array.isArray(content.reviewRefs)
-}
-
-function findLatestProgramerAudit(input: {
-  agent: Agent
-  tenantId: number
-  userId: number
-  sessionId: number
-  status?: string
-}) {
-  return clawDb
-    .listAgentAudits(input.tenantId, input.userId, {
-      agentId: input.agent.id,
-      sessionId: input.sessionId,
-      ...(input.status ? { status: input.status } : {}),
-      limit: 10,
-    })
-    .find((item) =>
-      isProgramerAuditContent(parseProgramerAuditContent(item.content))
-    )
-}
-
-export async function resolveProgramerPendingReviewDecision(input: {
-  agent: Agent
-  tenantId: number
-  userId: number
-  sessionId: number
-  userText: string
-  source?: string
-}): Promise<'approved' | 'rejected' | 'cancelled' | null> {
-  if (input.agent.roleName !== 'programer') return null
-  const audit = findLatestProgramerAudit({
-    agent: input.agent,
-    tenantId: input.tenantId,
-    userId: input.userId,
-    sessionId: input.sessionId,
-    status: 'pending',
-  })
-  if (!audit) return null
-
-  const userText = input.userText.trim()
-  let decision = classifyReviewByKeywords(userText)
-  if (!decision) {
-    decision = await classifyReviewByLLM(userText, {
-      tenantId: input.tenantId,
-      userId: input.userId,
-      agent: input.agent,
-    })
-  }
-  if (!decision) return null
-
-  const result = resolveDecision({
-    reviewId: audit.id,
-    userId: input.userId,
-    sessionId: input.sessionId,
-    decision: {
-      action: decision,
-      comment: decision === 'rejected' ? userText : undefined,
-    },
-    sourceChannel:
-      input.source === 'session' || input.source === 'web' ? 'web' : 'channel',
-  })
-  if (!result.success) return null
-  const updated = clawDb.findAgentAuditByIdAndUser(audit.id, input.userId)
-  if (updated) syncReviewMessageStatus(updated, decision)
-  return decision
-}
-
-export function getProgramerContinuationWorkflowName(input: {
-  agent: Agent
-  tenantId: number
-  userId: number
-  sessionId: number
-  logId: number
-  fallback: string
-}): string | null {
-  if (input.agent.roleName !== 'programer') return input.fallback
-  const audits = clawDb.listAgentAudits(input.tenantId, input.userId, {
-    agentId: input.agent.id,
-    sessionId: input.sessionId,
-    limit: 10,
-  })
-  const programerAudits = audits
-    .map((item) => {
-      const content = parseProgramerAuditContent(item.content)
-      return { item, content }
-    })
-    .filter(({ content }) => isProgramerAuditContent(content))
-  const audit =
-    programerAudits.find(({ content }) => {
-      return Number(content.workflowLogId ?? 0) === input.logId
-    })?.item ??
-    (programerAudits[0]?.item.status === 'pending'
-      ? undefined
-      : programerAudits[0]?.item)
-  if (!audit) {
-    return input.fallback.endsWith('.merger')
-      ? `${input.agent.roleName}.coder`
-      : input.fallback
-  }
-  if (audit.status === 'approved') return `${input.agent.roleName}.coder`
-  if (audit.status === 'rejected') return `${input.agent.roleName}.coder`
-  if (audit.status === 'cancelled') return null
-  return input.fallback
 }
 
 function finishAgentWorkflowExecuteLog(
@@ -210,7 +89,8 @@ function formatWorkflowExecuteResult(
     workflowName:
       workflow?.name ?? String(workflowExecute?.workflowName ?? workflowName),
     workflowTitle:
-      workflow?.title ?? String(workflowExecute?.workflowTitle ?? workflowTitle),
+      workflow?.title ??
+      String(workflowExecute?.workflowTitle ?? workflowTitle),
   })
 }
 
@@ -329,11 +209,7 @@ async function runWithWorkflowExecuteStage<T>(input: {
     return result
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err)
-    finishAgentWorkflowExecuteLog(
-      workflowLogId,
-      'failed',
-      errorMessage
-    )
+    finishAgentWorkflowExecuteLog(workflowLogId, 'failed', errorMessage)
     eventBus.emit('claw:tool:end', {
       agentId: input.agent.id,
       chatId: input.chatId,
@@ -524,17 +400,6 @@ export async function runWorkflowCoordinator(
     stack: [],
   }
   const userText = content.text ?? ''
-  let reviewDecision: 'approved' | 'rejected' | 'cancelled' | null = null
-  if (wfLog && userText.trim()) {
-    reviewDecision = await resolveProgramerPendingReviewDecision({
-      agent,
-      tenantId: agentContext.tenantId,
-      userId: agentContext.userId,
-      sessionId,
-      userText,
-      source: input.source,
-    })
-  }
   const action = await detectIntent(agent, agentContext, userText, wfState)
 
   logger.info({ action, wfMode: wfState.mode }, 'workflow action detected')
@@ -601,30 +466,10 @@ export async function runWorkflowCoordinator(
         agentContext
       )
     }
-    const continuationWorkflowName = getProgramerContinuationWorkflowName({
+    const continuationWorkflowName = normalizeVisibleWorkflowName(
       agent,
-      tenantId: agentContext.tenantId,
-      userId: agentContext.userId,
-      sessionId,
-      logId: log.id,
-      fallback: normalizeVisibleWorkflowName(agent, log.workflow_name),
-    })
-    if (!continuationWorkflowName) {
-      setWorkflowIdle(sessionId)
-      return {
-        type: 'completed',
-        text: '已取消本次审核。',
-        dbContent: {
-          role: 'assistant',
-          text: '已取消本次审核。',
-          source:
-            input.source === 'session' && (input.channelId ?? 0) === 0
-              ? 'web'
-              : 'channel',
-          timestamp: String(Date.now()),
-        },
-      } satisfies AgentLoopCompletedResult
-    }
+      log.workflow_name
+    )
     return runWithWorkflowExecuteStage({
       agent,
       agentContext,
@@ -645,7 +490,6 @@ export async function runWorkflowCoordinator(
           workflowName: continuationWorkflowName,
           prompt: content.text ?? '',
           sourceWorkflowLogId: log.id,
-          asksChoice: reviewDecision ?? undefined,
         }),
     })
   }

@@ -119,7 +119,6 @@ function handleClose() {
     :title="`《${workflow?.title ?? ''}》- ${$t('flow.hookTitle')}`"
     :footer="null"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="handleClose"
   >
     <div class="py-2">

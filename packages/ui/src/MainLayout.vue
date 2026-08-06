@@ -189,7 +189,21 @@
             collapsed ? 'flex-col gap-1 justify-center' : 'justify-around'
           "
         >
-          <!-- 用户登录（仅 supervisor 可见） -->
+          <!-- 当前用户（点击跳转账号设置） -->
+          <a-tooltip
+            :title="currentUsername || $t('mainLayout.viewAccount')"
+            placement="right"
+          >
+            <div
+              class="flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-200 group relative cursor-pointer text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/50"
+              @click="handleAccountClick"
+            >
+              <UserIcon
+                class="w-5 h-5 transition-colors text-gray-400 dark:text-gray-500 group-hover:text-gray-600 dark:group-hover:text-gray-300"
+                aria-hidden="true"
+              />
+            </div>
+          </a-tooltip>
           <a-tooltip :title="$t('mainLayout.feedback')" placement="right">
             <div
               class="flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-200 group relative cursor-pointer text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/50"
@@ -300,7 +314,7 @@
       </main>
     </div>
 
-    <!-- User Login Modal -->
+    <!-- User Login Modal (for recharge button trigger) -->
     <FeedbackModal v-model:open="feedbackVisible" />
     <UpgradePanel auto-check />
   </div>
@@ -365,15 +379,16 @@ import MenuIcon from '~icons/lucide/menu'
 import ChevronLeftIcon from '~icons/lucide/chevron-left'
 import ChevronRightIcon from '~icons/lucide/chevron-right'
 import SettingsIcon from '~icons/lucide/settings'
+import UserIcon from '~icons/lucide/user'
 import XIcon from '~icons/lucide/x'
 import MessageSquareIcon from '~icons/lucide/message-square'
 import RefreshCwIcon from '~icons/lucide/refresh-cw'
 import { AppConfig } from './config'
 import FeedbackModal from './components/FeedbackModal.vue'
 import UpgradePanel from './components/UpgradePanel.vue'
-
 import { useClaw } from '../../ui-claw/src/config'
 import { useAuth } from './composables/auth.ts'
+import { getAccountCurrent } from './api/account'
 import { systemWs } from './utils/system'
 import { eventBus } from './utils/eventBus'
 import { useAppEnvComputed } from '@/composables/setting.ts'
@@ -382,9 +397,7 @@ import MainLayoutHead from './components/MainLayoutHead.vue'
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuth()
-const { viewMode: serverViewMode, badgeText } = useAppEnvComputed()
-
-// Merge server viewMode with local client-side Electron detection
+const { viewMode: serverViewMode, badgeText } = useAppEnvComputed() // Merge server viewMode with local client-side Electron detection
 const viewMode = computed(() => {
   if (serverViewMode.value === 'webComponent') return 'webComponent'
   if (serverViewMode.value === 'client') return 'client'
@@ -398,13 +411,27 @@ const mobileMenuOpen = ref(false)
 // 在 setup 中捕获编译时常量，供模板使用（Vite define 仅替换裸标识符）
 const hidePro = __HIDE_PRO__
 
-
 const wsStatus = systemWs.status
 const wsStatusLabel = computed(() => {
   if (wsStatus.value === 'connected') return t('mainLayout.wsConnected')
   if (wsStatus.value === 'connecting') return t('mainLayout.wsConnecting')
   return t('mainLayout.wsDisconnected')
 })
+
+// 当前本地登录用户名（左下角显示）
+const currentUsername = ref('')
+const currentAuthType = ref('')
+
+function handleAccountClick() {
+  const currentModule = allModules.find((m) => m.key === activeType.value)
+  const settingPath = (currentModule as any)?.settingPath
+  if (settingPath) {
+    const tabKey = currentAuthType.value === 'database' ? 'account' : 'account'
+    router.push(`${settingPath}?tab=${tabKey}`)
+    mobileMenuOpen.value = false
+  }
+}
+
 const collapsed = ref(
   localStorage.getItem(AppConfig.storageKeys.sidebarCollapsed) === 'true'
 )
@@ -569,6 +596,12 @@ onMounted(() => {
   const token = authStore.token
   if (token) systemWs.connect(token)
   systemWs.on('system:serverRestarted', handleServerRestart)
+  getAccountCurrent()
+    .then((data) => {
+      currentUsername.value = data.username || ''
+      currentAuthType.value = data.authType || ''
+    })
+    .catch(() => {})
 })
 
 onBeforeUnmount(() => {

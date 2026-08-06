@@ -2,7 +2,7 @@
  * cancelContinueIntent — 通用「用户取消/继续意图」检测工具
  *
  * 策略：
- *  1. 规则快速匹配：高置信度关键词直接返回，无需调用 LLM（延迟低、成本零）
+ *  1. 精确命令匹配：结构化短命令直接返回，无需调用 LLM（延迟低、成本零）
  *  2. LLM 兜底（可选）：规则未命中时调用语言模型做语义判断（处理自然语言表达）
  *  3. 超时/失败回退：LLM 异常时默认安全值（取消→不取消，继续→不继续）
  */
@@ -10,11 +10,10 @@
 import { z } from 'zod'
 import { getModelConfigList } from '../../utils/setting.js'
 import { modelCall } from '../../model/model/index.js'
-import { COMMON_INTENT_PATTERNS } from '../routing.js'
 
 /** Options for intent detection */
 export interface IntentDetectOptions {
-  /** Whether to use model-based detection as fallback when keywords don't match. Default: true */
+  /** Whether to use model-based detection as fallback when exact commands don't match. Default: true */
   useModel?: boolean
   /** Custom logger (e.g. agent file logger). Falls back to the module-level logger if not provided. */
   logger?: any
@@ -44,8 +43,7 @@ export interface ContinueIntentResult {
   method: 'rule' | 'llm' | 'fallback'
 }
 
-/** Continue keyword pattern (exact match) */
-const CONTINUE_PATTERN = /^(继续|继续运行|continue)$/i
+const CONTINUE_COMMANDS = new Set(['继续', '继续运行', 'continue'])
 
 const CancelIntentSchema = z.object({
   shouldCancel: z
@@ -99,12 +97,25 @@ export async function detectCancelIntent(
   const { useModel = true, logger } = options ?? {}
   const trimmed = text.trim()
 
-  // ── 1. Rule-based fast path ──────────────────────────────────────────────
-  if (COMMON_INTENT_PATTERNS.cancel.test(trimmed.toLowerCase())) {
+  // ── 1. Exact command fast path ───────────────────────────────────────────
+  if (
+    new Set([
+      '/stop',
+      '/cancel',
+      '停止',
+      '取消',
+      '中止',
+      '结束',
+      'stop',
+      'cancel',
+      'abort',
+      'quit',
+    ]).has(trimmed.toLowerCase())
+  ) {
     return {
       shouldCancel: true,
       confidence: 1.0,
-      reason: '命中取消关键词',
+      reason: '命中精确取消命令',
       method: 'rule',
     }
   }
@@ -189,12 +200,12 @@ export async function detectContinueIntent(
   const { useModel = true, logger } = options ?? {}
   const trimmed = text.trim()
 
-  // ── 1. Rule-based fast path ──────────────────────────────────────────────
-  if (CONTINUE_PATTERN.test(trimmed)) {
+  // ── 1. Exact command fast path ───────────────────────────────────────────
+  if (CONTINUE_COMMANDS.has(trimmed.toLowerCase())) {
     return {
       shouldContinue: true,
       confidence: 1.0,
-      reason: '命中继续关键词',
+      reason: '命中精确继续命令',
       method: 'rule',
     }
   }

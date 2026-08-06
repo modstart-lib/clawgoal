@@ -16,7 +16,6 @@ export interface ProjectItem {
   pendingTodoCount: number
   backlogCount: number
   wikiCount: number
-  objectiveCount: number
   taskCount: number
   agentCount: number
   metricCount: number

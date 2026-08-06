@@ -59,7 +59,6 @@ function formatProject(
   pendingTodoCount = 0,
   backlogCount = 0,
   wikiCount = 0,
-  objectiveCount = 0,
   taskCount = 0,
   agentCount = 0,
   metricCount = 0
@@ -79,7 +78,6 @@ function formatProject(
     pendingTodoCount,
     backlogCount,
     wikiCount,
-    objectiveCount,
     taskCount,
     agentCount,
     metricCount,
@@ -92,7 +90,7 @@ function formatProject(
 /**
  * @Api /api/claw/project/list
  * @Summary List project
- * @ReturnDataExample {"records":[{"id":1,"title":"My Project","description":"Project description","status":"planning","color":"#6366f1","logo":null,"startAt":"2026-01-01","dueAt":"2026-12-31","meta":{"key":"value"},"events":[],"noteCount":0,"pendingTodoCount":0,"backlogCount":0,"wikiCount":0,"objectiveCount":0,"taskCount":0,"agentCount":0,"metricCount":0,"createdAt":"2026-01-01T00:00:00"}]}
+ * @ReturnDataExample {"records":[{"id":1,"title":"My Project","description":"Project description","status":"planning","color":"#6366f1","logo":null,"startAt":"2026-01-01","dueAt":"2026-12-31","meta":{"key":"value"},"events":[],"noteCount":0,"pendingTodoCount":0,"backlogCount":0,"wikiCount":0,"taskCount":0,"agentCount":0,"metricCount":0,"createdAt":"2026-01-01T00:00:00"}]}
  */
 router.post(
   '/claw/project/list',
@@ -108,9 +106,6 @@ router.post(
       })
       const backlogs = clawDb.findBacklogsByProjectId(p.id)
       const wikis = clawDb.findWikisByProjectId(p.id)
-      const objectives = clawDb.findAllObjectives(tenantId, userId, {
-        projectId: p.id,
-      })
       const { total: taskCount } = clawDb.paginateTasks(tenantId, userId, {
         projectId: p.id,
         rootOnly: true,
@@ -126,7 +121,6 @@ router.post(
         pendingTodos.length,
         backlogs.length,
         wikis.length,
-        objectives.length,
         taskCount,
         agentCount,
         metricCount
@@ -140,7 +134,7 @@ router.post(
  * @Api /api/claw/project/detail
  * @Summary Get detail project
  * @BodyParam id number Project ID
- * @ReturnDataExample {"record":{"id":1,"title":"My Project","description":"Project description","status":"planning","color":"#6366f1","logo":"https://example.com/logo.png","startAt":"2026-01-01","dueAt":"2026-12-31","meta":{"key":"value"},"events":[],"noteCount":0,"pendingTodoCount":0,"backlogCount":0,"wikiCount":0,"objectiveCount":0,"taskCount":0,"agentCount":0,"metricCount":0,"createdAt":"2026-01-01T00:00:00"}}
+ * @ReturnDataExample {"record":{"id":1,"title":"My Project","description":"Project description","status":"planning","color":"#6366f1","logo":"https://example.com/logo.png","startAt":"2026-01-01","dueAt":"2026-12-31","meta":{"key":"value"},"events":[],"noteCount":0,"pendingTodoCount":0,"backlogCount":0,"wikiCount":0,"taskCount":0,"agentCount":0,"metricCount":0,"createdAt":"2026-01-01T00:00:00"}}
  */
 router.post(
   '/claw/project/detail',
@@ -169,7 +163,7 @@ router.post(
  * @BodyParam startAt string? Start date
  * @BodyParam dueAt string? Due date
  * @BodyParam meta? object Meta JSON object
- * @ReturnDataExample {"record":{"id":1,"title":"My Project","description":"Project description","status":"planning","color":"#6366f1","logo":"https://example.com/logo.png","startAt":"2026-01-01","dueAt":"2026-12-31","meta":{"key":"value"},"events":[],"noteCount":0,"pendingTodoCount":0,"backlogCount":0,"wikiCount":0,"objectiveCount":0,"taskCount":0,"agentCount":0,"createdAt":"2026-01-01T00:00:00"}}
+ * @ReturnDataExample {"record":{"id":1,"title":"My Project","description":"Project description","status":"planning","color":"#6366f1","logo":"https://example.com/logo.png","startAt":"2026-01-01","dueAt":"2026-12-31","meta":{"key":"value"},"events":[],"noteCount":0,"pendingTodoCount":0,"backlogCount":0,"wikiCount":0,"taskCount":0,"agentCount":0,"createdAt":"2026-01-01T00:00:00"}}
  */
 router.post(
   '/claw/project/add',
@@ -228,7 +222,7 @@ router.post(
  * @BodyParam startAt string? Updated start date
  * @BodyParam dueAt string? Updated due date
  * @BodyParam meta? object Updated meta JSON object
- * @ReturnDataExample {"record":{"id":1,"title":"Updated Project","description":"Updated description","status":"active","color":"#8b5cf6","logo":null,"startAt":"2026-06-01","dueAt":null,"meta":{"customField":123},"events":[],"noteCount":2,"pendingTodoCount":1,"backlogCount":3,"wikiCount":0,"objectiveCount":1,"taskCount":5,"agentCount":1,"metricCount":0,"createdAt":"2026-01-01T00:00:00"}}
+ * @ReturnDataExample {"record":{"id":1,"title":"Updated Project","description":"Updated description","status":"active","color":"#8b5cf6","logo":null,"startAt":"2026-06-01","dueAt":null,"meta":{"customField":123},"events":[],"noteCount":2,"pendingTodoCount":1,"backlogCount":3,"wikiCount":0,"taskCount":5,"agentCount":1,"metricCount":0,"createdAt":"2026-01-01T00:00:00"}}
  */
 router.post(
   '/claw/project/edit',

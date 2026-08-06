@@ -1,7 +1,7 @@
 <template>
   <div class="max-w-lg pt-2 space-y-8">
-    <!-- Change Username -->
-    <div>
+    <!-- Change Username (hidden in database mode) -->
+    <div v-if="!isDatabaseMode">
       <div
         class="text-base font-semibold text-gray-900 dark:text-gray-100 mb-4"
       >
@@ -25,6 +25,22 @@
             >{{ $t('setting.updateUsernameBtn') }}</a-button
           >
         </a-form-item>
+      </a-form>
+    </div>
+    <!-- Database mode: show username read-only only -->
+    <div v-else>
+      <div
+        class="text-base font-semibold text-gray-900 dark:text-gray-100 mb-4"
+      >
+        {{ $t('setting.changeUsername') }}
+      </div>
+      <a-form layout="vertical">
+        <a-form-item :label="$t('setting.currentUsername')">
+          <a-input :value="currentUsername" disabled />
+        </a-form-item>
+        <div class="text-xs text-gray-400 mt-2">
+          {{ $t('setting.usernameManagedByAdmin') }}
+        </div>
       </a-form>
     </div>
 
@@ -100,11 +116,15 @@ import {
 const { t } = useI18n()
 const authStore = useAuth()
 const currentUsername = ref('')
+const authType = ref('')
+
+const isDatabaseMode = computed(() => authType.value === 'database')
 
 onMounted(async () => {
   try {
     const data = await getAccountCurrent()
     currentUsername.value = data.username
+    authType.value = data.authType
   } catch {
     // ignore
   }

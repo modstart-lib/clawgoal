@@ -107,16 +107,14 @@ export class SqliteClawTaskJobStore {
   insertTaskJob(input: InsertClawTaskJobInput): ClawTaskJobRow {
     const info = this.sql(
       `
-      INSERT INTO claw_task_job (created_at, updated_at, tenant_id, user_id, agent_id, task_id, task_objective_id, task_key_result_id, source_agent_id, sort, status, input, meta)
-      VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $agentId, $taskId, $taskObjectiveId, $taskKeyResultId, $sourceAgentId, $sort, $status, $input, $meta)
+      INSERT INTO claw_task_job (created_at, updated_at, tenant_id, user_id, agent_id, task_id, source_agent_id, sort, status, input, meta)
+      VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $agentId, $taskId, $sourceAgentId, $sort, $status, $input, $meta)
     `
     ).run({
       tenantId: input.tenantId,
       userId: input.userId,
       agentId: input.agentId,
       taskId: input.taskId ?? 0,
-      taskObjectiveId: input.taskObjectiveId ?? 0,
-      taskKeyResultId: input.taskKeyResultId ?? 0,
       sourceAgentId: input.sourceAgentId ?? 0,
       sort: input.sort ?? 0,
       status: input.status ?? 'draft',

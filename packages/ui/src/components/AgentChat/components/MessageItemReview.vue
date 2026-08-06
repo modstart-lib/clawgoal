@@ -1,41 +1,57 @@
 <template>
-  <div
+  <AgentTraceRow
     v-bind="$attrs"
-    data-testid="agent-chat-review-card"
-    class="rounded-lg border border-amber-200 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/30 overflow-hidden cursor-pointer hover:border-amber-300 dark:hover:border-amber-600"
-    @click="
-      $emit('action-view', { type: 'review', auditId: review.id, review })
-    "
+    test-id="agent-chat-review-card"
+    :expandable="true"
   >
-    <div class="flex items-start gap-3 px-3 py-2.5">
-      <div
-        class="shrink-0 h-8 w-8 rounded-md bg-white dark:bg-slate-800 border border-amber-100 dark:border-amber-800 flex items-center justify-center"
+    <template #icon>
+      <ClipboardCheck
+        class="w-4 h-4 text-amber-600 shrink-0"
+        aria-hidden="true"
+      />
+    </template>
+    <template #main>
+      <span
+        class="text-xs font-medium text-slate-800 dark:text-slate-100 truncate shrink-0 max-w-[16rem]"
       >
-        <ClipboardCheck class="w-4 h-4 text-amber-600" aria-hidden="true" />
-      </div>
-      <div class="flex-1 min-w-0 flex flex-col gap-0.5 justify-center py-0.5">
-        <span
-          class="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate leading-tight"
+        {{ review.title }}
+      </span>
+      <span
+        class="text-[11px] px-1 py-0 rounded border whitespace-nowrap shrink-0"
+        :class="statusClass"
+      >
+        {{ statusText }}
+      </span>
+      <span
+        v-if="review.diffStat"
+        class="min-w-0 max-w-[10rem] truncate font-mono text-xs text-amber-600 dark:text-amber-400"
+      >
+        {{ review.diffStat }}
+      </span>
+    </template>
+    <template #detail>
+      <div class="space-y-1 text-slate-500 dark:text-slate-400">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="shrink-0">{{ statusText }}</span>
+          <span v-if="review.diffStat" class="min-w-0 truncate font-mono">
+            {{ review.diffStat }}
+          </span>
+        </div>
+        <div v-if="review.summary" class="break-words">
+          {{ review.summary }}
+        </div>
+        <a-button
+          type="text"
+          class="inline-flex items-center !h-6 px-1"
+          @click.stop="
+            $emit('action-view', { type: 'review', auditId: review.id, review })
+          "
         >
-          {{ review.title }}
-        </span>
-        <span
-          v-if="review.diffStat"
-          class="font-mono text-xs text-amber-600 dark:text-amber-400 leading-tight"
-        >
-          {{ review.diffStat }}
-        </span>
+          {{ t('agentChat.stageDetail') }}
+        </a-button>
       </div>
-      <div class="flex flex-col items-end gap-1 shrink-0">
-        <span
-          class="text-[11px] px-1.5 py-0.5 rounded border whitespace-nowrap"
-          :class="statusClass"
-        >
-          {{ statusText }}
-        </span>
-      </div>
-    </div>
-  </div>
+    </template>
+  </AgentTraceRow>
 </template>
 
 <script setup lang="ts">
@@ -43,6 +59,7 @@ import ClipboardCheck from '~icons/lucide/clipboard-check'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { MessageReview } from '../types'
+import AgentTraceRow from './AgentTraceRow.vue'
 
 defineOptions({ inheritAttrs: false })
 

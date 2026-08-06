@@ -8,17 +8,6 @@ import {
   getSharedDb,
 } from '../../../../../backend/src/storage/sqlite.js'
 import { createLogger } from '../../../kernel/logger.js'
-import type {
-  AddKeyResultInput,
-  AddObjectiveFocusInput,
-  AddObjectiveInput,
-  KeyResultRow,
-  ObjectiveFocusRow,
-  ObjectiveRow,
-  UpdateKeyResultInput,
-  UpdateObjectiveFocusInput,
-  UpdateObjectiveInput,
-} from '../../store/objective.js'
 import type { IClawStore } from '../../store/store.js'
 import type {
   AddAgentInput,
@@ -29,7 +18,6 @@ import type {
   AddMcpInput,
   AddToolCallLogInput,
   AddWorkspaceHostInput,
-  AddWorkspaceHostExecuteLogInput,
   AddBacklogInput,
   AddEventInput,
   AddProjectInput,
@@ -53,10 +41,7 @@ import type {
   InsertCronLogInput,
   InsertWikiSyncLogInput,
   McpRow,
-  PaginateExecuteLogInput,
   PaginateToolCallLogInput,
-  UpdateWorkspaceHostExecuteLogInput,
-  WorkspaceHostExecuteLogRow,
   ToolCallLogRow,
   WorkspaceHostRow,
   WorkspaceHostSystemInfoInput,
@@ -127,8 +112,6 @@ import { SqliteClawMetricStore } from './metric.js'
 import { SqliteClawMcpStore } from './mcp.js'
 import { SqliteClawNoteStore } from './note.js'
 import { SqliteClawWorkspaceHostStore } from './workspaceHost.js'
-import { SqliteClawWorkspaceHostExecuteLogStore } from './workspaceHostExecuteLog.js'
-import { SqliteClawObjectiveStore } from './objective.js'
 import { SqliteClawProjectStore } from './project.js'
 import { SqliteClawWikiStore } from './wiki.js'
 import { SqliteClawTaskStore } from './task.js'
@@ -148,11 +131,9 @@ class SqliteClawStoreImpl implements IClawStore {
   private agentMessageRaw!: SqliteAgentMessageRawStore
   private chatSession!: SqliteAgentSessionStore
   private workspaceHost!: SqliteClawWorkspaceHostStore
-  private workspaceHostExecuteLog!: SqliteClawWorkspaceHostExecuteLogStore
   private cron!: SqliteClawCronStore
   private file!: SqliteClawFileStore
   private mcp!: SqliteClawMcpStore
-  private objective!: SqliteClawObjectiveStore
   private project!: SqliteClawProjectStore
   private event!: SqliteClawEventStore
   private metric!: SqliteClawMetricStore
@@ -176,13 +157,9 @@ class SqliteClawStoreImpl implements IClawStore {
     this.agentMessageRaw = new SqliteAgentMessageRawStore(this.db)
     this.chatSession = new SqliteAgentSessionStore(this.db)
     this.workspaceHost = new SqliteClawWorkspaceHostStore(this.db)
-    this.workspaceHostExecuteLog = new SqliteClawWorkspaceHostExecuteLogStore(
-      this.db
-    )
     this.cron = new SqliteClawCronStore(this.db)
     this.file = new SqliteClawFileStore(this.db)
     this.mcp = new SqliteClawMcpStore(this.db)
-    this.objective = new SqliteClawObjectiveStore(this.db)
     this.project = new SqliteClawProjectStore(this.db)
     this.event = this.project.event
     this.metric = this.project.metric
@@ -614,13 +591,6 @@ class SqliteClawStoreImpl implements IClawStore {
   ): void {
     return this.task.updateTaskStatus(id, status, statusRemark)
   }
-  findTasksByKeyResultId(
-    tenantId: number,
-    userId: number,
-    keyResultId: number
-  ): ClawTaskRow[] {
-    return this.task.findTasksByKeyResultId(tenantId, userId, keyResultId)
-  }
   findChildTasks(taskId: number): ClawTaskRow[] {
     return this.task.findChildTasks(taskId)
   }
@@ -690,114 +660,6 @@ class SqliteClawStoreImpl implements IClawStore {
   }
   deleteWorkspaceHost(id: number): boolean {
     return this.workspaceHost.deleteWorkspaceHost(id)
-  }
-
-  // ─── WorkspaceHost Execute Log ───────────────────────────────────────────
-
-  insertWorkspaceHostExecuteLog(
-    input: AddWorkspaceHostExecuteLogInput
-  ): WorkspaceHostExecuteLogRow {
-    return this.workspaceHostExecuteLog.insert(input)
-  }
-  findWorkspaceHostExecuteLogById(
-    id: number
-  ): WorkspaceHostExecuteLogRow | undefined {
-    return this.workspaceHostExecuteLog.findById(id)
-  }
-  updateWorkspaceHostExecuteLog(
-    id: number,
-    input: UpdateWorkspaceHostExecuteLogInput
-  ): void {
-    return this.workspaceHostExecuteLog.update(id, input)
-  }
-  paginateWorkspaceHostExecuteLogs(input: PaginateExecuteLogInput): {
-    records: WorkspaceHostExecuteLogRow[]
-    total: number
-  } {
-    return this.workspaceHostExecuteLog.paginate(input)
-  }
-  deleteWorkspaceHostExecuteLog(id: number): boolean {
-    return this.workspaceHostExecuteLog.delete(id)
-  }
-
-  // ─── Objective ────────────────────────────────────────────────────────────
-
-  findAllObjectives(
-    tenantId: number,
-    userId: number,
-    options?: { projectId?: number }
-  ): ObjectiveRow[] {
-    return this.objective.findAllObjectives(tenantId, userId, options)
-  }
-  findObjectiveById(id: number): ObjectiveRow | undefined {
-    return this.objective.findObjectiveById(id)
-  }
-  insertObjective(input: AddObjectiveInput): ObjectiveRow {
-    return this.objective.insertObjective(input)
-  }
-  updateObjective(id: number, input: UpdateObjectiveInput): void {
-    return this.objective.updateObjective(id, input)
-  }
-  deleteObjective(id: number): boolean {
-    return this.objective.deleteObjective(id)
-  }
-
-  // ─── KeyResult ────────────────────────────────────────────────
-
-  findAllKeyResults(
-    tenantId: number,
-    userId: number,
-    options?: {
-      objectiveId?: number
-      status?: string
-      page?: number
-      pageSize?: number
-    }
-  ): { items: KeyResultRow[]; total: number } {
-    return this.objective.findAllKeyResults(tenantId, userId, options)
-  }
-  findKeyResultsByObjectiveId(objectiveId: number): KeyResultRow[] {
-    return this.objective.findKeyResultsByObjectiveId(objectiveId)
-  }
-  findKeyResultById(id: number): KeyResultRow | undefined {
-    return this.objective.findKeyResultById(id)
-  }
-  insertKeyResult(input: AddKeyResultInput): KeyResultRow {
-    return this.objective.insertKeyResult(input)
-  }
-  updateKeyResult(id: number, input: UpdateKeyResultInput): void {
-    return this.objective.updateKeyResult(id, input)
-  }
-  deleteKeyResult(id: number): boolean {
-    return this.objective.deleteKeyResult(id)
-  }
-
-  // ─── Objective Focus ──────────────────────────────────────────────────────
-
-  findLatestFocus(
-    tenantId: number,
-    userId: number
-  ): ObjectiveFocusRow | undefined {
-    return this.objective.findLatestFocus(tenantId, userId)
-  }
-  findAllFocuses(
-    tenantId: number,
-    userId: number,
-    limit?: number
-  ): ObjectiveFocusRow[] {
-    return this.objective.findAllFocuses(tenantId, userId, limit)
-  }
-  findObjectiveFocusById(id: number): ObjectiveFocusRow | undefined {
-    return this.objective.findObjectiveFocusById(id)
-  }
-  insertObjectiveFocus(input: AddObjectiveFocusInput): ObjectiveFocusRow {
-    return this.objective.insertObjectiveFocus(input)
-  }
-  updateObjectiveFocus(id: number, input: UpdateObjectiveFocusInput): void {
-    return this.objective.updateObjectiveFocus(id, input)
-  }
-  deleteObjectiveFocus(id: number): boolean {
-    return this.objective.deleteObjectiveFocus(id)
   }
 
   // ─── Project ──────────────────────────────────────────────────────────────

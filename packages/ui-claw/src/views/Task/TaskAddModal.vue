@@ -4,7 +4,6 @@ import MarkdownEditor from '@/components/MarkdownEditor.vue'
 import type { Task } from '@/claw/api/task'
 import {
   addTask,
-  addTaskToKeyResult,
   batchAddTasks,
   batchGenerateTasks,
   changeTaskStatus,
@@ -31,11 +30,6 @@ const { t } = useI18n()
 
 type TaskAddModalProps = {
   open: boolean
-  source?: 'task' | 'keyResult'
-  keyResultId?: number
-  objectiveId?: number
-  objectiveTitle?: string
-  keyResultTitle?: string
   parentId?: number
   parentTitle?: string
   projectId?: number
@@ -188,8 +182,6 @@ async function handleBatchGenerate() {
   generating.value = true
   try {
     const results = await batchGenerateTasks({
-      keyResultId: props.keyResultId,
-      objectiveId: props.objectiveId,
       parentId: props.parentId,
       userPrompt: userPrompt.value || undefined,
     })
@@ -233,25 +225,13 @@ async function handleBatchSave() {
       lastTask = created[created.length - 1] ?? null
     } else {
       for (const item of valid) {
-        let task: Task
-        if (props.source === 'keyResult') {
-          task = await addTaskToKeyResult({
-            keyResultId: props.keyResultId!,
-            title: item.title.trim(),
-            description: item.description.trim() || undefined,
-            agentId: item.agentId ? Number(item.agentId) : undefined,
-            dueAt: item.dueAt || undefined,
-            estimatedHours: item.estimatedHours ?? undefined,
-          })
-        } else {
-          task = await addTask({
-            title: item.title.trim(),
-            description: item.description.trim() || undefined,
-            agentId: item.agentId,
-            dueAt: item.dueAt || undefined,
-            estimatedHours: item.estimatedHours ?? undefined,
-          })
-        }
+        const task = await addTask({
+          title: item.title.trim(),
+          description: item.description.trim() || undefined,
+          agentId: item.agentId,
+          dueAt: item.dueAt || undefined,
+          estimatedHours: item.estimatedHours ?? undefined,
+        })
         lastTask = task
       }
     }
@@ -280,27 +260,16 @@ const handleOk = async () => {
     }
 
     let task: Task
-    if (props.source === 'keyResult') {
-      task = await addTaskToKeyResult({
-        keyResultId: props.keyResultId!,
-        title: form.value.title.trim(),
-        description: form.value.description.trim() || undefined,
-        agentId: form.value.agentId ? Number(form.value.agentId) : undefined,
-        dueAt: form.value.dueAt || undefined,
-        estimatedHours: form.value.estimatedHours ?? undefined,
-      })
-    } else {
-      task = await addTask({
-        title: form.value.title.trim(),
-        description: form.value.description.trim() || undefined,
-        agentId: form.value.agentId,
-        dueAt: form.value.dueAt || undefined,
-        estimatedHours: form.value.estimatedHours ?? undefined,
-        parentId: props.parentId,
-        needs: form.value.needs.length ? form.value.needs : undefined,
-        projectId: props.projectId,
-      })
-    }
+    task = await addTask({
+      title: form.value.title.trim(),
+      description: form.value.description.trim() || undefined,
+      agentId: form.value.agentId,
+      dueAt: form.value.dueAt || undefined,
+      estimatedHours: form.value.estimatedHours ?? undefined,
+      parentId: props.parentId,
+      needs: form.value.needs.length ? form.value.needs : undefined,
+      projectId: props.projectId,
+    })
     if (queueOnAdd.value) {
       await changeTaskStatus(task.id, 'queue')
       task = { ...task, status: 'queue' }
@@ -321,7 +290,6 @@ const handleOk = async () => {
 <template>
   <a-modal
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :keyboard="false"
     :mask-closable="false"
     :open="open"
@@ -335,25 +303,6 @@ const handleOk = async () => {
     :footer="null"
     @cancel="emit('update:open', false)"
   >
-    <!-- 关联信息 -->
-    <div
-      v-if="source === 'keyResult' && (objectiveTitle || keyResultTitle)"
-      class="mt-4 mb-2 flex flex-wrap gap-2"
-    >
-      <span
-        v-if="objectiveTitle"
-        class="inline-flex items-center px-2 py-0.5 rounded text-xs bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50"
-      >
-        {{ t('claw.task.labelObjective') }}：{{ objectiveTitle }}
-      </span>
-      <span
-        v-if="keyResultTitle"
-        class="inline-flex items-center px-2 py-0.5 rounded text-xs bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 border border-purple-100 dark:border-purple-800/50"
-      >
-        {{ t('claw.task.labelKeyResult') }}：{{ keyResultTitle }}
-      </span>
-    </div>
-
     <!-- 父任务提示 -->
     <div v-if="parentId && parentTitle" class="mt-4 mb-2">
       <span

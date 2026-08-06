@@ -85,6 +85,13 @@ class UserStore {
     return r ? mapUser(r) : null
   }
 
+  async findByTenant(tenantId: number): Promise<UserRow[]> {
+    const rows = this.prep(
+      'SELECT * FROM user WHERE tenant_id = ? ORDER BY id ASC'
+    ).all(tenantId)
+    return (rows as any[]).map(mapUser)
+  }
+
   async count(): Promise<number> {
     const r = this.prep('SELECT COUNT(*) as cnt FROM user').get() as any
     return Number(r?.cnt ?? 0)

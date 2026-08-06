@@ -4,7 +4,6 @@
     :mask-closable="false"
     :open="open"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     :footer="null"
     @cancel="$emit('update:open', false)"
   >

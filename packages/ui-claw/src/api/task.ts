@@ -29,10 +29,6 @@ export interface Task {
   agentId: number | null
   agentTitle: string
   agentAvatar: string | null
-  objectiveId?: number | null
-  objectiveTitle?: string
-  keyResultId?: number | null
-  keyResultTitle?: string
   startAt: string
   endAt: string
   dueAt: string
@@ -191,22 +187,6 @@ export const changeTaskStatus = async (
   return response.data.data
 }
 
-export interface AddTaskToKeyResultParams {
-  keyResultId: number
-  title: string
-  description?: string
-  agentId?: number
-  dueAt?: string
-  estimatedHours?: number
-}
-
-export const addTaskToKeyResult = async (
-  params: AddTaskToKeyResultParams
-): Promise<Task> => {
-  const response = await apiClient.post('/claw/task/addToKeyResult', params)
-  return response.data.data
-}
-
 export interface GeneratedTask {
   title: string
   description: string
@@ -217,8 +197,6 @@ export interface GeneratedTask {
 }
 
 export const generateTask = async (data: {
-  keyResultId?: number
-  objectiveId?: number
   parentId?: number
   userPrompt?: string
 }): Promise<GeneratedTask> => {
@@ -227,8 +205,6 @@ export const generateTask = async (data: {
 }
 
 export const batchGenerateTasks = async (data: {
-  keyResultId?: number
-  objectiveId?: number
   parentId?: number
   userPrompt?: string
 }): Promise<GeneratedTask[]> => {

@@ -5,7 +5,6 @@
     :mask-closable="false"
     :title="preview?.name || $t('agentChat.filePreview')"
     width="var(--modal-width-large)"
-    :body-style="{ minHeight: 'var(--modal-height-large)' }"
     @cancel="handleClose"
   >
     <template #footer>

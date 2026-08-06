@@ -32,10 +32,6 @@ export interface ClawTaskRow {
   processing: string | null
   /** 执行结果汇总（成功/失败后写入） */
   result: string | null
-  /** 关联目标 ID（0=无） */
-  objective_id: number
-  /** 关联关键结果 ID（0=无；objective_id=0 且 key_result_id=0 表示口头任务） */
-  key_result_id: number
   /** 执行会话 ID（0=无，用于 asking 状态反馈流程） */
   session_id: number
   /** 截止时间 */
@@ -44,7 +40,7 @@ export interface ClawTaskRow {
   estimated_hours: number | null
   /** 共享内容（JSON 字符串），同一任务下多个 action 可共享 */
   shared_content: string | null
-  /** 来源：manual=手动创建, objective=目标驱动 */
+  /** 来源：manual=手动创建 */
   source: string
   /** 父级任务 ID（0 表示顶级任务） */
   parent_id: number
@@ -73,8 +69,6 @@ export interface InsertClawTaskInput {
   description?: string
   processing?: string
   result?: string
-  objectiveId?: number
-  keyResultId?: number
   sessionId?: number
   dueAt?: string
   estimatedHours?: number
@@ -97,8 +91,6 @@ export interface UpdateClawTaskInput {
   description?: string | null
   processing?: string | null
   result?: string | null
-  objectiveId?: number | null
-  keyResultId?: number | null
   sessionId?: number
   dueAt?: string | null
   estimatedHours?: number | null

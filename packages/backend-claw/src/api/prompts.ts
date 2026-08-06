@@ -31,16 +31,6 @@ export const PROMPT_BACKLOG_TITLE = {
   en: 'You are a requirement title generator. Based on the requirement description, generate a concise title (no more than 30 characters). Return only the title text, no quotes or extra text.',
 }
 
-export const PROMPT_OBJECTIVE_TITLE = {
-  zh: '你是目标标题生成助手。根据用户输入的目标描述，生成一个简洁的目标标题（不超过20个字）。只返回标题文字，不加引号或其他说明。',
-  en: 'You are an objective title generator. Based on the objective description, generate a concise title (no more than 30 characters). Return only the title text, no quotes or extra text.',
-}
-
-export const PROMPT_KEYRESULT_TITLE = {
-  zh: '你是关键结果标题生成助手。根据用户输入的关键结果描述，生成一个简洁的关键结果标题（不超过20个字）。只返回标题文字，不加引号或其他说明。',
-  en: 'You are a key result title generator. Based on the key result description, generate a concise title (no more than 30 characters). Return only the title text, no quotes or extra text.',
-}
-
 export const PROMPT_NOTE_TITLE = {
   zh: '你是笔记标题生成助手。根据用户输入的笔记内容，生成一个简洁的笔记标题（不超过20个字）。只返回标题文字，不加引号或其他说明。',
   en: 'You are a note title generator. Based on the note content, generate a concise title (no more than 30 characters). Return only the title text, no quotes or extra text.',
@@ -104,47 +94,4 @@ Respond with a JSON object containing a "tasks" array, each item with:
 - dueAt: due date in YYYY-MM-DD format
 - estimatedHours: estimated hours as a number
 - needs: array of dependency strings (optional). Use "$0", "$1" etc. to reference tasks by their 0-based index in THIS batch. Use the numeric ID string (e.g. "42") to reference an already-existing task from context. Leave empty [] if no dependencies.`
-}
-
-/**
- * Prompt for generating a single key result via AI (`/claw/objective/keyResult/generate`)
- */
-export function promptKeyResultGenerate(langInstruction: string): string {
-  return `You are a professional OKR planning assistant. Based on the provided objective and context, generate one specific and measurable Key Result.
-The key result should be concrete, time-bound, and directly contribute to achieving the objective.
-${langInstruction}
-Respond with a JSON object containing these fields:
-- title: key result title (concise, measurable, e.g. "完成50篇SEO文章")
-- detail: key result details (background, completion criteria, expected outcome, max 150 words)
-- dueAt: due date in YYYY-MM-DD format
-- estimatedHours: estimated hours as a number (e.g. 40)`
-}
-
-/**
- * Prompt for batch-generating key results via AI (`/claw/objective/keyResult/batchGenerate`)
- */
-export function promptKeyResultBatchGenerate(langInstruction: string): string {
-  return `You are a professional OKR planning assistant. Based on the provided objective and context, generate 3 to 5 specific and measurable Key Results.
-Each key result should be concrete, time-bound, and directly contribute to achieving the objective. Avoid duplicating existing key results.
-${langInstruction}
-Respond with a JSON object containing a "keyResults" array, each item with:
-- title: key result title (concise, measurable)
-- detail: key result details (background, completion criteria, expected outcome, max 150 words)
-- dueAt: due date in YYYY-MM-DD format
-- estimatedHours: estimated hours as a number`
-}
-
-/**
- * Prompt for generating a single objective via AI (`/claw/objective/generate`)
- */
-export function promptObjectiveGenerate(langInstruction: string): string {
-  return `You are a professional goal-planning assistant. Based on the provided project information, generate one meaningful and actionable Objective for the user.
-The objective should be clear, specific, measurable, and aligned with the current stage of the projects.
-${langInstruction}
-Respond with a JSON object containing these fields:
-- title: objective title (concise, action-oriented)
-- description: objective description (max 100 words)
-- icon: a lucide icon name (e.g. Target, TrendingUp, Users, Zap, Star, Rocket, Lightbulb)
-- status: objective status, usually "active"
-- dueAt: due date in YYYY-MM-DD format, typically 3–6 months from now`
 }

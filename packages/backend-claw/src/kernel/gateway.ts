@@ -17,30 +17,30 @@
  *   gateway                         ─► emits 'claw:bot:error'
  */
 
-import { TelegramAdapter } from '../channel/telegram/index.js'
-import type {
-  AdapterStatus,
-  ClawMessage,
-  Agent,
-  AgentContext,
-} from '../types/index.js'
-import { clawMessage } from '../types/index.js'
+import { getUserLang } from '../../../backend/src/locale/index.js'
 import { agentManager } from '../agent/index.js'
-import { getAgentLogger } from '../utils/logger.js'
+import { TelegramAdapter } from '../channel/telegram/index.js'
 import {
   eventBus,
   type IncomingMessageEvent,
   type OutgoingMessageEvent,
   type TypingEvent,
 } from '../event/eventBus.js'
+import type {
+  AdapterStatus,
+  Agent,
+  AgentContext,
+  ClawMessage,
+} from '../types/index.js'
+import { clawMessage } from '../types/index.js'
+import { getAgentLogger } from '../utils/logger.js'
+import { handleAgentTurn } from './agentTurnService.js'
+import { createLogger } from './logger.js'
 import {
   abortAgentLoop,
   hasPendingRounds,
   isAgentLoopRunning,
 } from './model.js'
-import { getUserLang } from '../../../backend/src/locale/index.js'
-import { createLogger } from './logger.js'
-import { handleAgentTurn } from './agentTurnService.js'
 
 import {
   detectCancelIntent,

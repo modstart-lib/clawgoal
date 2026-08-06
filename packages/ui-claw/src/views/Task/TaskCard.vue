@@ -32,7 +32,6 @@ import Ban from '~icons/lucide/ban'
 import Copy from '~icons/lucide/copy'
 import Play from '~icons/lucide/play'
 import RotateCcw from '~icons/lucide/rotate-ccw'
-import Target from '~icons/lucide/target'
 import Trash2 from '~icons/lucide/trash-2'
 
 interface TaskItem {
@@ -43,10 +42,6 @@ interface TaskItem {
   agentId?: number | null
   agentTitle?: string
   agentAvatar?: string | null
-  objectiveId?: number | null
-  objectiveTitle?: string
-  keyResultId?: number | null
-  keyResultTitle?: string
   createdAt: string
   source?: string
   dueAt?: string
@@ -175,7 +170,7 @@ const confirmDelete = () => {
           >#{{ task.id }}</span
         >
         <div
-          class="text-sm font-medium text-gray-800 dark:text-gray-100 leading-snug flex-1 min-w-0 wrap-break-word"
+          class="text-sm font-medium text-gray-800 dark:text-gray-100 leading-snug flex-1 min-w-0 break-words"
         >
           <TextHighlight :text="task.title" :keyword="keyword" />
         </div>
@@ -187,13 +182,6 @@ const confirmDelete = () => {
       <!-- AgentViewer + 状态 -->
       <div class="flex items-center gap-2 flex-wrap">
         <span
-          v-if="task.source === 'objective'"
-          class="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/50"
-        >
-          <Target class="w-3 h-3" />{{ t('claw.task.sourceObjective') }}</span
-        >
-        <span
-          v-else
           class="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-gray-50 text-gray-500 dark:bg-gray-700/50 dark:text-gray-400 border border-gray-200 dark:border-gray-600/50"
         >
           <MousePointerClick class="w-3 h-3" />{{
@@ -208,39 +196,10 @@ const confirmDelete = () => {
         />
       </div>
 
-      <!-- ID + 关联目标/关键结果 -->
-      <div
-        v-if="task.objectiveId || task.keyResultId"
-        class="flex flex-wrap gap-1.5 items-center"
-      >
-        <span
-          v-if="task.objectiveId"
-          class="text-xs px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50"
-        >
-          {{ t('claw.task.labelObjective')
-          }}{{
-            task.objectiveTitle
-              ? ': ' + task.objectiveTitle
-              : ' #' + task.objectiveId
-          }}
-        </span>
-        <span
-          v-if="task.keyResultId"
-          class="text-xs px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 border border-purple-100 dark:border-purple-800/50"
-        >
-          {{ t('claw.task.labelKeyResult')
-          }}{{
-            task.keyResultTitle
-              ? ': ' + task.keyResultTitle
-              : ' #' + task.keyResultId
-          }}
-        </span>
-      </div>
-
       <!-- 描述（无图标） -->
       <div
         v-if="task.description"
-        class="text-xs text-gray-500 dark:text-gray-400 wrap-break-word leading-relaxed bg-gray-50 dark:bg-gray-800/50 p-2 rounded-md border border-gray-100 dark:border-gray-700/50"
+        class="text-xs text-gray-500 dark:text-gray-400 break-words leading-relaxed bg-gray-50 dark:bg-gray-800/50 p-2 rounded-md border border-gray-100 dark:border-gray-700/50"
       >
         {{ task.description }}
       </div>

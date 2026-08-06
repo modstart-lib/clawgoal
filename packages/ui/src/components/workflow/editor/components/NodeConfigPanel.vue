@@ -486,6 +486,35 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
+          <div
+            v-if="
+              localProperties.runData &&
+              Object.keys(localProperties.runData).length
+            "
+            class="p-3 border-b border-gray-100"
+          >
+            <div class="text-xs font-medium text-gray-400 mb-2">
+              {{ t('workflowEditor.runData') }}
+            </div>
+            <div
+              v-for="(val, key) in localProperties.runData"
+              :key="key"
+              class="mb-2"
+            >
+              <div class="text-xs text-gray-500 mb-1">{{ key }}</div>
+              <div
+                class="text-xs bg-gray-50 rounded p-2 break-all whitespace-pre-wrap max-h-40 overflow-y-auto"
+              >
+                {{
+                  Array.isArray(val)
+                    ? val.join('\n')
+                    : typeof val === 'object'
+                      ? JSON.stringify(val, null, 2)
+                      : String(val ?? '')
+                }}
+              </div>
+            </div>
+          </div>
           <!-- 运行时元数据（meta） -->
           <div
             v-if="
@@ -516,6 +545,8 @@ onUnmounted(() => {
               !Object.keys(displayRunInputs).length &&
               (!localProperties.runOutputs ||
                 !Object.keys(localProperties.runOutputs).length) &&
+              (!localProperties.runData ||
+                !Object.keys(localProperties.runData).length) &&
               (!localProperties.status || localProperties.status === 'idle') &&
               (!localProperties.meta ||
                 !Object.keys(localProperties.meta).length)

@@ -40,7 +40,7 @@
       <div v-else class="mb-4"></div>
 
       <!-- 统计数字行 -->
-      <div class="mb-4 grid grid-cols-8 gap-2">
+      <div class="mb-4 grid grid-cols-7 gap-2">
         <div
           class="flex flex-col items-center gap-0.5 cursor-pointer rounded-lg px-1 py-1.5 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-colors"
           @click.stop="$emit('click', project, 'backlog')"
@@ -51,18 +51,6 @@
           >
           <span class="text-xs text-gray-400 dark:text-gray-500">{{
             t('claw.project.statsBacklogs')
-          }}</span>
-        </div>
-        <div
-          class="flex flex-col items-center gap-0.5 cursor-pointer rounded-lg px-1 py-1.5 hover:bg-violet-50 dark:hover:bg-violet-900/20 transition-colors"
-          @click.stop="$emit('click', project, 'objective')"
-        >
-          <span
-            class="text-base font-bold text-violet-500 dark:text-violet-400"
-            >{{ project.objectiveCount ?? 0 }}</span
-          >
-          <span class="text-xs text-gray-400 dark:text-gray-500">{{
-            t('claw.project.statsObjectives')
           }}</span>
         </div>
         <div

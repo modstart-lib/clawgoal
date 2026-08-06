@@ -61,9 +61,10 @@ onMounted(async () => {
     :disabled="disabled"
     :size="size"
     class="w-full"
+    option-label-prop="label"
     @change="handleChange"
   >
-    <a-select-option value="default">
+    <a-select-option value="default" :label="t('modelSelector.defaultModel')">
       <div class="flex items-center gap-2">
         <span class="text-gray-400">{{ t('modelSelector.defaultModel') }}</span>
       </div>
@@ -83,11 +84,12 @@ onMounted(async () => {
         v-for="m in builtinVisibleModels"
         :key="`builtin|${m.builtinId ?? m.name}`"
         :value="`builtin|${m.builtinId ?? m.name}`"
+        :label="`${t('modelSelector.builtinLabel')}/${m.label ?? m.name}`"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5">
             <Sparkles class="w-3 h-3 text-violet-400" aria-hidden="true" />
-            <span>{{ m.name }}</span>
+            <span>{{ m.label ?? m.name }}</span>
           </div>
           <span v-if="m.builtinRate" class="text-xs text-gray-400 shrink-0"
             >×{{ m.builtinRate }}</span
@@ -112,6 +114,7 @@ onMounted(async () => {
         v-for="m in p.models"
         :key="`${p.name}|${m.name}`"
         :value="`${p.name}|${m.name}`"
+        :label="`${p.name}/${m.name}`"
       >
         <div class="flex items-center gap-2">
           <model-icon :provider="p.provider" :model="m.name" :size="14" />

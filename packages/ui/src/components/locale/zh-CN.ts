@@ -6,6 +6,8 @@ export default {
   'listerTop.filter': '筛选',
   'mainLayout.loggedIn': '已登录',
   'mainLayout.clickToLogin': '点击登录',
+  'mainLayout.currentUser': '当前用户',
+  'mainLayout.viewAccount': '账号设置',
   'mainLayout.feedback': '意见反馈',
   'mainLayout.setting': '设置',
   'mainLayout.wsConnected': '已连接',

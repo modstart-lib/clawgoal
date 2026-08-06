@@ -1,239 +1,113 @@
 <template>
-  <div
+  <AgentTraceRow
     v-bind="$attrs"
-    data-testid="agent-chat-tool-card"
-    class="rounded-lg border border-slate-200 bg-slate-50/80 dark:border-slate-700 dark:bg-slate-800/60 overflow-hidden"
+    test-id="agent-chat-tool-card"
+    :expandable="hasDetail"
+    @row-click="loadLogs"
   >
-    <div class="flex items-center gap-2.5 px-3 py-2 min-w-0">
-      <div class="shrink-0">
-        <Loader2
-          v-if="stage.status === 'running'"
-          class="w-4 h-4 text-blue-500 animate-spin"
-          aria-hidden="true"
-        />
-        <CheckCircle2
-          v-else-if="stage.status === 'success'"
-          class="w-4 h-4 text-emerald-500"
-          aria-hidden="true"
-        />
-        <XCircle v-else class="w-4 h-4 text-red-500" aria-hidden="true" />
-      </div>
-      <Wrench class="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+    <template #icon>
+      <component
+        :is="toolIcon"
+        class="w-4 h-4 text-slate-400 shrink-0"
+        aria-hidden="true"
+      />
+    </template>
+    <template #main>
       <span
-        class="font-mono text-sm text-slate-700 dark:text-slate-200 truncate shrink-0 max-w-[14rem]"
+        data-testid="agent-chat-tool-name"
+        class="font-mono text-sm truncate shrink-0 max-w-[16rem] text-slate-700 dark:text-slate-200"
       >
         {{ toolDisplayName }}
       </span>
       <span
-        class="shrink-0 text-[11px] px-1.5 py-0.5 rounded border"
+        data-testid="agent-chat-tool-status"
+        class="shrink-0 text-[11px] px-1 py-0 rounded border"
         :class="statusClass"
       >
         {{ statusText }}
       </span>
-      <span
-        v-if="paramsPreview"
-        class="flex-1 min-w-0 font-mono text-xs text-slate-500 dark:text-slate-400 truncate"
-      >
-        {{ paramsPreview }}
-      </span>
-      <span v-else class="flex-1 min-w-0" />
-      <a-tooltip v-if="hasDetail" :title="$t('agentChat.stageDetail')">
-        <a-button
-          data-testid="agent-chat-tool-detail"
-          type="text"
-          class="inline-flex items-center shrink-0"
-          @click.stop="openDetailModal('info')"
-        >
-          <Eye class="w-4 h-4" aria-hidden="true" />
-        </a-button>
-      </a-tooltip>
-    </div>
-  </div>
-
-  <a-modal
-    v-if="hasDetail"
-    :open="showDetail"
-    :title="$t('agentChat.stageDetailTitle')"
-    width="var(--modal-width-large)"
-    :footer="null"
-    @cancel="showDetail = false"
-  >
-    <a-tabs v-model:active-key="activeTab" @change="handleTabChange">
-      <a-tab-pane key="info" :tab="$t('agentChat.callInfo')">
-        <div class="space-y-3 text-sm">
-          <div class="flex items-center gap-3">
-            <span
-              class="font-mono text-blue-600 dark:text-blue-400 flex-1 truncate"
-              >{{ toolDisplayName }}</span
-            >
-            <span :class="statusTextClass">{{ statusText }}</span>
-          </div>
-
-          <div v-if="detailParams">
-            <div class="text-gray-500 dark:text-gray-400 mb-1">
-              {{ $t('agentChat.callParams') }}
-            </div>
-            <CodeViewer :content="detailParams" lang="json" />
-          </div>
-
-          <div v-if="displayResult">
-            <div class="text-gray-500 dark:text-gray-400 mb-1">
-              {{ $t('agentChat.callResult') }}
-            </div>
-            <CodeEditor
-              :model-value="displayResult"
-              language="json"
-              :auto-height="true"
-            />
-          </div>
-        </div>
-      </a-tab-pane>
-
-      <a-tab-pane key="process" :tab="$t('agentChat.processTitle')">
-        <div
-          class="h-[55vh] overflow-auto rounded border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-900"
-        >
-          <div
-            v-if="logLoading"
-            class="flex h-full items-center justify-center"
-          >
-            <a-spin />
-          </div>
-          <div v-else-if="processItems.length > 0" class="space-y-1">
-            <div
-              v-for="item in processItems"
-              :key="item.id"
-              role="button"
-              tabindex="0"
-              class="grid grid-cols-[1.25rem_5rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 rounded bg-white px-2 py-1.5 text-xs transition-colors hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-400 dark:bg-gray-800 dark:hover:bg-gray-700"
-              @click="openProcessDetail(item)"
-              @keydown.enter.prevent="openProcessDetail(item)"
-            >
-              <span class="shrink-0">
-                <CheckCircle2
-                  v-if="item.status === 'success'"
-                  class="w-3.5 h-3.5 text-emerald-500"
-                  aria-hidden="true"
-                />
-                <XCircle
-                  v-else-if="item.status === 'error'"
-                  class="w-3.5 h-3.5 text-red-500"
-                  aria-hidden="true"
-                />
-                <Loader2
-                  v-else
-                  class="w-3.5 h-3.5 text-blue-500 animate-spin"
-                  aria-hidden="true"
-                />
-              </span>
-              <span class="font-medium text-gray-700 dark:text-gray-200">
-                {{ item.title }}
-              </span>
-              <span class="min-w-0 truncate font-mono text-gray-500">
-                {{ item.paramsPreview || '-' }}
-              </span>
-              <span class="min-w-0 truncate font-mono text-gray-400">
-                {{ item.resultPreview || '-' }}
-              </span>
-            </div>
-          </div>
-          <div
-            v-else
-            class="flex h-full items-center justify-center text-sm text-gray-400"
-          >
-            {{ $t('agentChat.noProcess') }}
-          </div>
-        </div>
-      </a-tab-pane>
-
-      <a-tab-pane key="log" :tab="$t('agentChat.toolLogTitle')">
-        <div
-          class="h-[55vh] overflow-auto rounded border border-gray-200 bg-gray-950 p-3 dark:border-gray-700"
-        >
-          <div
-            v-if="logLoading"
-            class="flex h-full items-center justify-center"
-          >
-            <a-spin />
+    </template>
+    <template #detail>
+      <div class="space-y-2">
+        <div v-if="detailParams" class="min-w-0">
+          <div class="mb-1 text-slate-500 dark:text-slate-400">
+            {{ t('agentChat.callParams') }}
           </div>
           <pre
-            v-else-if="logText"
-            class="text-xs leading-relaxed text-gray-100 whitespace-pre-wrap break-words"
-            >{{ logText }}</pre
+            class="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded bg-white p-2 font-mono text-slate-600 dark:bg-slate-950 dark:text-slate-300"
+            >{{ detailParams }}</pre
           >
+        </div>
+
+        <div v-if="logLoading" class="py-2 text-xs text-slate-400">
+          <a-spin size="small" />
+        </div>
+        <div v-else-if="processItems.length > 0" class="min-w-0">
+          <div class="mb-1 text-slate-500 dark:text-slate-400">
+            {{ t('agentChat.processTitle') }}
+          </div>
           <div
-            v-else
-            class="flex h-full items-center justify-center text-sm text-gray-400"
+            v-for="item in processItems"
+            :key="item.id"
+            class="flex min-w-0 items-center gap-1.5 border-b border-slate-100 py-1 last:border-b-0 dark:border-slate-800"
           >
-            {{ $t('agentChat.noLogs') }}
+            <component
+              :is="processIcon(item.type)"
+              class="w-3.5 h-3.5 shrink-0 text-slate-400"
+              aria-hidden="true"
+            />
+            <span
+              class="shrink-0 text-[11px] px-1 py-0 rounded border"
+              :class="processStatusClass(item.status)"
+            >
+              {{ processStatusText(item.status) }}
+            </span>
+            <span class="shrink-0 text-xs text-slate-700 dark:text-slate-200">
+              {{ item.title }}
+            </span>
+            <span
+              class="min-w-0 truncate font-mono text-xs text-slate-500 dark:text-slate-400"
+            >
+              {{ item.paramsPreview || item.resultPreview }}
+            </span>
           </div>
         </div>
-      </a-tab-pane>
-    </a-tabs>
-  </a-modal>
 
-  <a-modal
-    :open="!!processDetail"
-    :title="$t('agentChat.processDetailTitle')"
-    width="var(--modal-width-large)"
-    :footer="null"
-    @cancel="processDetail = null"
-  >
-    <div v-if="processDetail" class="space-y-3 text-sm">
-      <div class="flex items-center gap-2">
-        <span class="font-medium text-gray-700 dark:text-gray-200">
-          {{ processDetail.title }}
-        </span>
-        <span class="font-mono text-xs text-gray-400">
-          #{{ processDetail.rpcIds.join(', #') }}
-        </span>
-      </div>
-      <div>
-        <div class="mb-1 text-gray-500 dark:text-gray-400">
-          {{ $t('agentChat.processParams') }}
+        <div v-if="displayResult" class="min-w-0">
+          <div class="mb-1 text-slate-500 dark:text-slate-400">
+            {{ t('agentChat.callResult') }}
+          </div>
+          <pre
+            class="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded bg-white p-2 font-mono text-slate-600 dark:bg-slate-950 dark:text-slate-300"
+            >{{ displayResult }}</pre
+          >
         </div>
-        <CodeViewer :content="processParamsDetail" lang="json" />
       </div>
-      <div>
-        <div class="mb-1 text-gray-500 dark:text-gray-400">
-          {{ $t('agentChat.processResult') }}
-        </div>
-        <CodeEditor
-          :model-value="processResultDetail"
-          language="json"
-          :auto-height="true"
-        />
-      </div>
-    </div>
-  </a-modal>
+    </template>
+  </AgentTraceRow>
 </template>
 
 <script setup lang="ts">
-import CheckCircle2 from '~icons/lucide/check-circle-2'
-import Eye from '~icons/lucide/eye'
-import Loader2 from '~icons/lucide/loader-2'
+import Code2 from '~icons/lucide/code-2'
+import FileText from '~icons/lucide/file-text'
+import SquareTerminal from '~icons/lucide/square-terminal'
 import Wrench from '~icons/lucide/wrench'
-import XCircle from '~icons/lucide/x-circle'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { safeJsonParse } from '@/utils/utils'
-import CodeViewer from '../../CodeViewer.vue'
-import CodeEditor from '../../CodeEditor.vue'
 import type { MessageStage } from '../types'
+import AgentTraceRow from './AgentTraceRow.vue'
 import type { ToolLogItem } from './ToolLogModal.vue'
 
 defineOptions({ inheritAttrs: false })
 
-interface ToolProcessItem {
+type ProcessItem = {
   id: string
   type: 'command' | 'fileRead' | 'fileWrite' | 'other'
   title: string
   status: 'running' | 'success' | 'error'
   paramsPreview: string
   resultPreview: string
-  paramsDetail: unknown
-  resultDetail: unknown
-  rpcIds: Array<string | number>
 }
 
 const props = defineProps<{
@@ -241,31 +115,37 @@ const props = defineProps<{
   meta?: Record<string, any>
   fetchLogs?: (toolCallId: string) => Promise<{
     items: ToolLogItem[]
-    process?: ToolProcessItem[]
+    process?: ProcessItem[]
     status?: string
     durationMs?: number
   }>
 }>()
 
 const { t } = useI18n()
-const showDetail = ref(false)
-const activeTab = ref('info')
 const logLoading = ref(false)
-const logItems = ref<ToolLogItem[]>([])
-const processItems = ref<ToolProcessItem[]>([])
-const processDetail = ref<ToolProcessItem | null>(null)
+const logsLoaded = ref(false)
+const processItems = ref<ProcessItem[]>([])
+
+const toolName = computed(() => props.meta?.toolName || props.stage.title)
 
 const hasDetail = computed(() => {
   return !!(
     props.meta?.toolName ||
     props.meta?.detail ||
     props.stage.success ||
-    props.stage.error
+    props.stage.error ||
+    (props.meta?.toolCallId && props.fetchLogs)
   )
 })
 
 const toolDisplayName = computed(() => {
   return props.meta?.label || props.meta?.toolName || props.stage.title
+})
+
+const toolIcon = computed(() => {
+  if (toolName.value === 'workspace_host_execute') return SquareTerminal
+  if (toolName.value === 'workflow_execute') return Code2
+  return Wrench
 })
 
 const detailParams = computed(() => {
@@ -287,7 +167,6 @@ const displayResult = computed(() => {
   } catch {
     // fall through
   }
-  // Wrap non-JSON content in a structured JSON format
   return JSON.stringify(
     {
       type: props.stage.status === 'error' ? 'error' : 'text',
@@ -298,91 +177,40 @@ const displayResult = computed(() => {
   )
 })
 
-const paramsPreview = computed(() => {
-  if (!detailParams.value) return ''
-  const oneLine = detailParams.value.replace(/\s+/g, ' ').trim()
-  return oneLine.length > 80 ? `${oneLine.slice(0, 80)}...` : oneLine
-})
+const statusText = computed(() => processStatusText(props.stage.status))
 
-const logText = computed(() => {
-  return logItems.value
-    .map((item) => {
-      if (item.type === 'action') {
-        const status = item.status ? `[${item.status}] ` : ''
-        const content = item.content ? ` ${item.content}` : ''
-        return `${status}${item.title ?? ''}${content}`.trim()
-      }
-      return item.content
-    })
-    .filter(Boolean)
-    .join('\n')
-})
+const statusClass = computed(() => processStatusClass(props.stage.status))
 
-const processParamsDetail = computed(() => {
-  return JSON.stringify(processDetail.value?.paramsDetail ?? {}, null, 2)
-})
+function processIcon(type: ProcessItem['type']) {
+  if (type === 'command') return SquareTerminal
+  if (type === 'fileRead' || type === 'fileWrite') return FileText
+  return Wrench
+}
 
-const processResultDetail = computed(() => {
-  return JSON.stringify(processDetail.value?.resultDetail ?? {}, null, 2)
-})
-
-const statusText = computed(() => {
-  if (props.stage.status === 'success') return t('agentChat.statusSuccess')
-  if (props.stage.status === 'error') return t('agentChat.statusError')
+function processStatusText(status: string) {
+  if (status === 'success') return t('agentChat.statusSuccess')
+  if (status === 'error') return t('agentChat.statusError')
   return t('agentChat.statusRunning')
-})
+}
 
-const statusTextClass = computed(() => {
-  if (props.stage.status === 'success') {
-    return 'text-emerald-600 dark:text-emerald-400'
-  }
-  if (props.stage.status === 'error') {
-    return 'text-red-500 dark:text-red-400'
-  }
-  return 'text-blue-500 dark:text-blue-400'
-})
-
-const statusClass = computed(() => {
-  if (props.stage.status === 'success') {
+function processStatusClass(status: string) {
+  if (status === 'success') {
     return 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300'
   }
-  if (props.stage.status === 'error') {
+  if (status === 'error') {
     return 'bg-red-50 border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'
   }
   return 'bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-300'
-})
-
-function openDetailModal(tab: string) {
-  activeTab.value = tab
-  showDetail.value = true
-  if (tab === 'log' || tab === 'process') void loadLogs()
-}
-
-function handleTabChange(key: string | number) {
-  if (key === 'log' || key === 'process') void loadLogs()
-}
-
-function openProcessDetail(item: ToolProcessItem) {
-  processDetail.value = item
 }
 
 async function loadLogs() {
+  if (logsLoaded.value || logLoading.value) return
   if (!props.fetchLogs || !props.meta?.toolCallId) return
-  if (
-    logLoading.value ||
-    logItems.value.length > 0 ||
-    processItems.value.length > 0
-  )
-    return
   logLoading.value = true
-  logItems.value = []
-  processItems.value = []
   try {
-    const result = await props.fetchLogs(props.meta.toolCallId)
-    logItems.value = result.items
+    const result = await props.fetchLogs(String(props.meta.toolCallId))
     processItems.value = result.process ?? []
-  } catch {
-    logItems.value = [{ type: 'text', content: t('agentChat.loadLogFailed') }]
+    logsLoaded.value = true
   } finally {
     logLoading.value = false
   }

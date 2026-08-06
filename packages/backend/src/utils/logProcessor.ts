@@ -44,7 +44,8 @@ export function createLogProcessor(config: { mode: 'acp' }): LogProcessor {
     const update = isRecord(params?.update) ? params.update : null
     const content = isRecord(update?.content) ? update.content : null
     if (
-      update?.sessionUpdate !== 'agent_thought_chunk' ||
+      (update?.sessionUpdate !== 'agent_thought_chunk' &&
+        update?.sessionUpdate !== 'agent_message_chunk') ||
       content?.type !== 'text' ||
       typeof content.text !== 'string'
     ) {

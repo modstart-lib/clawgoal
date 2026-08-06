@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@tanstack/vue-virtual':
+        specifier: ^3.13.34
+        version: 3.13.34(vue@3.5.28(typescript@5.9.3))
     devDependencies:
       '@eslint/js':
         specifier: ^10.0.1
@@ -59,9 +63,6 @@ importers:
       '@langchain/google-genai':
         specifier: ^2.1.24
         version: 2.1.24(@langchain/core@1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76)))
-      '@langchain/openai':
-        specifier: ^1.2.12
-        version: 1.2.12(@langchain/core@1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76)))(ws@8.18.3)
       '@langchain/textsplitters':
         specifier: ^1.0.1
         version: 1.0.1(@langchain/core@1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76)))
@@ -210,9 +211,6 @@ importers:
       '@langchain/google-genai':
         specifier: ^2.1.24
         version: 2.1.24(@langchain/core@1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76)))
-      '@langchain/openai':
-        specifier: ^1.2.12
-        version: 1.2.12(@langchain/core@1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76)))(ws@8.18.3)
       '@langchain/textsplitters':
         specifier: ^1.0.1
         version: 1.0.1(@langchain/core@1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76)))
@@ -1965,12 +1963,6 @@ packages:
     peerDependencies:
       '@langchain/core': ^1.1.30
 
-  '@langchain/openai@1.2.12':
-    resolution: {integrity: sha512-Im6PPNujrfkZk4vpc9JAjbeERg+RbNtWRe3KSFOP7aNGa/yZ+XD69lxXwbsZGaZkbiUN/hwe9RYeisUfThb5wg==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      '@langchain/core': ^1.1.30
-
   '@langchain/textsplitters@1.0.1':
     resolution: {integrity: sha512-rheJlB01iVtrOUzttscutRgLybPH9qR79EyzBEbf1u97ljWyuxQfCwIWK+SjoQTM9O8M7GGLLRBSYE26Jmcoww==}
     engines: {node: '>=20'}
@@ -2540,6 +2532,14 @@ packages:
 
   '@tailwindcss/postcss@4.1.18':
     resolution: {integrity: sha512-Ce0GFnzAOuPyfV5SxjXGn0CubwGcuDB0zcdaPuCSzAa/2vII24JTkH+I6jcbXLb1ctjZMZZI6OjDaLPJQL1S0g==}
+
+  '@tanstack/virtual-core@3.17.6':
+    resolution: {integrity: sha512-h0/Ebo18CkOrChlQIhNtQkM5ySUnh/GumQ/D1st3hG2HWUPEF+ILUc2k29UtivCi/9G7w7G3/f7Xyd5cCFbKBw==}
+
+  '@tanstack/vue-virtual@3.13.34':
+    resolution: {integrity: sha512-CBqbCcnVsKpl9IJ7frPnbBmAqmc7JttSySg04kgLYJ4yYuC8JsAbtUHP0yLtWGLyByjihN3SwaDCgHQ+Z4iPoA==}
+    peerDependencies:
+      vue: ^2.7.0 || ^3.0.0
 
   '@telegraf/types@7.1.0':
     resolution: {integrity: sha512-kGevOIbpMcIlCDeorKGpwZmdH7kHbqlk/Yj6dEpJMKEQw5lk0KVQY0OLXaCswy8GqlIVLd5625OB+rAntP9xVw==}
@@ -7808,15 +7808,6 @@ snapshots:
       '@langchain/core': 1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76))
       uuid: 11.1.0
 
-  '@langchain/openai@1.2.12(@langchain/core@1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76)))(ws@8.18.3)':
-    dependencies:
-      '@langchain/core': 1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76))
-      js-tiktoken: 1.0.21
-      openai: 6.25.0(ws@8.18.3)(zod@3.25.76)
-      zod: 3.25.76
-    transitivePeerDependencies:
-      - ws
-
   '@langchain/textsplitters@1.0.1(@langchain/core@1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76)))':
     dependencies:
       '@langchain/core': 1.1.30(openai@6.25.0(ws@8.18.3)(zod@3.25.76))
@@ -8486,6 +8477,13 @@ snapshots:
       '@tailwindcss/oxide': 4.1.18
       postcss: 8.5.6
       tailwindcss: 4.1.18
+
+  '@tanstack/virtual-core@3.17.6': {}
+
+  '@tanstack/vue-virtual@3.13.34(vue@3.5.28(typescript@5.9.3))':
+    dependencies:
+      '@tanstack/virtual-core': 3.17.6
+      vue: 3.5.28(typescript@5.9.3)
 
   '@telegraf/types@7.1.0': {}
 

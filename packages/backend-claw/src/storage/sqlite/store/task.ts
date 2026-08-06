@@ -119,8 +119,8 @@ export class SqliteClawTaskStore {
   insertTask(input: any): ClawTaskRow {
     const info = this.sql(
       `
-      INSERT INTO claw_task (created_at, updated_at, tenant_id, user_id, agent_id, start_at, end_at, status, status_remark, title, description, processing, result, objective_id, key_result_id, session_id, due_at, estimated_hours, shared_content, source, parent_id, root_id, sort, needs, project_id, logs)
-      VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $agentId, $startAt, $endAt, $status, $statusRemark, $title, $description, $processing, $result, $objectiveId, $keyResultId, $sessionId, $dueAt, $estimatedHours, $sharedContent, $source, $parentId, $rootId, $sort, $needs, $projectId, '[]')
+      INSERT INTO claw_task (created_at, updated_at, tenant_id, user_id, agent_id, start_at, end_at, status, status_remark, title, description, processing, result, session_id, due_at, estimated_hours, shared_content, source, parent_id, root_id, sort, needs, project_id, logs)
+      VALUES (datetime('now', 'localtime'), datetime('now', 'localtime'), $tenantId, $userId, $agentId, $startAt, $endAt, $status, $statusRemark, $title, $description, $processing, $result, $sessionId, $dueAt, $estimatedHours, $sharedContent, $source, $parentId, $rootId, $sort, $needs, $projectId, '[]')
     `
     ).run({
       tenantId: input.tenantId,
@@ -134,8 +134,6 @@ export class SqliteClawTaskStore {
       description: input.description ?? null,
       processing: input.processing ?? null,
       result: input.result ?? null,
-      objectiveId: input.objectiveId ?? 0,
-      keyResultId: input.keyResultId ?? 0,
       sessionId: input.sessionId ?? 0,
       dueAt: input.dueAt ?? null,
       estimatedHours: input.estimatedHours ?? null,
@@ -198,14 +196,6 @@ export class SqliteClawTaskStore {
     if (input.result !== undefined) {
       fields.push('result = $result')
       params.result = input.result ?? null
-    }
-    if (input.objectiveId != null) {
-      fields.push('objective_id = $objectiveId')
-      params.objectiveId = input.objectiveId
-    }
-    if (input.keyResultId != null) {
-      fields.push('key_result_id = $keyResultId')
-      params.keyResultId = input.keyResultId
     }
     if (input.sessionId !== undefined) {
       fields.push('session_id = $sessionId')
@@ -322,16 +312,6 @@ export class SqliteClawTaskStore {
     const result: Record<string, number> = {}
     for (const row of rows) result[row.status] = row.cnt
     return result
-  }
-
-  findTasksByKeyResultId(
-    tenantId: number,
-    userId: number,
-    keyResultId: number
-  ): ClawTaskRow[] {
-    return this.sql(
-      `SELECT * FROM claw_task WHERE tenant_id = ? AND user_id = ? AND key_result_id = ? ORDER BY created_at DESC LIMIT 50`
-    ).all(tenantId, userId, keyResultId) as ClawTaskRow[]
   }
 
   findChildTasks(taskId: number): ClawTaskRow[] {
